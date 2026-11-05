@@ -45,6 +45,7 @@ internal object SaveRuntimeNoticeFixtures {
         SaveRuntimeFixedNotice.CONTROL_QUEUE_FULL to Text(R.string.save_runtime_notice_control_queue_full, "save_runtime_notice_control_queue_full", "任务操作较多，请稍后再试。"),
         SaveRuntimeFixedNotice.WIFI_REQUIRED to Text(R.string.save_wifi_required, "save_wifi_required", "正在等待已确认的默认 Wi-Fi 网络。请连接 Wi-Fi，或关闭“仅通过 Wi-Fi 保存”后手动重试。"),
         SaveRuntimeFixedNotice.WIFI_SETTINGS_UNAVAILABLE to Text(R.string.save_wifi_settings_unavailable, "save_wifi_settings_unavailable", "保存设置尚未确认。请等待设置加载，或在设置中明确选择 Wi-Fi 保存选项后再下载。"),
+        SaveRuntimeFixedNotice.SAVE_NETWORK_RESTART_REQUIRED to Text(R.string.save_runtime_notice_network_restart_required, "save_runtime_notice_network_restart_required", "网络保存已暂停：系统媒体播放在本应用中启用了共享 Cookie 存储。为防止 Cookie 泄露，请完全退出并重新打开应用后再保存。"),
     )
 
     val detection = linkedMapOf(

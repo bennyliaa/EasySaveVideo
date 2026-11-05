@@ -56,6 +56,7 @@ internal enum class SaveRuntimeFixedNotice {
     CONTROL_QUEUE_FULL,
     WIFI_REQUIRED,
     WIFI_SETTINGS_UNAVAILABLE,
+    SAVE_NETWORK_RESTART_REQUIRED,
 }
 
 /** Preserve the legacy detailed-text equality groups without changing domain error identity. */
@@ -97,8 +98,11 @@ internal enum class SaveRuntimeFailureCode {
     INVALID_REQUEST,
 }
 
-internal fun saveRuntimeFailureNotice(error: SaveError): SaveRuntimeNotice.Failure =
-    SaveRuntimeNotice.Failure(saveRuntimeFailureCode(error))
+internal fun saveRuntimeFailureNotice(error: SaveError,
+    globalCookieStore: Boolean = processCookieStoreInstalled()): SaveRuntimeNotice =
+    if (error == SaveError.POLICY_BLOCKED && globalCookieStore)
+        SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.SAVE_NETWORK_RESTART_REQUIRED)
+    else SaveRuntimeNotice.Failure(saveRuntimeFailureCode(error))
 
 internal fun saveRuntimeFailureCode(error: SaveError): SaveRuntimeFailureCode = when (error) {
     SaveError.WIFI_REQUIRED -> SaveRuntimeFailureCode.WIFI_REQUIRED

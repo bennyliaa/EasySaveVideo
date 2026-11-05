@@ -28,4 +28,5 @@
     <string name="save_failure_stale">任务状态已变化或任务已不可用。请查看最新详情，再选择下一步。</string>
     <string name="save_failure_not_allowed">此任务不允许这项下一步操作，请查看对应的失败说明。</string>
     <string name="save_failure_unavailable">此操作暂不可用。请等待现有媒体操作或资源释放完成后再试，未开始新任务。</string>
+    <string name="save_failure_restart_required">系统媒体播放在本应用中启用了共享 Cookie 存储，为防止 Cookie 泄露已停止网络保存。这不是内容限制。请完全退出并重新打开应用后重新保存。</string>
 </resources>

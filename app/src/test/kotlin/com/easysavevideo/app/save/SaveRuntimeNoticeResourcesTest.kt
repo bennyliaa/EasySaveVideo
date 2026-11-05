@@ -64,14 +64,14 @@ class SaveRuntimeNoticeResourcesTest {
 
     @Test fun exactBilingualKeySetHasSeventySixStringsAndOneCapacityPlural() {
         val expected = knownStrings.values.map { it.key }.filter { it.startsWith("save_runtime_notice_") }.toSet()
-        assertEquals(76, expected.size)
+        assertEquals(77, expected.size)
         assertEquals(expected, en.keys.filter { '/' !in it }.toSet())
         assertEquals(expected, zh.keys.filter { '/' !in it }.toSet())
         assertEquals(setOf("$capacityKey/one", "$capacityKey/other"), en.keys.filter { '/' in it }.toSet())
         assertEquals(setOf("$capacityKey/other"), zh.keys.filter { '/' in it }.toSet())
-        assertEquals(78, en.size)
-        assertEquals(77, zh.size)
-        assertEquals(78, knownStrings.size)
+        assertEquals(79, en.size)
+        assertEquals(78, zh.size)
+        assertEquals(79, knownStrings.size)
         for ((key, text) in en.entries + zh.entries) {
             assertTrue(key, text.isNotBlank())
             assertFalse(key, text.contains('\uFFFD'))
@@ -92,8 +92,8 @@ class SaveRuntimeNoticeResourcesTest {
             assertEquals(code.name, text.chinese, resolvedFixture(text.resource, Locale.SIMPLIFIED_CHINESE))
         }
         assertEquals(fixtures.capacityChinese, zh.getValue("$capacityKey/other"))
-        assertEquals(79, (knownStrings.values.map { it.chinese } + fixtures.capacityChinese).toSet().size)
-        assertEquals(37, SaveRuntimeFixedNotice.entries.map(::saveRuntimeFixedNoticeResource).toSet().size)
+        assertEquals(80, (knownStrings.values.map { it.chinese } + fixtures.capacityChinese).toSet().size)
+        assertEquals(38, SaveRuntimeFixedNotice.entries.map(::saveRuntimeFixedNoticeResource).toSet().size)
         assertEquals(6, PageSaveDetection.Reason.entries.map(::saveRuntimeDetectionNoticeResource).toSet().size)
         assertEquals(35, SaveRuntimeFailureCode.entries.map(::saveRuntimeFailureNoticeResource).toSet().size)
     }
@@ -157,7 +157,7 @@ class SaveRuntimeNoticeResourcesTest {
             PageSaveDetection.Reason.entries.map { SaveRuntimeNotice.DetectionUnavailable(it) } +
             SaveRuntimeFailureCode.entries.map { SaveRuntimeNotice.Failure(it) } +
             listOf(1, 100, 1000).map { SaveRuntimeNotice.TaskCapacityReached(it) }
-        assertEquals(81, notices.size)
+        assertEquals(82, notices.size)
         for (notice in notices) {
             val held = notice
             val before = notice.toString()

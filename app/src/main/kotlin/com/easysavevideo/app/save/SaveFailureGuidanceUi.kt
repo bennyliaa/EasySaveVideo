@@ -67,6 +67,7 @@ internal fun saveFailureAdviceResource(advice: SaveFailureAdvice): Int = when (a
     SaveFailureAdvice.RECORD_AUDIO -> R.string.save_failure_record_audio
     SaveFailureAdvice.RECORD_SETUP -> R.string.save_failure_record_setup
     SaveFailureAdvice.RECORD_OUTPUT -> R.string.save_failure_record_output
+    SaveFailureAdvice.RESTART_REQUIRED -> R.string.save_failure_restart_required
 }
 internal fun failureNavigationResultResource(result: FailureNavigationResult): Int = when (result) {
     FailureNavigationResult.ACCEPTED -> R.string.save_failure_browser_hint

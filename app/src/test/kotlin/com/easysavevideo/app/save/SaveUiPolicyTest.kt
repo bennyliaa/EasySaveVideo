@@ -104,7 +104,7 @@ class SaveUiPolicyTest {
             .filterNot { it.isSynthetic || java.lang.reflect.Modifier.isStatic(it.modifiers) }.map { it.name }.toSet())
     }
     private fun detailedFailureChinese(error: SaveError): String {
-        val id = saveRuntimeFailureNoticeResource(saveRuntimeFailureNotice(error).code)
+        val id = saveRuntimeFailureNoticeResource(saveRuntimeFailureCode(error))
         val resourceName = com.easysavevideo.app.R.string::class.java.fields.single { it.getInt(null) == id }.name
         val document = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
             .parse(java.io.File("src/main/res/values-zh-rCN/save_runtime_notice.xml"))

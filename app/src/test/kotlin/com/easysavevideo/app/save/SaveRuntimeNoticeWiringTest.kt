@@ -18,9 +18,12 @@ class SaveRuntimeNoticeWiringTest {
         assertEquals(1, Regex("notice = SaveRuntimeNotice.TaskCapacityReached\\(").findAll(text).count())
         assertEquals(1, Regex("notice = SaveRuntimeNotice.DetectionUnavailable\\(").findAll(text).count())
         assertEquals(6, Regex("notice = saveRuntimeFailureNotice\\(").findAll(text).count())
+        // Emitted only by saveRuntimeFailureNotice() when POLICY_BLOCKED meets a process-wide cookie store.
+        assertEquals(1, Regex("SaveRuntimeFixedNotice\\.SAVE_NETWORK_RESTART_REQUIRED\\b")
+            .findAll(source("save/SaveRuntimeNotice.kt")).count())
         SaveRuntimeFixedNotice.entries.forEach { kind ->
             val count = Regex("SaveRuntimeFixedNotice\\.${kind.name}\\b").findAll(text).count()
-            assertEquals(kind.name, if (kind in setOf(SaveRuntimeFixedNotice.SAVE_UNAVAILABLE, SaveRuntimeFixedNotice.MEDIA_RESOURCES_EXITING,
+            assertEquals(kind.name, if (kind == SaveRuntimeFixedNotice.SAVE_NETWORK_RESTART_REQUIRED) 0 else if (kind in setOf(SaveRuntimeFixedNotice.SAVE_UNAVAILABLE, SaveRuntimeFixedNotice.MEDIA_RESOURCES_EXITING,
                 SaveRuntimeFixedNotice.RECORDING_PAUSE_RESUME_ENTITLEMENT_REQUIRED, SaveRuntimeFixedNotice.RECORDING_FOREGROUND_START_REJECTED, SaveRuntimeFixedNotice.DIRECT_TASK_ACCEPTED)) 2
                 else if (kind == SaveRuntimeFixedNotice.SAVE_OPERATION_BUSY) 3 else 1, count)
         }

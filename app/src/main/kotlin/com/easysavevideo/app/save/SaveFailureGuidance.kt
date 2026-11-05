@@ -10,16 +10,25 @@ internal enum class SaveFailureAdvice(val canReturnToBrowser: Boolean = false) {
     CANCELLED, PROTECTED, CONNECTION_BLOCKED, STORAGE, RECOVERY, RELEASE_PENDING, BUSY,
     AUTHENTICATION(true), SOURCE_CHANGED(true), NETWORK(true), RATE_LIMITED(true),
     REASSESS_METHOD(true), INVALID_OUTPUT(true), BUDGET, UNKNOWN,
-    RECORD_CONSENT, RECORD_AUDIO, RECORD_SETUP, RECORD_OUTPUT,
+    RECORD_CONSENT, RECORD_AUDIO, RECORD_SETUP, RECORD_OUTPUT, RESTART_REQUIRED,
 }
 
-internal fun saveFailureAdvice(state: TaskState, method: TaskMethod, error: SaveError?): SaveFailureAdvice? {
+/**
+ * The system MediaHTTPService installs a process-wide java.net.CookieManager when WebView plays a stream
+ * through MediaPlayer. The network layer then fails closed with POLICY_BLOCKED until the process restarts;
+ * that is not a content restriction, so say so instead of the protected-content advice.
+ */
+internal fun processCookieStoreInstalled(): Boolean = java.net.CookieHandler.getDefault() != null
+
+internal fun saveFailureAdvice(state: TaskState, method: TaskMethod, error: SaveError?,
+    globalCookieStore: Boolean = processCookieStoreInstalled()): SaveFailureAdvice? {
     if (state == TaskState.CANCELLED) return SaveFailureAdvice.CANCELLED
     if (state != TaskState.FAILED) return null
     // Error safeguards take precedence over method-specific advice, including inconsistent legacy rows.
     return when (error) {
         SaveError.CANCELLED -> SaveFailureAdvice.CANCELLED
-        SaveError.PROTECTED_MEDIA, SaveError.POLICY_BLOCKED -> SaveFailureAdvice.PROTECTED
+        SaveError.POLICY_BLOCKED -> if (globalCookieStore) SaveFailureAdvice.RESTART_REQUIRED else SaveFailureAdvice.PROTECTED
+        SaveError.PROTECTED_MEDIA -> SaveFailureAdvice.PROTECTED
         SaveError.TLS_REJECTED -> SaveFailureAdvice.CONNECTION_BLOCKED
         SaveError.STORAGE_FULL, SaveError.STORAGE_FAILURE, SaveError.JOURNAL_UNAVAILABLE -> SaveFailureAdvice.STORAGE
         SaveError.RESOURCE_RELEASE_UNCONFIRMED -> SaveFailureAdvice.RELEASE_PENDING

@@ -83,4 +83,5 @@
         <item quantity="one">At most %1$s unfinished task can be retained at a time. Capacity is currently full. Existing media has not been deleted.</item>
         <item quantity="other">At most %1$s unfinished tasks can be retained at a time. Capacity is currently full. Existing media has not been deleted.</item>
     </plurals>
+    <string name="save_runtime_notice_network_restart_required">Network saving is paused: system media playback turned on a shared cookie store in this app. To keep cookies from leaking, fully close and reopen the app, then save again.</string>
 </resources>

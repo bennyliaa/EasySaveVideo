@@ -82,4 +82,5 @@
     <plurals name="save_runtime_notice_task_capacity_reached">
         <item quantity="other">最多同时保留 %1$s 条未完成任务，当前已满。已有媒体未被删除。</item>
     </plurals>
+    <string name="save_runtime_notice_network_restart_required">网络保存已暂停：系统媒体播放在本应用中启用了共享 Cookie 存储。为防止 Cookie 泄露，请完全退出并重新打开应用后再保存。</string>
 </resources>

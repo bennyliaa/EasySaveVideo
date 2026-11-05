@@ -28,4 +28,5 @@
     <string name="save_failure_stale">The task changed or is no longer available. Review its latest details before choosing a next step.</string>
     <string name="save_failure_not_allowed">This task does not allow this next step. Review its failure guidance instead.</string>
     <string name="save_failure_unavailable">This action is temporarily unavailable. Wait for current media work or resource release to finish, then try again. Nothing has been started.</string>
+    <string name="save_failure_restart_required">System media playback turned on a shared cookie store in this app, so network saving stopped to keep cookies from leaking. This is not a content restriction. Fully close and reopen the app, then save again.</string>
 </resources>

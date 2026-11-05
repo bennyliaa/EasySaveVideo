@@ -17,7 +17,7 @@ class SaveFailureGuidanceContractTest {
     }
     @Test fun everyAdviceAndCommandResultHasPairedNonemptyCopy() {
         val en = resources("values"); val zh = resources("values-zh-rCN")
-        assertEquals(28, en.size); assertEquals(en.keys, zh.keys)
+        assertEquals(29, en.size); assertEquals(en.keys, zh.keys)
         en.keys.forEach { assertTrue(en.getValue(it).isNotBlank()); assertTrue(zh.getValue(it).isNotBlank()) }
         assertEquals(SaveFailureAdvice.entries.size, SaveFailureAdvice.entries.map(::saveFailureAdviceResource).toSet().size)
         assertEquals(FailureNavigationResult.entries.size, FailureNavigationResult.entries.map(::failureNavigationResultResource).toSet().size)

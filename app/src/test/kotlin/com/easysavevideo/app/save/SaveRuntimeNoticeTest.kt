@@ -42,9 +42,9 @@ class SaveRuntimeNoticeTest {
     }
 
     @Test fun fixedAndDetectionInventoriesAreExhaustiveAndStructurallyStable() {
-        assertEquals(37, SaveRuntimeFixedNotice.entries.size)
+        assertEquals(38, SaveRuntimeFixedNotice.entries.size)
         assertEquals(SaveRuntimeFixedNotice.entries.toSet(), fixtures.fixed.keys)
-        assertEquals(37, fixtures.fixed.values.map { it.chinese }.toSet().size)
+        assertEquals(38, fixtures.fixed.values.map { it.chinese }.toSet().size)
         assertEquals(6, PageSaveDetection.Reason.entries.size)
         assertEquals(PageSaveDetection.Reason.entries.toSet(), fixtures.detection.keys)
         for (kind in SaveRuntimeFixedNotice.entries) {
@@ -98,7 +98,7 @@ class SaveRuntimeNoticeTest {
                 SaveRuntimeNotice.DetectionUnavailable(reason).toString())
         }
         for (error in SaveError.entries) {
-            val notice = saveRuntimeFailureNotice(error)
+            val notice = saveRuntimeFailureNotice(error, globalCookieStore = false) as SaveRuntimeNotice.Failure
             assertEquals("SaveRuntimeNotice.Failure(${notice.code})", notice.toString())
         }
         val strings = SaveRuntimeFixedNotice.entries.map { SaveRuntimeNotice.Fixed(it).toString() } +

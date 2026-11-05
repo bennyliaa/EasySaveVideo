@@ -65,7 +65,7 @@
 
 ### 已移除的历史材料
 
-2026-11-02 起以下内容已从工作目录移除，均可从 Git 历史或外置归档恢复，路径清单与恢复方法见 [移除记录](docs/manager/REMOVED_BINARIES_20261102.md)：历史 APK/Base64/分卷（约 916 MB）、`recovery/`、`verification-transfer/`、`docs/**/evidence/` 历史运行日志、`artifacts/` 历史验收记录（整个目录已撤销）、`services/verification-fixtures/` 评估夹具、`docs/ui/source-history-20261011/`、UI 设计稿 PPT/ZIP、绑定历史基准提交的准入脚本。`docs/` 中 `.md` 报告若链接到这些文件，需先按移除记录恢复。
+2026-11-02 起以下内容已从工作目录移除，均可从 Git 历史或外置归档恢复，路径清单与恢复方法见 [移除记录](docs/manager/REMOVED_BINARIES_20261102.md)：历史 APK/Base64/分卷（约 916 MB）、`recovery/`、`verification-transfer/`、`docs/**/evidence/` 历史运行日志、`artifacts/` 历史验收记录（整个目录已撤销）、`services/verification-fixtures/` 评估夹具、`docs/ui/source-history-20261011/`、UI 概念包 ZIP（效果图 PPTX 已于 2026-11-04 恢复为 UI 开发依据）、绑定历史基准提交的准入脚本。`docs/` 中 `.md` 报告若链接到这些文件，需先按移除记录恢复。
 
 ### 仓库之外
 

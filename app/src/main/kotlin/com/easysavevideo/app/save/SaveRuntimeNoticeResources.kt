@@ -56,6 +56,7 @@ internal fun saveRuntimeFixedNoticeResource(kind: SaveRuntimeFixedNotice): Int =
     SaveRuntimeFixedNotice.CONTROL_QUEUE_FULL -> R.string.save_runtime_notice_control_queue_full
     SaveRuntimeFixedNotice.WIFI_REQUIRED -> R.string.save_wifi_required
     SaveRuntimeFixedNotice.WIFI_SETTINGS_UNAVAILABLE -> R.string.save_wifi_settings_unavailable
+    SaveRuntimeFixedNotice.SAVE_NETWORK_RESTART_REQUIRED -> R.string.save_runtime_notice_network_restart_required
 }
 
 internal fun saveRuntimeDetectionNoticeResource(reason: PageSaveDetection.Reason): Int = when (reason) {
