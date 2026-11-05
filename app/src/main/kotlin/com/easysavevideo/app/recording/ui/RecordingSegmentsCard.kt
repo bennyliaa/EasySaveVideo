@@ -34,6 +34,9 @@ fun RecordingSegmentsCard(
         verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
         val phaseLabel = stringResource(recordingSegmentsPhaseResource(state.phase, state.verifiedOutputAvailable))
         EsvText(phaseLabel, style = v.sectionTextStyle, modifier = Modifier.semantics { stateDescription = phaseLabel })
+        // PPT 16: effective time and segment strip first, from the session state only.
+        RecordingEffectiveDuration(state.effectiveDurationUs)
+        RecordingSegmentStrip(state)
         if (retainedSessionCount > 0) EsvText("共有 $retainedSessionCount 组待查看的私有片段。", style = v.captionTextStyle)
         if ((retainedSessionCount > 1 || retainedSessionCount > 0 && state.closedSegments.isEmpty()) && !state.active && onNextSegments != null)
             EsvButton("下一组保留片段", onNextSegments, modifier = Modifier.fillMaxWidth())

@@ -71,6 +71,7 @@ fun SaveTaskScreen(
     val recoveryAction = remember(runtime) { runtime.recoveryRetryAction { currentRecoveryAdmission(runtime) } }
     DisposableEffect(recoveryAction) { onDispose { recoveryAction.close() } }
     var showLimits by rememberSaveable { mutableStateOf(false) }
+    var historyOpen by rememberSaveable { mutableStateOf(false) }
     var selectedTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     // Until the user picks a tab, open the in-progress tab whenever any task is still active.
     var tabChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
@@ -85,7 +86,8 @@ fun SaveTaskScreen(
         Column(verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
             // PPT 12: title, then one compact row of the existing exits instead of three full-width buttons.
             EsvText(stringResource(R.string.flow_savetaskscreen_0), style = v.titleTextStyle)
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+            // Wraps instead of scrolling so no exit is pushed off narrow screens (V3 acceptance).
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
                 TextButton(onClick = { actions.run(onBack) }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Icon(com.easysavevideo.app.ui.EsvGlyphs.chevronStart, contentDescription = null, Modifier.size(v.iconSize))
                     Text(stringResource(R.string.flow_savetaskscreen_1))
@@ -100,8 +102,14 @@ fun SaveTaskScreen(
                 } }
             }
             // The free/access note stays one tap away with the other limits.
-            TextButton(onClick = { actions.run { showLimits = !showLimits } }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(if (showLimits) R.string.flow_limits_hide else R.string.flow_limits_show))
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+                TextButton(onClick = { actions.run { showLimits = !showLimits } }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(if (showLimits) R.string.flow_limits_hide else R.string.flow_limits_show))
+                }
+                // The copy history is folded by default so the task list starts near the top; a pending notice keeps it open.
+                if (runtime.destinations != null) TextButton(onClick = { actions.run { historyOpen = !historyOpen } }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(R.string.ordinary_destination_history_title))
+                }
             }
             if (showLimits) EsvText(stringResource(R.string.flow_savetaskscreen_4), style = v.captionTextStyle, color = v.colors.muted)
             if (showLimits) {
@@ -134,7 +142,9 @@ fun SaveTaskScreen(
                 EsvButton(stringResource(R.string.flow_savetaskscreen_21), onClick = { actions.run { recoveryAction.cancel(taskId, runtime::cancel) } },
                     enabled = taskId !in runtime.pendingCommands)
             }
-            runtime.destinations?.let { OrdinaryDestinationHistory(it) }
+            runtime.destinations?.let { destinations ->
+                if (historyOpen || destinations.notice != null) OrdinaryDestinationHistory(destinations)
+            }
             if (!runtime.ready) EsvText(stringResource(R.string.flow_savetaskscreen_11))
             else if (runtime.records.isEmpty()) EsvText(stringResource(R.string.flow_savetaskscreen_12))
         }

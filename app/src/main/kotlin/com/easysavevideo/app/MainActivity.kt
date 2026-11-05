@@ -1278,7 +1278,8 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("esv_destination", activeDestination.route)
         // A configuration change recreates the WebView; reopen the current address once (never a save).
-        outState.putBoolean("esv_browser_configuration_resume", isChangingConfigurations && activeDestination == EsvDestination.BROWSER)
+        // Consumed by the next browser composition, so returning from Tasks after the change also reopens it.
+        outState.putBoolean("esv_browser_configuration_resume", isChangingConfigurations)
         val editor = if (::saves.isInitialized) saves.editor else null
         val checkpoint = if (editor != null) editor.savedDraftCheckpoint() else pendingEditorCheckpoint
         checkpoint?.let { outState.putString("esv_editor_draft_v1", it) }

@@ -311,11 +311,14 @@ internal fun EditorScreen(
             if (layout.expanded) Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = availableHeight * 0.35f),
                     verticalArrangement = Arrangement.spacedBy(v.spacingMedium), content = headerItems)
+                // PPT 17: preview above the segment strip, inspector beside them.
                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
-                    previewPanel(Modifier.width(layout.previewWidthDp.dp).fillMaxHeight())
-                    LazyColumn(Modifier.width(layout.sequenceWidthDp.dp).fillMaxHeight(), state = sequenceList,
-                        verticalArrangement = Arrangement.spacedBy(v.spacingMedium), content = sequenceItems)
-                    LazyColumn(Modifier.weight(1f).fillMaxHeight(), state = inspectorList,
+                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
+                        previewPanel(Modifier.weight(0.6f).fillMaxWidth().background(v.colors.surface, RoundedCornerShape(v.cardCorner)))
+                        LazyColumn(Modifier.weight(0.4f).fillMaxWidth(), state = sequenceList,
+                            verticalArrangement = Arrangement.spacedBy(v.spacingMedium), content = sequenceItems)
+                    }
+                    LazyColumn(Modifier.width(layout.inspectorWidthDp.dp).fillMaxHeight(), state = inspectorList,
                         verticalArrangement = Arrangement.spacedBy(v.spacingMedium), content = inspectorItems)
                 }
             } else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {

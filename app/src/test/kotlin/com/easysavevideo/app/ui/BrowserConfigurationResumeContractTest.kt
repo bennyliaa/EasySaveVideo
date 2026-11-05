@@ -9,9 +9,9 @@ class BrowserConfigurationResumeContractTest {
     private val root = listOf(File("src/main/kotlin"), File("app/src/main/kotlin")).first { it.isDirectory }
     private fun source(path: String) = File(root, "com/easysavevideo/app/$path").readText()
 
-    @Test fun onlyAConfigurationChangeOnTheBrowserArmsTheResume() {
+    @Test fun onlyAConfigurationChangeArmsTheResumeForTheNextBrowserVisit() {
         val main = source("MainActivity.kt")
-        assertTrue(main.contains("outState.putBoolean(\"esv_browser_configuration_resume\", isChangingConfigurations && activeDestination == EsvDestination.BROWSER)"))
+        assertTrue(main.contains("outState.putBoolean(\"esv_browser_configuration_resume\", isChangingConfigurations)"))
         assertTrue(main.contains("resumeBrowserAfterConfiguration = savedInstanceState?.getBoolean(\"esv_browser_configuration_resume\") == true"))
         assertTrue(main.contains("resumeAfterConfiguration = resumeBrowserAfterConfiguration, onResumeHandled = { resumeBrowserAfterConfiguration = false }"))
     }

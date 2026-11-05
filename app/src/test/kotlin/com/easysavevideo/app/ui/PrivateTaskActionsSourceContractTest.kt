@@ -70,15 +70,15 @@ class PrivateTaskActionsSourceContractTest {
             "onRecord?.let { open -> TextButton(onClick = { actions.run(open) }", "R.string.flow_savetaskscreen_3",
             "BackHandler(enabled = phoneDetail) { actions.run { selectedTaskId = null } }",
             "onClick = { actions.run { tabChoice = true } }", "onClick = { actions.run { tabChoice = false } }",
-            "onClick = { actions.run { showLimits = !showLimits } }",
+            "onClick = { actions.run { showLimits = !showLimits } }", "onClick = { actions.run { historyOpen = !historyOpen } }",
             "onClick = { actions.run(runtime::dismissNotice) }",
             "onClick = { actions.run { recoveryAction.invoke(ticket) } }",
             "onClick = { actions.run { recoveryAction.cancel(ticket.taskId, runtime::cancel) } }",
             "onClick = { actions.run { recoveryAction.cancel(taskId, runtime::cancel) } }",
             "onSelect = { actions.run { selectedTaskId = record.task.taskId } }",
             "onClick = { actions.run { selectedTaskId = null } }")) assertTrue(required, screen.contains(required))
-        assertEquals(12, Regex("onClick = ").findAll(screen).count())
-        assertEquals(12, Regex("onClick = \\{ actions.run").findAll(screen).count())
+        assertEquals(13, Regex("onClick = ").findAll(screen).count())
+        assertEquals(13, Regex("onClick = \\{ actions.run").findAll(screen).count())
         // The list card selection is the only non-onClick callback; it is also captured.
         assertEquals(1, Regex("onSelect = ").findAll(screen).count())
         assertEquals(1, Regex("onSelect = \\{ actions.run").findAll(screen).count())

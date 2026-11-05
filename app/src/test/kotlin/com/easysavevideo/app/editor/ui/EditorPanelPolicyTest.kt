@@ -12,12 +12,15 @@ class EditorPanelPolicyTest {
 
     @Test fun threePanelsRequireWidthHeightAndFontBudgets() {
         assertTrue(editorPanelLayout(1400f, 800f, 1f, 16f).expanded)
-        assertFalse(editorPanelLayout(1000f, 800f, 1f, 16f).expanded)
+        // UI V4 (PPT 17): a tablet content area (about 1000dp beside the rail) gets the three-region editor.
+        assertTrue(editorPanelLayout(1000f, 800f, 1f, 16f).expanded)
+        assertFalse(editorPanelLayout(800f, 800f, 1f, 16f).expanded)
         assertFalse(editorPanelLayout(1400f, 300f, 1f, 16f).expanded)
         assertFalse(editorPanelLayout(1400f, 800f, 2f, 16f).expanded)
         val wide = editorPanelLayout(2500f, 1100f, 2f, 16f)
         assertTrue(wide.expanded)
-        assertTrue(2500 - wide.previewWidthDp - wide.sequenceWidthDp - 32 >= 440 * 2)
+        // The preview + segment-strip column keeps at least its scaled 480dp budget beside the inspector.
+        assertTrue(2500 - wide.inspectorWidthDp - 16 >= 480 * 2)
     }
     @Test fun invalidGeometryCannotEnablePanels() {
         assertFalse(editorPanelLayout(Float.NaN, 800f, 1f, 16f).expanded)
