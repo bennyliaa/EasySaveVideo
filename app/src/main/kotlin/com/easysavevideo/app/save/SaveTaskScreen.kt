@@ -10,6 +10,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -69,6 +72,9 @@ fun SaveTaskScreen(
     DisposableEffect(recoveryAction) { onDispose { recoveryAction.close() } }
     var showLimits by rememberSaveable { mutableStateOf(false) }
     var selectedTaskId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Until the user picks a tab, open the in-progress tab whenever any task is still active.
+    var tabChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val showActive = tabChoice ?: runtime.records.any { taskIsActive(it.task.state) }
     val listState = rememberLazyListState()
     val headerScroll = rememberScrollState()
     val detailScroll = remember(selectedTaskId) { androidx.compose.foundation.ScrollState(0) }
@@ -77,15 +83,27 @@ fun SaveTaskScreen(
     BackHandler(onBack = { actions.run(onBack) })
     val header: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                EsvText(stringResource(R.string.flow_savetaskscreen_0), style = v.titleTextStyle)
-                EsvButton(stringResource(R.string.flow_savetaskscreen_1), onClick = { actions.run(onBack) })
+            // PPT 12: title, then one compact row of the existing exits instead of three full-width buttons.
+            EsvText(stringResource(R.string.flow_savetaskscreen_0), style = v.titleTextStyle)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+                TextButton(onClick = { actions.run(onBack) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Icon(com.easysavevideo.app.ui.EsvGlyphs.chevronStart, contentDescription = null, Modifier.size(v.iconSize))
+                    Text(stringResource(R.string.flow_savetaskscreen_1))
+                }
+                onLibrary?.let { open -> TextButton(onClick = { actions.run(open) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Icon(com.easysavevideo.app.ui.EsvGlyphs.library, contentDescription = null, Modifier.size(v.iconSize))
+                    Text(stringResource(R.string.flow_savetaskscreen_2), modifier = Modifier.padding(start = v.spacingExtraSmall))
+                } }
+                onRecord?.let { open -> TextButton(onClick = { actions.run(open) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Icon(com.easysavevideo.app.ui.EsvGlyphs.record, contentDescription = null, Modifier.size(v.iconSize))
+                    Text(stringResource(R.string.flow_savetaskscreen_3), modifier = Modifier.padding(start = v.spacingExtraSmall))
+                } }
             }
-            onLibrary?.let { open -> EsvButton(stringResource(R.string.flow_savetaskscreen_2), onClick = { actions.run(open) }, modifier = Modifier.fillMaxWidth()) }
-            onRecord?.let { open -> EsvButton(stringResource(R.string.flow_savetaskscreen_3), onClick = { actions.run(open) }, modifier = Modifier.fillMaxWidth()) }
-            EsvText(stringResource(R.string.flow_savetaskscreen_4), style = v.captionTextStyle)
-            EsvButton(stringResource(if (showLimits) R.string.flow_limits_hide else R.string.flow_limits_show),
-                onClick = { actions.run { showLimits = !showLimits } })
+            // The free/access note stays one tap away with the other limits.
+            TextButton(onClick = { actions.run { showLimits = !showLimits } }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(if (showLimits) R.string.flow_limits_hide else R.string.flow_limits_show))
+            }
+            if (showLimits) EsvText(stringResource(R.string.flow_savetaskscreen_4), style = v.captionTextStyle, color = v.colors.muted)
             if (showLimits) {
             EsvText(stringResource(R.string.flow_savetaskscreen_5), style = v.captionTextStyle, color = v.colors.muted)
             EsvText(stringResource(R.string.flow_savetaskscreen_6), style = v.captionTextStyle, color = v.colors.muted)
@@ -101,6 +119,9 @@ fun SaveTaskScreen(
             }
             SaveMethodAlternativeFeedback(runtime)
             // Independent of records/counts: a failed journal snapshot must not hide local repair.
+            // PPT 14: recovery results are grouped in one titled notice; actions are unchanged.
+            if (runtime.pendingSaveRecoveries.isNotEmpty() || runtime.recoveryCancelTaskIds.isNotEmpty())
+                EsvText(stringResource(R.string.task_v3_recovery_title), style = v.sectionTextStyle)
             runtime.pendingSaveRecoveries.forEach { ticket ->
                 EsvText(stringResource(R.string.save_recovery_failed, ticket.taskId.take(8)), color = v.colors.error)
                 EsvButton(stringResource(R.string.save_recovery_retry), onClick = { actions.run { recoveryAction.invoke(ticket) } },
@@ -122,19 +143,38 @@ fun SaveTaskScreen(
       BoxWithConstraints(Modifier.fillMaxSize().imePadding().padding(v.spacingMedium)) {
         val layout = responsivePaneLayout(maxWidth.value, maxHeight.value, LocalDensity.current.fontScale, v.spacingMedium.value)
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
-          Column(Modifier.fillMaxWidth().heightIn(max = layout.headerMaxHeightDp.dp).verticalScroll(headerScroll)) { header() }
+          // Phones open one task's details in place of the list (PPT 13); wide windows show both (PPT 14).
+          val phoneDetail = !layout.split && detail != null
+          BackHandler(enabled = phoneDetail) { actions.run { selectedTaskId = null } }
+          if (!phoneDetail) Column(Modifier.fillMaxWidth().heightIn(max = layout.headerMaxHeightDp.dp).verticalScroll(headerScroll)) { header() }
           Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
             val listModifier = if (layout.split) Modifier.width(layout.sideWidthDp.dp).fillMaxHeight() else Modifier.fillMaxSize()
-            LazyColumn(listModifier, state = listState, verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
-              items(runtime.records, key = { it.task.taskId }) { record ->
-                Column(verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                  if (layout.split) Column(Modifier.fillMaxWidth().background(v.colors.surface, RoundedCornerShape(v.cardCorner)).padding(v.spacingMedium)) {
-                    EsvText("${stringResource(taskMethodTextResource(record.request.method))} · ${stringResource(taskStateTextResource(record))}", style = v.bodyTextStyle)
-                    EsvText(stringResource(R.string.flow_task_id, record.task.taskId.take(8)), style = v.captionTextStyle, color = v.colors.muted)
-                  } else SaveTaskDetail(record, runtime, browser, onRecord, onPreview, onBrowser, canOpenBrowserForAuthentication)
-                  EsvButton(stringResource(if (record.task.taskId == selectedTaskId) R.string.task_detail_selected else R.string.task_detail_select),
-                    onClick = { actions.run { selectedTaskId = record.task.taskId } }, modifier = Modifier.fillMaxWidth().semantics { selected = record.task.taskId == selectedTaskId })
+            val activeCount = runtime.records.count { taskIsActive(it.task.state) }
+            val shown = runtime.records.filter { taskIsActive(it.task.state) == showActive }
+            if (phoneDetail) Column(Modifier.fillMaxSize().verticalScroll(detailScroll), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+              TextButton(onClick = { actions.run { selectedTaskId = null } }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Icon(com.easysavevideo.app.ui.EsvGlyphs.chevronStart, contentDescription = null, Modifier.size(v.iconSize))
+                Text(stringResource(R.string.task_v3_back_to_list))
+              }
+              SaveTaskDetail(detail!!, runtime, browser, onRecord, onPreview, onBrowser, canOpenBrowserForAuthentication)
+            } else LazyColumn(listModifier, state = listState, verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+              // PPT 12 tabs: in progress versus finished; counts come from the repository records.
+              item(key = "esv:task-tabs") {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                  FilterChip(selected = showActive, onClick = { actions.run { tabChoice = true } }, modifier = Modifier.heightIn(min = 48.dp),
+                    label = { Text(stringResource(R.string.task_v3_tab_active, activeCount)) },
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = v.colors.accent, selectedLabelColor = v.colors.onAccent))
+                  FilterChip(selected = !showActive, onClick = { actions.run { tabChoice = false } }, modifier = Modifier.heightIn(min = 48.dp),
+                    label = { Text(stringResource(R.string.task_v3_tab_done, runtime.records.size - activeCount)) },
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = v.colors.accent, selectedLabelColor = v.colors.onAccent))
                 }
+              }
+              if (runtime.ready && runtime.records.isNotEmpty() && shown.isEmpty()) item(key = "esv:task-empty") {
+                EsvText(stringResource(R.string.task_v3_empty_tab), style = v.captionTextStyle, color = v.colors.muted)
+              }
+              items(shown, key = { it.task.taskId }) { record ->
+                TaskListCard(record, selected = record.task.taskId == selectedTaskId,
+                  onSelect = { actions.run { selectedTaskId = record.task.taskId } })
               }
             }
             if (layout.split) Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(detailScroll), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
@@ -160,6 +200,9 @@ private fun SaveTaskDetail(record: SaveRecord, runtime: AndroidSaveRuntime, brow
         verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
         EsvText("${stringResource(taskMethodTextResource(record.request.method))} · ${stringResource(taskStateTextResource(record))}", style = v.titleTextStyle)
         EsvText(stringResource(R.string.flow_task_id, record.task.taskId.take(8)), style = v.captionTextStyle, color = v.colors.muted)
+        // PPT 13: download -> verify -> add to library, then the repository-reported progress.
+        TaskStageList(record)
+        TaskProgressBlock(record)
         if (record.task.state == TaskState.SUCCEEDED) {
             runtime.discoverySaveOutcomes[record.task.taskId]?.let { outcome ->
                 EsvText(stringResource(saveDiscoveryOutcomeResource(outcome.history)), style = v.captionTextStyle, color = v.colors.muted)

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="task_v3_tab_active">In progress (%1$d)</string>
+    <string name="task_v3_tab_done">Finished (%1$d)</string>
+    <string name="task_v3_percent">%1$d%%</string>
+    <string name="task_v3_back_to_list">All tasks</string>
+    <string name="task_v3_open">Open task details</string>
+    <string name="task_v3_stage_transfer">Download</string>
+    <string name="task_v3_stage_verify">Verify video</string>
+    <string name="task_v3_stage_publish">Add to library</string>
+    <string name="task_v3_status_pending">Pending</string>
+    <string name="task_v3_status_active">In progress</string>
+    <string name="task_v3_status_waiting">Paused, needs attention</string>
+    <string name="task_v3_status_done">Done</string>
+    <string name="task_v3_status_failed">Failed</string>
+    <string name="task_v3_status_cancelled">Cancelled</string>
+    <string name="task_v3_recovery_title">Unfinished tasks found</string>
+    <string name="task_v3_empty_tab">No tasks here.</string>
+    <string name="task_v3_limits">Limits</string>
+</resources>

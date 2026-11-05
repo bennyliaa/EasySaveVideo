@@ -248,6 +248,8 @@ class MainActivity : ComponentActivity() {
     private var recordingSelectionMode by mutableStateOf(RecordingSelectionMode.BASIC)
     // One-shot Discover quick-entry request; consumed by the next composed BrowserScreen.
     private var browserQuickPanel by mutableStateOf<com.easysavevideo.app.ui.BrowserQuickPanel?>(null)
+    // Set only when the activity is recreated for a configuration change while the browser was showing.
+    private var resumeBrowserAfterConfiguration by mutableStateOf(false)
     private var previewReceiptState by mutableStateOf<MediaCommitReceipt?>(null)
     private var previewReceipt: MediaCommitReceipt?
         get() = previewReceiptState
@@ -307,6 +309,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         initialDestination = EsvDestination.fromRoute(savedInstanceState?.getString("esv_destination"))
+        resumeBrowserAfterConfiguration = savedInstanceState?.getBoolean("esv_browser_configuration_resume") == true
         activeDestination = initialDestination
         pendingEditorCheckpoint = runCatching { savedInstanceState?.getString("esv_editor_draft_v1") }
             .getOrElse { "!" }?.let { if (it.length <= EditorDraftCheckpointCodec.MAX_ENCODED) it else "!" }
@@ -1154,6 +1157,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }, settingsEditable = settingsReady && persistence.settingsLoaded && isForeground && activeDestination == EsvDestination.BROWSER,
                     quickPanel = browserQuickPanel, onQuickPanelHandled = { browserQuickPanel = null },
+                    resumeAfterConfiguration = resumeBrowserAfterConfiguration, onResumeHandled = { resumeBrowserAfterConfiguration = false },
                     filePrompt = filePrompt,
                     onFileCancel = { choice ->
                         if (filePrompt === choice) { filePrompt = null; browser.finishFiles(choice, null) }
@@ -1273,6 +1277,8 @@ class MainActivity : ComponentActivity() {
     }
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("esv_destination", activeDestination.route)
+        // A configuration change recreates the WebView; reopen the current address once (never a save).
+        outState.putBoolean("esv_browser_configuration_resume", isChangingConfigurations && activeDestination == EsvDestination.BROWSER)
         val editor = if (::saves.isInitialized) saves.editor else null
         val checkpoint = if (editor != null) editor.savedDraftCheckpoint() else pendingEditorCheckpoint
         checkpoint?.let { outState.putString("esv_editor_draft_v1", it) }

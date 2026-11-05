@@ -4,7 +4,12 @@ package com.easysavevideo.app.browser
 internal enum class BrowserVideoPresence { PRESENT, NOT_OBSERVED, UNKNOWN }
 
 /** Process-local lifetime of one actual document; switching away never refunds its budget. */
-internal class BrowserVideoPresenceBudget { var attempts: Int = 0; internal set }
+internal class BrowserVideoPresenceBudget {
+    var attempts: Int = 0; internal set
+    // A PRESENT answer delivered for this exact document view (owner, epoch, navigation). Returning to it
+    // (for example after the task page) reuses that answer instead of spending a new evaluation.
+    internal var observedPresent: Triple<Any, Long, Long>? = null
+}
 
 /** No page strings. Owner/document identity prevents same-URL reload and switch-back borrowing. */
 internal data class BrowserVideoPresenceTarget(
@@ -35,6 +40,9 @@ internal class BrowserVideoPresenceController(
         generation++
         cancelPending()
         target = value
+        if (value != null && value.document.observedPresent == Triple(value.owner, value.epoch, value.navigation)) {
+            changed(BrowserVideoPresence.PRESENT); return
+        }
         changed(BrowserVideoPresence.UNKNOWN)
         if (value != null) queue(value, generation)
     }
@@ -58,6 +66,7 @@ internal class BrowserVideoPresenceController(
                 delivered = true
                 cancelTimeout?.invoke(); cancelTimeout = null
                 val result = decode(raw)
+                if (result == BrowserVideoPresence.PRESENT) value.document.observedPresent = Triple(value.owner, value.epoch, value.navigation)
                 changed(result)
                 if (result != BrowserVideoPresence.PRESENT) queue(value, token)
             }

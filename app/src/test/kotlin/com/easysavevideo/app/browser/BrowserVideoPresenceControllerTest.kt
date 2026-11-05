@@ -63,6 +63,17 @@ class BrowserVideoPresenceControllerTest {
         f.replies[1]("false"); f.controller.update(null); f.controller.update(target.copy(interaction = 3)); f.advance(60000)
         assertEquals(2, f.replies.size); assertEquals(2, target.document.attempts)
     }
+    // V2 acceptance: returning from the task page to the same document keeps its delivered PRESENT answer.
+    @Test fun returningToTheSameObservedDocumentKeepsPresentWithoutANewEvaluation() {
+        val f = Fixture(); val target = f.target(); f.controller.update(target); f.advance(); f.replies[0]("true")
+        assertEquals(BrowserVideoPresence.PRESENT, f.state)
+        f.controller.update(null); assertEquals(BrowserVideoPresence.UNKNOWN, f.state)
+        f.controller.update(target.copy(interaction = 2)); f.advance(60000)
+        assertEquals(BrowserVideoPresence.PRESENT, f.state); assertEquals(1, f.replies.size); assertEquals(1, target.document.attempts)
+        // A new navigation of that document is a different view and must be evaluated again.
+        f.controller.update(null); f.controller.update(target.copy(navigation = 2)); assertEquals(BrowserVideoPresence.UNKNOWN, f.state)
+        f.advance(60000); assertEquals(2, f.replies.size)
+    }
     @Test fun eachNavigationIdentityInvalidatesLateCallback() {
         listOf<(BrowserVideoPresenceTarget) -> BrowserVideoPresenceTarget>(
             { it.copy(owner = Any()) }, { it.copy(document = BrowserVideoPresenceBudget()) },

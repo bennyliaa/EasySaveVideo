@@ -101,6 +101,8 @@ fun BrowserScreen(
     onPresentationApplied: () -> Unit = {},
     quickPanel: BrowserQuickPanel? = null,
     onQuickPanelHandled: () -> Unit = {},
+    resumeAfterConfiguration: Boolean = false,
+    onResumeHandled: () -> Unit = {},
     onPresentationLayout: () -> Unit = {},
 ) {
     val visuals = LocalEsvVisuals.current
@@ -271,6 +273,20 @@ fun BrowserScreen(
                 focus.clearFocus(); if (browser.enterPrivateMode()) prepareModeChange()
             }
         }
+    }
+    // After a configuration change the recreated host has the tab but no WebView. Reopen the current
+    // ordinary address once through the same guard as "Open or retry address"; inspection is never started.
+    // Read the guard of the latest composition: the first one may predate the restored tab.
+    val latestRootActionAllowed by rememberUpdatedState({ rootActionAllowed() })
+    LaunchedEffect(resumeAfterConfiguration) {
+        if (!resumeAfterConfiguration) return@LaunchedEffect
+        repeat(40) {
+            val tab = browser.state.selectedTab
+            if (tab != null && (tab.address == null || tab.incognito || browser.selectedView() != null)) { onResumeHandled(); return@LaunchedEffect }
+            if (tab != null && browser.platformAvailable && latestRootActionAllowed()) { onResumeHandled(); browser.reload(); return@LaunchedEffect }
+            kotlinx.coroutines.delay(250)
+        }
+        onResumeHandled()
     }
     val backSelection = saveRuntime?.currentSelectionPresentationIdentity
     BackHandler(enabled = (saveRuntime?.selection != null || historyOpen || bookmarksOpen || settingsOpen || browser.fullScreenView != null || browser.selectedView()?.canGoBack() == true)) {
