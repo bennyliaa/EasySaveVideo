@@ -35,6 +35,8 @@ fun RecordingScreen(
     onDiscard: () -> Unit,
     onBack: () -> Unit,
     notice: String? = null,
+    /** State of the save task that owns [snapshot]; a finished capture reports the task outcome, not the capture. */
+    sessionTaskState: com.easysavevideo.core.model.TaskState? = null,
     regionSetup: RecordingRegionSetup? = null,
     onStartRegion: ((RecordingAudioChoice, RegionCaptureRecipe) -> String?)? = null,
     segments: RecordingSegmentsPresentation? = null,
@@ -153,7 +155,9 @@ fun RecordingScreen(
                     // PPT 15: explain the Android consent dialog in the app before the start button raises it.
                     if (!previewMode) RecordingConsentExplanation()
                     if (!(if (advancedMode) regionSetup?.canStart == true else canStart)) EsvText(stringResource(R.string.advanced_copy_16), style = v.captionTextStyle, color = v.colors.muted)
-                    if (!consent.audioPermissionDenied) EsvButton(if (previewMode) stringResource(R.string.final_copy_89) else stringResource(R.string.final_copy_90), onClick = { audioChoice?.let(::begin) },
+                    // Explicit call: a bound local-function reference was memoized across recompositions and kept
+                    // the first composition's startAllowed (false until a region is confirmed), so advanced start did nothing.
+                    if (!consent.audioPermissionDenied) EsvButton(if (previewMode) stringResource(R.string.final_copy_89) else stringResource(R.string.final_copy_90), onClick = { audioChoice?.let { begin(it) } },
                         enabled = startAllowed && audioChoice != null, modifier = Modifier.fillMaxWidth())
                 }
                 if (consent.requestInFlight) {
@@ -175,7 +179,8 @@ fun RecordingScreen(
                 if (segments == null) snapshot?.let { current ->
                     Column(Modifier.fillMaxWidth().background(v.colors.surface, RoundedCornerShape(v.corner))
                         .padding(v.spacingMedium), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                        EsvText(stringResource(recordingStateResource(current.state)), style = v.titleTextStyle)
+                        val outcomeTitle = recordingSessionOutcomeTitle(current.state, sessionTaskState)
+                        EsvText(stringResource(outcomeTitle ?: recordingStateResource(current.state)), style = v.titleTextStyle)
                         // PPT 16: the effective time from the live session, not a timer.
                         RecordingEffectiveDuration(effectiveDurationUs)
                         EsvText(stringResource(R.string.advanced_copy_20), style = v.captionTextStyle)
@@ -203,8 +208,8 @@ fun RecordingScreen(
                             EsvText(stringResource(R.string.final_copy_95), style = v.captionTextStyle, color = v.colors.muted)
                         if (recordingCanStop(current.state)) EsvButton(stringResource(R.string.advanced_copy_24), onClick = onStopAndSave, modifier = Modifier.fillMaxWidth())
                         if (active && current.state != RecordingState.CANCELLING) EsvButton(stringResource(R.string.advanced_copy_25), onClick = onDiscard, modifier = Modifier.fillMaxWidth())
-                        if (current.state == RecordingState.CAPTURE_FINISHED)
-                            EsvText(stringResource(R.string.advanced_copy_26), style = v.captionTextStyle)
+                        if (current.state == RecordingState.CAPTURE_FINISHED) EsvText(stringResource(
+                            recordingSessionOutcomeCaption(sessionTaskState) ?: R.string.advanced_copy_26), style = v.captionTextStyle)
                     }
                 }
             }

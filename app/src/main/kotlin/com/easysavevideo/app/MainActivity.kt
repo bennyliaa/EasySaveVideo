@@ -854,6 +854,7 @@ class MainActivity : ComponentActivity() {
                         pendingRecordedEditorReference = null; recordedEditorNotice = null
                         navigate(EsvDestination.TASKS)
                     }, notice = recordedEditorNotice ?: saves.notice?.let { saveRuntimeNoticeText(it) },
+                    sessionTaskState = saves.recordingSnapshot?.request?.requestId?.let { id -> saves.records.firstOrNull { it.task.taskId == id }?.task?.state },
                     regionSetup = RecordingRegionSetup(regionGeometry, DefaultDisplayCaptureGeometry.scopeEvidence(),
                         canStart = !privateMode && saves.ready && saves.segmentRecording?.ready == true && saves.canRegionRecording() && saves.currentRecordingId == null,
                         unavailableReason = if (regionGeometry == null) stringResource(RuntimeMessageCopy.MAIN_DISPLAY_GEOMETRY_UNAVAILABLE.resource)

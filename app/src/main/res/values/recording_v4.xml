@@ -11,4 +11,9 @@
     <string name="rec_v4_segments_title">Segments</string>
     <string name="rec_v4_segment">Segment %1$d · %2$s</string>
     <string name="rec_v4_segment_current">Recording now · %1$s</string>
+    <string name="rec_v42_saved_title">Recording saved</string>
+    <string name="rec_v42_saved_caption">Verified and added to the library. Open it from Library or Save tasks.</string>
+    <string name="rec_v42_failed_title">Recording could not be saved</string>
+    <string name="rec_v42_failed_caption">Check the save task for its failure reason.</string>
+    <string name="rec_v42_cancelled_caption">This recording was cancelled; nothing was added to the library.</string>
 </resources>

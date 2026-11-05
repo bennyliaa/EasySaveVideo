@@ -11,4 +11,9 @@
     <string name="rec_v4_segments_title">片段</string>
     <string name="rec_v4_segment">片段 %1$d · %2$s</string>
     <string name="rec_v4_segment_current">正在录制 · %1$s</string>
+    <string name="rec_v42_saved_title">录制已保存</string>
+    <string name="rec_v42_saved_caption">已验证并加入媒体库，可在媒体库或保存任务中打开。</string>
+    <string name="rec_v42_failed_title">录制未能保存</string>
+    <string name="rec_v42_failed_caption">请在保存任务中查看失败原因。</string>
+    <string name="rec_v42_cancelled_caption">此次录制已取消，没有加入媒体库。</string>
 </resources>

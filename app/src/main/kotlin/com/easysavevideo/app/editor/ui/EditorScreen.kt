@@ -309,7 +309,8 @@ internal fun EditorScreen(
             val layout = editorPanelLayout(maxWidth.value, maxHeight.value, LocalDensity.current.fontScale, v.spacingMedium.value)
             val availableHeight = (maxHeight - v.spacingMedium * 2).coerceAtLeast(0.dp)
             if (layout.expanded) Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = availableHeight * 0.35f),
+                // Header wraps its content; 35% clipped its explanation and status card on a 2560x1600 tablet.
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = availableHeight * 0.5f),
                     verticalArrangement = Arrangement.spacedBy(v.spacingMedium), content = headerItems)
                 // PPT 17: preview above the segment strip, inspector beside them.
                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingMedium)) {

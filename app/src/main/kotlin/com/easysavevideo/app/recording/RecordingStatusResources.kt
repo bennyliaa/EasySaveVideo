@@ -95,3 +95,19 @@ internal fun recordingSegmentsPhaseResource(value: RecordingSegmentsPhase, verif
     RecordingSegmentsPhase.CANCELLED -> R.string.final_recording_segments_phase_label_11
     RecordingSegmentsPhase.FAILED -> R.string.final_recording_segments_phase_label_12
 }
+
+/** A closed capture is not yet a saved file; once the owning task ends, its outcome is the truth shown. */
+internal fun recordingSessionOutcomeTitle(state: RecordingState, task: com.easysavevideo.core.model.TaskState?): Int? =
+    if (state != RecordingState.CAPTURE_FINISHED) null else when (task) {
+        com.easysavevideo.core.model.TaskState.SUCCEEDED -> R.string.rec_v42_saved_title
+        com.easysavevideo.core.model.TaskState.FAILED -> R.string.rec_v42_failed_title
+        com.easysavevideo.core.model.TaskState.CANCELLED -> R.string.final_recording_state_label_12
+        else -> null
+    }
+
+internal fun recordingSessionOutcomeCaption(task: com.easysavevideo.core.model.TaskState?): Int? = when (task) {
+    com.easysavevideo.core.model.TaskState.SUCCEEDED -> R.string.rec_v42_saved_caption
+    com.easysavevideo.core.model.TaskState.FAILED -> R.string.rec_v42_failed_caption
+    com.easysavevideo.core.model.TaskState.CANCELLED -> R.string.rec_v42_cancelled_caption
+    else -> null
+}
