@@ -92,6 +92,8 @@ fun BrowserScreen(
     settingsEditable: Boolean = false,
     isFilePromptCurrent: (SystemBrowserHost.FileChoice) -> Boolean = { false },
     onPresentationApplied: () -> Unit = {},
+    quickPanel: BrowserQuickPanel? = null,
+    onQuickPanelHandled: () -> Unit = {},
     onPresentationLayout: () -> Unit = {},
 ) {
     val visuals = LocalEsvVisuals.current
@@ -239,6 +241,28 @@ fun BrowserScreen(
         focus.clearFocus(); editing = false; address = ""; videoInput = ""; videoInputError = false
         closeHistory(); bookmarksOpen = false; settingsOpen = false; confirmCookies = false; moreControls = false
         addressClearToken = addressClearGate.invalidate(); videoClearToken = videoClearGate.invalidate()
+    }
+    // Discover quick entries (PPT 6) ask once for an existing surface. The request is consumed first and
+    // runs only through the same guards as the matching button; a refused request leaves the page as is.
+    LaunchedEffect(quickPanel) {
+        val request = quickPanel ?: return@LaunchedEffect
+        onQuickPanelHandled()
+        when (request) {
+            BrowserQuickPanel.HISTORY -> ordinaryHistory?.let { runtime ->
+                if (rootActionAllowed() && canSubmitNewTabInput(newTabInputGeneration) && browser.state.selectedTab?.incognito == false) {
+                    historyOwner.invalidate()
+                    editing = false; focus.clearFocus(); settingsOpen = false; bookmarksOpen = false
+                    historyOpen = true
+                    runtime.load()
+                }
+            }
+            BrowserQuickPanel.BOOKMARKS -> if (bookmarks != null && rootActionAllowed()) {
+                editing = false; focus.clearFocus(); closeHistory(); settingsOpen = false; bookmarksOpen = true
+            }
+            BrowserQuickPanel.INCOGNITO -> if (!privateMode && privateReady && privateModeActionAllowed()) {
+                focus.clearFocus(); if (browser.enterPrivateMode()) prepareModeChange()
+            }
+        }
     }
     val backSelection = saveRuntime?.currentSelectionPresentationIdentity
     BackHandler(enabled = (saveRuntime?.selection != null || historyOpen || bookmarksOpen || settingsOpen || browser.fullScreenView != null || browser.selectedView()?.canGoBack() == true)) {

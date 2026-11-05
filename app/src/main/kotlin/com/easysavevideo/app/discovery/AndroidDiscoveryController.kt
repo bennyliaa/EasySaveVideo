@@ -565,6 +565,26 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
             } finally { thumbnailAppliedIntent.set(thumbnailIntent) }
         }
     }
+    /** Numbered pager: shows an already materialized page only; never creates demand or a new page. */
+    fun showMaterializedPage(index: Int, target: DiscoveryControlTarget? = state.controlTarget, from: Int = state.pageIndex,
+        lifecycle: Long = pageLifecycle.get()) {
+        if (closed.get() || target == null || target != state.controlTarget || from != state.pageIndex ||
+            lifecycle != pageLifecycle.get() || !foreground || !visible || index < 0 || index == from) return
+        val thumbnailIntent = beginThumbnailIntent()
+        submit {
+            try {
+                val c = coordinator ?: return@submit
+                if (target != currentControlTarget(c) || from != pageIndex || lifecycle != pageLifecycle.get() ||
+                    !foreground || !visible || managementRevision != CommonsSourceRegistration.managementRevision) return@submit
+                val checkpoint = c.currentCheckpoint() ?: return@submit
+                if (checkpoint.pool.pages.none { it.pageIndex == index }) return@submit
+                nextPageDemand.cancel()
+                pageIndex = index
+                notice = null
+                refresh()
+            } finally { thumbnailAppliedIntent.set(thumbnailIntent) }
+        }
+    }
     fun cancelNextPage(target: DiscoveryControlTarget? = state.controlTarget) = submit {
         val c = coordinator ?: return@submit
         if (target == null || target != currentControlTarget(c)) return@submit

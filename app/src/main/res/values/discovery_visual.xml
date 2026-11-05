@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_visual_brand_latin">EasySaveVideo</string>
+    <string name="discovery_visual_tagline">Search for videos you are interested in</string>
+    <string name="discovery_visual_address_go">Open the entered address</string>
+    <string name="discovery_visual_address_hint">Enter a web address</string>
+    <string name="discovery_visual_quick_entries">Quick entries</string>
+    <string name="discovery_visual_recent_title">Recent local searches</string>
+    <string name="discovery_visual_recent_clear">Clear history</string>
+    <string name="discovery_visual_recent_empty">Searches you run here are listed for this session only. They are not uploaded.</string>
+    <string name="discovery_visual_recent_pick">Fill in search: %1$s</string>
+    <string name="discovery_visual_source_chip">Source: %1$s</string>
+    <string name="discovery_visual_filters_title">Filters</string>
+    <string name="discovery_visual_policy_title">Video display policy</string>
+    <string name="discovery_visual_source_title">Source</string>
+    <string name="discovery_visual_page_size">Per page: %1$d</string>
+    <string name="discovery_visual_apply_filters">Apply and search</string>
+    <string name="discovery_visual_more_options">All discovery options</string>
+    <string name="discovery_visual_open_hint_title">Tap a card to open the original page</string>
+    <string name="discovery_visual_open_hint">View the video on the original site, then decide whether to save it.</string>
+    <string name="discovery_visual_card_rights">Source and license</string>
+    <string name="discovery_visual_page_number">Page %1$d</string>
+    <string name="discovery_visual_page_current">Page %1$d, current page</string>
+    <string name="discovery_visual_status_details">Status details</string>
+    <string name="discovery_visual_status_hide">Hide status details</string>
+    <string name="discovery_visual_empty_change_source">Change source</string>
+    <string name="discovery_visual_empty_adjust_filters">Adjust filters</string>
+    <string name="discovery_visual_empty_tips_title">Tips</string>
+    <string name="discovery_visual_empty_tip_source">Try a different source</string>
+    <string name="discovery_visual_empty_tip_filters">Check whether the filters are too strict</string>
+    <string name="discovery_visual_empty_tip_address">Enter a web address above to open a specific page</string>
+</resources>

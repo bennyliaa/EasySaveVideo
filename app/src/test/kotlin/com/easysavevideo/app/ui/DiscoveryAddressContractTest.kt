@@ -22,7 +22,8 @@ class DiscoveryAddressContractTest {
     }
     @Test fun addressEditorPrecedesTitleQueryAndBodyInBoundedScrollableHeader() {
         val ui = source("ui/DiscoveryScreen")
-        assertBefore(ui, "heightIn(max = paneLayout.headerMaxHeightDp.dp).verticalScroll(headerScroll)", "OutlinedTextField(renderedAddress")
+        assertBefore(ui, "heightIn(max = headerMaxHeight).verticalScroll(headerScroll)", "OutlinedTextField(renderedAddress")
+        assertTrue(ui.contains("else paneLayout.headerMaxHeightDp.dp"))
         assertBefore(ui, "OutlinedTextField(renderedAddress", "R.string.flow_discoveryscreen_0")
         assertBefore(ui, "OutlinedTextField(renderedAddress", "OutlinedTextField(draft.query")
         assertTrue(ui.contains("if (addressLayout.stackSearch)"))

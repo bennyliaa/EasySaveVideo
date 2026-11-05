@@ -1,0 +1,5 @@
+<resources>
+    <string name="developer_tools_title">开发者工具（Debug）</string>
+    <string name="developer_tools_show">展开开发者工具</string>
+    <string name="developer_tools_hide">收起开发者工具</string>
+</resources>

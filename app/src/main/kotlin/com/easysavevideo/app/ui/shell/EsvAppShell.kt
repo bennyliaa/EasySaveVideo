@@ -6,10 +6,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.material3.windowsizeclass.*
 import androidx.compose.runtime.*
@@ -23,6 +20,10 @@ import androidx.navigation.NavHostController
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.compose.*
 import com.easysavevideo.app.R
+import com.easysavevideo.app.theme.LocalEsvVisuals
+import com.easysavevideo.app.ui.EsvBrandMark
+import com.easysavevideo.app.ui.EsvGlyphs
+import androidx.compose.ui.Alignment
 
 @Composable
 fun EsvAppShell(controller: NavHostController, initial: EsvDestination,
@@ -33,9 +34,10 @@ fun EsvAppShell(controller: NavHostController, initial: EsvDestination,
     val labels = mapOf(EsvDestination.DISCOVER to R.string.ui_discover,
         EsvDestination.TASKS to R.string.ui_tasks, EsvDestination.RECORD to R.string.ui_record,
         EsvDestination.LIBRARY to R.string.ui_library)
-    val icons = mapOf(EsvDestination.DISCOVER to Icons.Default.Search,
-        EsvDestination.TASKS to Icons.Default.List, EsvDestination.RECORD to Icons.Default.PlayArrow,
-        EsvDestination.LIBRARY to Icons.Default.Menu)
+    val icons = mapOf(EsvDestination.DISCOVER to EsvGlyphs.discover,
+        EsvDestination.TASKS to EsvGlyphs.tasks, EsvDestination.RECORD to EsvGlyphs.record,
+        EsvDestination.LIBRARY to EsvGlyphs.library)
+    val visuals = LocalEsvVisuals.current
     val headerScroll = rememberScrollState()
     val railScroll = rememberScrollState()
     val bottomScroll = rememberScrollState()
@@ -51,16 +53,22 @@ fun EsvAppShell(controller: NavHostController, initial: EsvDestination,
             lowWindow = windowSize.heightSizeClass == WindowHeightSizeClass.Compact,
             horizontalInsetsDp = horizontalInsetsDp)
         Scaffold(topBar = {
+            // PPT 6/34: brand on the start side, Settings as the top auxiliary entry. Discover
+            // shows its own brand header, so the bar keeps only the always-reachable entry there.
             if (chromeVisible) Row(Modifier.fillMaxWidth().statusBarsPadding()
-                .heightIn(max = layout.headerMaxHeightDp.dp).verticalScroll(headerScroll),
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { onNavigate(EsvDestination.DISCOVER) }, enabled = navigationEnabled,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text(stringResource(R.string.ui_app_name))
-                }
-                TextButton(onClick = { onNavigate(EsvDestination.SETTINGS) }, enabled = navigationEnabled,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text(stringResource(R.string.ui_settings))
+                .heightIn(max = layout.headerMaxHeightDp.dp).verticalScroll(headerScroll)
+                .padding(horizontal = visuals.spacingSmall),
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                if (destination != EsvDestination.DISCOVER && !layout.rail) TextButton(onClick = { onNavigate(EsvDestination.DISCOVER) }, enabled = navigationEnabled,
+                    modifier = Modifier.weight(1f, fill = false).heightIn(min = 48.dp)) {
+                    EsvBrandMark(visuals.iconSize)
+                    Spacer(Modifier.width(visuals.spacingSmall))
+                    Text(stringResource(R.string.ui_app_name), style = visuals.sectionTextStyle.copy(color = visuals.colors.text))
+                } else Spacer(Modifier.weight(1f))
+                val settingsLabel = stringResource(R.string.ui_settings)
+                IconButton(onClick = { onNavigate(EsvDestination.SETTINGS) }, enabled = navigationEnabled,
+                    modifier = Modifier.heightIn(min = 48.dp)) {
+                    Icon(Icons.Default.Settings, contentDescription = settingsLabel, tint = visuals.colors.text)
                 }
             }
         }, bottomBar = {
@@ -79,7 +87,8 @@ fun EsvAppShell(controller: NavHostController, initial: EsvDestination,
         }) { padding ->
             Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 if (chromeVisible && layout.rail) NavigationRail(
-                    modifier = Modifier.width(layout.railWidthDp.dp).fillMaxHeight().verticalScroll(railScroll)) {
+                    modifier = Modifier.width(layout.railWidthDp.dp).fillMaxHeight().verticalScroll(railScroll),
+                    header = { EsvBrandMark(visuals.iconSize * 2, Modifier.padding(vertical = visuals.spacingMedium)) }) {
                     EsvDestination.roots.forEach { root ->
                         val label = stringResource(labels.getValue(root))
                         NavigationRailItem(selected = destination !in listOf(EsvDestination.SETTINGS, EsvDestination.SOURCES) && destination.root == root,

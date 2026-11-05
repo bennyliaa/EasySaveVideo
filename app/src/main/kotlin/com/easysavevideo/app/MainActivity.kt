@@ -246,6 +246,8 @@ class MainActivity : ComponentActivity() {
     private var pendingEditorCheckpoint by mutableStateOf<String?>(null)
     private val showingRecording get() = activeDestination == EsvDestination.RECORD
     private var recordingSelectionMode by mutableStateOf(RecordingSelectionMode.BASIC)
+    // One-shot Discover quick-entry request; consumed by the next composed BrowserScreen.
+    private var browserQuickPanel by mutableStateOf<com.easysavevideo.app.ui.BrowserQuickPanel?>(null)
     private var previewReceiptState by mutableStateOf<MediaCommitReceipt?>(null)
     private var previewReceipt: MediaCommitReceipt?
         get() = previewReceiptState
@@ -977,12 +979,13 @@ class MainActivity : ComponentActivity() {
                             saves.segmentRecording?.previewActive != true && previewReceipt == null && libraryPreviewReference == null
                     }
                     DiscoveryScreen(discovery, settings.discovery, isForeground,
-                    evaluationControls = { com.easysavevideo.app.ui.SaveEvaluationPanel(saveEvaluation, discovery.state.demo,
+                    evaluationControls = { com.easysavevideo.app.ui.DeveloperToolsEntry {
+                        com.easysavevideo.app.ui.SaveEvaluationPanel(saveEvaluation, discovery.state.demo,
                         finish = { saveEvaluation.finish(saves::finishSaveEvaluation) }, exportState = evaluationExportState,
                         onExport = { report -> evaluationExport?.begin(report) == true },
                         onCancelExport = { evaluationExport?.export?.reportChanged() })
                         if (BuildConfig.DEBUG) com.easysavevideo.app.ui.CommonsStageDiagnosticsPanel(discovery)
-                    },
+                    } },
                     onEvaluateCandidate = if (!BuildConfig.DEBUG) null else { target, candidate, lifecycle ->
                         val sourceCurrent = { isForeground && activeDestination == EsvDestination.DISCOVER && !isDestroyed && !isFinishing &&
                             !saves.scanning && saves.selection == null && !saves.preparingStream && saves.hlsPreparation == null &&
@@ -1021,6 +1024,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }, onManageProviders = ::openProviderManagement,
                     onBrowser = { navigate(EsvDestination.BROWSER); discovery.setVisibility(isForeground, false) },
+                    onHistory = { browserQuickPanel = com.easysavevideo.app.ui.BrowserQuickPanel.HISTORY; navigate(EsvDestination.BROWSER); discovery.setVisibility(isForeground, false) },
+                    onBookmarks = { browserQuickPanel = com.easysavevideo.app.ui.BrowserQuickPanel.BOOKMARKS; navigate(EsvDestination.BROWSER); discovery.setVisibility(isForeground, false) },
+                    onIncognito = { browserQuickPanel = com.easysavevideo.app.ui.BrowserQuickPanel.INCOGNITO; navigate(EsvDestination.BROWSER); discovery.setVisibility(isForeground, false) },
                     onOpen = { request ->
                         com.easysavevideo.app.discovery.dispatchDiscoveryCardOpen(request, { discovery.state },
                             { discovery.cardNavigationLifecycle },
@@ -1145,6 +1151,7 @@ class MainActivity : ComponentActivity() {
                         browser.applySettings(value.browser); persistence.saveSettings(value)
                     }
                 }, settingsEditable = settingsReady && persistence.settingsLoaded && isForeground && activeDestination == EsvDestination.BROWSER,
+                    quickPanel = browserQuickPanel, onQuickPanelHandled = { browserQuickPanel = null },
                     filePrompt = filePrompt,
                     onFileCancel = { choice ->
                         if (filePrompt === choice) { filePrompt = null; browser.finishFiles(choice, null) }

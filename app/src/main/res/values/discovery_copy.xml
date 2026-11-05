@@ -73,10 +73,10 @@
     <string name="discovery_copy_71">Confirm source progress reset</string>
     <string name="discovery_copy_72">Confirm Seen history clearing</string>
     <string name="discovery_copy_73">Cancel</string>
-    <string name="discovery_copy_74">Prefer new content</string>
-    <string name="discovery_copy_75">Hide opened or played content</string>
-    <string name="discovery_copy_76">Hide shown content</string>
-    <string name="discovery_copy_77">Show all (still deduplicated)</string>
+    <string name="discovery_copy_74">Prefer new videos</string>
+    <string name="discovery_copy_75">Hide watched videos</string>
+    <string name="discovery_copy_76">Hide all previously shown videos</string>
+    <string name="discovery_copy_77">Show all videos</string>
     <string name="discovery_copy_78">Local data unavailable; discovery paused, browser remains available</string>
     <string name="discovery_copy_79">Restoring local discovery data</string>
     <string name="discovery_copy_80">Query invalid or too long after normalization; edit and retry</string>

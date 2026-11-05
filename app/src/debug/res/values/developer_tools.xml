@@ -1,0 +1,5 @@
+<resources>
+    <string name="developer_tools_title">Developer tools (Debug)</string>
+    <string name="developer_tools_show">Show developer tools</string>
+    <string name="developer_tools_hide">Hide developer tools</string>
+</resources>

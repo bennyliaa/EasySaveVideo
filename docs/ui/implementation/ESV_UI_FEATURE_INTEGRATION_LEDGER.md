@@ -802,3 +802,14 @@ Evidence artifacts/ui/discovery-page-demand-20261013; implementation notes
 DISCOVERY_PAGE_DEMAND_20261013.md. Actual Android/SQLite/Compose lifecycle, rendering,
 accessibility and font200 acceptance NOT_RUN. No APK/device/emulator/public-site,
 network thumbnail or real media operation. Installed packages remain unchanged.
+
+## UI-E V1 shell and Discovery visual alignment (2026-11-04)
+
+PPT 1/4–8/25/28/34. Shell brand + Settings top entry, four icon destinations, rail brand header;
+Discovery new tab (brand, address, separate search, History/Bookmarks/Incognito quick entries,
+session-only recent searches), two-column cards with duration badge, materialized-only numbered
+pager, filter chips, tablet filter sidebar, PPT 25 next steps, Debug-only collapsed developer tools.
+Exact four policy names per PPT 34. Quick entries reuse existing browser panel guards; numbered
+pages only show materialized pages (`showMaterializedPage` creates no demand). No dependency,
+domain, scheduler, Seen History or zero-Provider change. Details, differences and emulator
+evidence: UI_V1_SHELL_DISCOVERY_20261104.md.

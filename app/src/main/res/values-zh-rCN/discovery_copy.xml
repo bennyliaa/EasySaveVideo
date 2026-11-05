@@ -73,10 +73,10 @@
     <string name="discovery_copy_71">确认重置此来源进度</string>
     <string name="discovery_copy_72">确认清除 Seen 历史</string>
     <string name="discovery_copy_73">取消</string>
-    <string name="discovery_copy_74">优先新内容</string>
-    <string name="discovery_copy_75">隐藏打开或播放过的内容</string>
-    <string name="discovery_copy_76">隐藏展示过的内容</string>
-    <string name="discovery_copy_77">显示全部（仍去重）</string>
+    <string name="discovery_copy_74">优先显示新视频</string>
+    <string name="discovery_copy_75">隐藏已看过的视频</string>
+    <string name="discovery_copy_76">隐藏所有已展示过的视频</string>
+    <string name="discovery_copy_77">显示全部视频</string>
     <string name="discovery_copy_78">本地数据不可用，已暂停发现；浏览器仍可用</string>
     <string name="discovery_copy_79">正在恢复本地发现数据</string>
     <string name="discovery_copy_80">关键词无效或规范化后过长，请修改后重试</string>
