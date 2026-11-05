@@ -56,7 +56,7 @@ fun EsvAppShell(controller: NavHostController, initial: EsvDestination,
             // PPT 6/34: brand on the start side, Settings as the top auxiliary entry, in one compact row.
             // Discover hosts the entry in its own header row and rail layouts in the rail, so neither
             // spends a separate row on a lone gear (UI V1.1).
-            if (chromeVisible && !layout.rail && destination != EsvDestination.DISCOVER) Row(Modifier.fillMaxWidth().statusBarsPadding()
+            if (chromeVisible && !layout.rail && destination !in PAGE_HOSTED_SETTINGS) Row(Modifier.fillMaxWidth().statusBarsPadding()
                 .heightIn(max = layout.headerMaxHeightDp.dp).verticalScroll(headerScroll)
                 .padding(horizontal = visuals.spacingSmall),
                 horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -108,8 +108,8 @@ fun EsvAppShell(controller: NavHostController, initial: EsvDestination,
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
-                    // Discover on narrow windows hosts the Settings entry in its own header row.
-                    val pageSettings = if (chromeVisible && !layout.rail && destination == EsvDestination.DISCOVER)
+                    // Discover and Browser on narrow windows host the Settings entry themselves (header row / menu).
+                    val pageSettings = if (chromeVisible && !layout.rail && destination in PAGE_HOSTED_SETTINGS)
                         EsvPageSettingsEntry(navigationEnabled) { onNavigate(EsvDestination.SETTINGS) } else null
                     CompositionLocalProvider(LocalEsvPageSettingsEntry provides pageSettings) {
                         NavHost(controller, startDestination = initial.route,
@@ -129,3 +129,6 @@ fun EsvAppShell(controller: NavHostController, initial: EsvDestination,
 /** Settings entry a page hosts itself when the shell shows no top bar for it. */
 class EsvPageSettingsEntry(val enabled: Boolean, val open: () -> Unit)
 val LocalEsvPageSettingsEntry = compositionLocalOf<EsvPageSettingsEntry?> { null }
+
+/** Narrow-window destinations that host Settings themselves instead of spending a top-bar row (PPT 6/9). */
+internal val PAGE_HOSTED_SETTINGS = setOf(EsvDestination.DISCOVER, EsvDestination.BROWSER)

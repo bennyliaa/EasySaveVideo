@@ -2,4 +2,6 @@
     <string name="developer_tools_title">Developer tools (Debug)</string>
     <string name="developer_tools_show">Show developer tools</string>
     <string name="developer_tools_hide">Hide developer tools</string>
+    <string name="developer_tools_stop_cards">Stop card preview (PPT 26)</string>
+    <string name="developer_tools_stop_cards_note">Visual preview only: no task, error or notice is created.</string>
 </resources>

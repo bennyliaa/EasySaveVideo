@@ -36,6 +36,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.pluralStringResource
 import com.easysavevideo.app.browser.bookmarks.*
 import com.easysavevideo.app.browser.history.*
 import androidx.compose.ui.Alignment
@@ -315,8 +316,9 @@ fun BrowserScreen(
                     OutlinedTextField(value = address, onValueChange = { if (clearOwnerCurrent()) { editing = true; address = it.take(8192); addressClearToken = addressClearGate.invalidate() } },
                         modifier = Modifier.weight(1f).semantics { contentDescription = addressDescription },
                         textStyle = visuals.bodyTextStyle, singleLine = true, shape = RoundedCornerShape(visuals.corner),
-                        leadingIcon = { Icon(if (privateMode) EsvGlyphs.incognito else EsvGlyphs.link, contentDescription = null,
-                            Modifier.size(visuals.iconSize), tint = visuals.colors.muted) },
+                        // Phones give the address the width (PPT 9); the private banner below still marks Incognito.
+                        leadingIcon = if (wide) { { Icon(if (privateMode) EsvGlyphs.incognito else EsvGlyphs.link, contentDescription = null,
+                            Modifier.size(visuals.iconSize), tint = visuals.colors.muted) } } else null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = if (privateMode) false else null),
                         keyboardActions = KeyboardActions(onGo = { go() }),
                         trailingIcon = { if (editing && address.isNotEmpty()) InputClearButton(R.string.input_clear_address,
@@ -330,12 +332,11 @@ fun BrowserScreen(
                     } else IconButton(onClick = { if (rootActionAllowed()) browser.reload() }, enabled = selected?.address != null) {
                         Icon(EsvGlyphs.reload, contentDescription = stringResource(R.string.flow_browserscreen_14))
                     }
-                    val tabCountLabel = stringResource(R.string.browser_v2_tabs, state.tabs.size)
-                    OutlinedButton(onClick = { if (rootActionAllowed()) tabsExpanded = !tabsExpanded },
-                        shape = RoundedCornerShape(visuals.corner), contentPadding = PaddingValues(0.dp),
-                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics {
-                            contentDescription = tabCountLabel; this.selected = tabsExpanded || wide }) {
-                        Text("${state.tabs.size}")
+                    val tabCountLabel = pluralStringResource(R.plurals.browser_v2_tabs, state.tabs.size, state.tabs.size)
+                    IconButton(onClick = { if (rootActionAllowed()) tabsExpanded = !tabsExpanded },
+                        modifier = Modifier.semantics { contentDescription = tabCountLabel; this.selected = tabsExpanded || wide }) {
+                        Box(Modifier.size(visuals.iconSize + visuals.spacingSmall).border(visuals.borderWidth * 2, visuals.colors.text, RoundedCornerShape(visuals.corner)),
+                            contentAlignment = Alignment.Center) { Text("${state.tabs.size}", style = visuals.captionTextStyle.copy(color = visuals.colors.text)) }
                     }
                     IconButton(onClick = { if (rootActionAllowed()) moreControls = !moreControls }) {
                         Icon(EsvGlyphs.more, contentDescription = stringResource(if (moreControls) R.string.flow_less else R.string.flow_more))
@@ -405,6 +406,10 @@ fun BrowserScreen(
                     BrowserMenuAction(stringResource(R.string.flow_browserscreen_7), onClick = { if (rootActionAllowed()) onSaveTasks() })
                     BrowserMenuAction(stringResource(R.string.flow_browserscreen_8), onClick = { if (rootActionAllowed()) onLibrary() })
                     BrowserMenuAction(stringResource(R.string.flow_browserscreen_2), onClick = { if (rootActionAllowed()) { closeHistory(); bookmarksOpen = false; settingsOpen = !settingsOpen; focus.clearFocus() } })
+                    // App Settings (the shell shows no top bar here on narrow windows).
+                    com.easysavevideo.app.ui.shell.LocalEsvPageSettingsEntry.current?.let { entry ->
+                        BrowserMenuAction(stringResource(R.string.ui_settings), onClick = { if (rootActionAllowed()) entry.open() }, enabled = entry.enabled)
+                    }
                     BrowserMenuAction(stringResource(if (privateMode) R.string.private_browser_return_ordinary else R.string.private_browser_enter),
                         enabled = privateModeActionAllowed() && (privateMode || privateReady), onClick = {
                             if (!privateModeActionAllowed()) return@BrowserMenuAction

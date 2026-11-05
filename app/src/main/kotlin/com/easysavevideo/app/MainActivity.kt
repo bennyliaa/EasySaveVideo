@@ -919,7 +919,8 @@ class MainActivity : ComponentActivity() {
                             !browser.pickerInFlight && !browser.hasPendingFileChoice && browser.jsDialog == null && browser.fullScreenView == null
                     },
                     onBrowser = { navigate(EsvDestination.BROWSER) },
-                    onBack = { backTo() },
+                    // "Back to browsing" returns to the open browser tab; the root switch already discarded it from the back stack.
+                    onBack = { if (browsingReturnTarget(browser.state.tabs.size) == EsvDestination.BROWSER) navigate(EsvDestination.BROWSER) else backTo() },
                     onRecord = { navigate(EsvDestination.RECORD) },
                     onLibrary = { navigate(EsvDestination.LIBRARY); discovery.setVisibility(false, false) },
                     onPreview = { record -> previewReceipt = record.receipt })
@@ -985,6 +986,7 @@ class MainActivity : ComponentActivity() {
                         onExport = { report -> evaluationExport?.begin(report) == true },
                         onCancelExport = { evaluationExport?.export?.reportChanged() })
                         if (BuildConfig.DEBUG) com.easysavevideo.app.ui.CommonsStageDiagnosticsPanel(discovery)
+                        com.easysavevideo.app.save.SaveStopCardPreview()
                     } },
                     onEvaluateCandidate = if (!BuildConfig.DEBUG) null else { target, candidate, lifecycle ->
                         val sourceCurrent = { isForeground && activeDestination == EsvDestination.DISCOVER && !isDestroyed && !isFinishing &&

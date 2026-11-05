@@ -24,16 +24,7 @@ internal fun SaveFailureGuidance(record: SaveRecord, runtime: AndroidSaveRuntime
     val identity = FailedTaskIdentity.from(record)
     val command = remember(identity) { FailureBrowserCommand(identity) }
     var result by remember(identity) { mutableStateOf<FailureNavigationResult?>(null) }
-    // PPT 26: a titled stop card. Text and actions are the existing advice; nothing retries or switches method.
-    Column(Modifier.fillMaxWidth().border(v.borderWidth, v.colors.error, RoundedCornerShape(v.cardCorner))
-        .background(v.colors.surface, RoundedCornerShape(v.cardCorner)).padding(v.spacingMedium),
-        verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-            Icon(Icons.Default.Warning, contentDescription = null, Modifier.size(v.iconSize), tint = v.colors.error)
-            EsvText(stringResource(saveFailureIssueTitle(advice)), style = v.sectionTextStyle)
-        }
-        EsvText(stringResource(R.string.save_failure_next), style = v.bodyTextStyle)
-        EsvText(stringResource(saveFailureAdviceResource(advice)), style = v.captionTextStyle)
+    SaveStopCard(advice) {
         if (advice.canReturnToBrowser) {
             EsvText(stringResource(R.string.save_failure_fresh_boundary), style = v.captionTextStyle, color = v.colors.muted)
             if (onBrowser != null) EsvButton(stringResource(R.string.save_failure_open_browser), onClick = {
@@ -46,6 +37,26 @@ internal fun SaveFailureGuidance(record: SaveRecord, runtime: AndroidSaveRuntime
         result?.takeIf { it != FailureNavigationResult.ACCEPTED }?.let {
             EsvText(stringResource(failureNavigationResultResource(it)), color = v.colors.error, style = v.captionTextStyle)
         }
+    }
+}
+
+/**
+ * PPT 26 stop card: title and advice text for one existing advice category; [actions] are the caller's
+ * real, gated commands. Nothing here retries, switches method or reports success.
+ */
+@Composable
+internal fun SaveStopCard(advice: SaveFailureAdvice, actions: @Composable ColumnScope.() -> Unit) {
+    val v = LocalEsvVisuals.current
+    Column(Modifier.fillMaxWidth().border(v.borderWidth, v.colors.error, RoundedCornerShape(v.cardCorner))
+        .background(v.colors.surface, RoundedCornerShape(v.cardCorner)).padding(v.spacingMedium),
+        verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+            Icon(Icons.Default.Warning, contentDescription = null, Modifier.size(v.iconSize), tint = v.colors.error)
+            EsvText(stringResource(saveFailureIssueTitle(advice)), style = v.sectionTextStyle)
+        }
+        EsvText(stringResource(R.string.save_failure_next), style = v.bodyTextStyle)
+        EsvText(stringResource(saveFailureAdviceResource(advice)), style = v.captionTextStyle)
+        actions()
     }
 }
 

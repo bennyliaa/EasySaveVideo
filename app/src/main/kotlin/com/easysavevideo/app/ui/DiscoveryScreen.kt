@@ -645,7 +645,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                     verticalArrangement = Arrangement.spacedBy(v.spacingSmall), horizontalAlignment = Alignment.CenterHorizontally) {
                     val bodyText = requireNotNull(discoveryBodyText(bodyState))
                     // Compact PPT 25 layout: reason, then the next steps within the first screen.
-                    EsvBrandMark(v.iconSize * 2)
+                    EsvBrandMark(v.iconSize)
                     EsvText(stringResource(bodyText.title), style = v.sectionTextStyle)
                     EsvText(stringResource(bodyText.detail), style = v.captionTextStyle, color = v.colors.muted)
                     if (bodyText.showFilterGuidance && state.profile.filters.safeSearch && !state.demo) {
@@ -660,6 +660,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                             } else null,
                             onApplyDraft = if (canSearch && DiscoveryFilterPresentationPolicy.isDirty(draft)) { { search() } } else null)
                     }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
                     discoveryBodyRecovery(bodyState)?.let { recovery ->
                         EsvButton(stringResource(discoveryBodyRecoveryLabel(recovery)), onClick = {
                             dispatchDiscoveryBodyRecovery(recovery, state, controller.state,
@@ -670,6 +671,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                         }, enabled = active && state.ready && !state.storageUnavailable && !controller.filterSearchPending)
                     }
                     EsvButton(stringResource(R.string.flow_discoveryscreen_14), onClick = onBrowser)
+                    }
                     if (bodyState in DISCOVERY_EMPTY_RESULT_STATES) DiscoveryEmptyTips()
                 } else LazyVerticalGrid(GridCells.Fixed(columns), state = grid, modifier = Modifier.weight(1f).fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(v.spacingSmall), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
@@ -730,7 +732,8 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             if (state.nextPagePending) {
                 EsvText(stringResource(R.string.discovery_page_waiting), style = v.captionTextStyle)
                 EsvButton(stringResource(R.string.discovery_page_cancel), onClick = { controller.cancelNextPage(state.controlTarget) })
-            } else if (DiscoveryPagerPolicy.sourcesExhausted(state.status)) {
+            } else if (bodyState == DiscoveryBodyState.CONTENT && DiscoveryPagerPolicy.sourcesExhausted(state.status)) {
+                // An empty body already states why; this footer line only accompanies visible results.
                 EsvText(stringResource(R.string.discovery_pages_exhausted), style = v.captionTextStyle)
             }
             // Debug builds only: a collapsed developer-tools row at the end of the page, never above the brand.

@@ -16,3 +16,7 @@ enum class EsvDestination(val route: String) {
         fun fromRoute(route: String?) = entries.firstOrNull { it.route == route } ?: DISCOVER
     }
 }
+
+/** "Back to browsing" target: the existing browser tab whenever one is open, otherwise Discover. */
+internal fun browsingReturnTarget(openTabs: Int): EsvDestination =
+    if (openTabs > 0) EsvDestination.BROWSER else EsvDestination.DISCOVER

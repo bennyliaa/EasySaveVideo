@@ -255,8 +255,19 @@ fun SaveSelectionPanel(runtime: AndroidSaveRuntime, browser: SystemBrowserHost, 
     Column(modifier.fillMaxWidth().background(panel.background, RoundedCornerShape(panel.corner))
         .verticalScroll(rememberScrollState()).padding(panel.padding), verticalArrangement = Arrangement.spacedBy(v.spacingCompact)) {
         EsvText(stringResource(R.string.flow_savetaskscreen_22), style = v.titleTextStyle)
-        EsvText(stringResource(R.string.flow_savetaskscreen_23), style = v.captionTextStyle, color = v.colors.muted)
-        EsvText(stringResource(R.string.flow_savetaskscreen_24), style = v.captionTextStyle, color = v.colors.muted)
+        // One line by default; the full candidate and access notes stay one tap away.
+        var notesOpen by remember(selection) { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            EsvText(stringResource(R.string.save_v2_disclaimer_short), style = v.captionTextStyle, color = v.colors.muted,
+                modifier = Modifier.weight(1f))
+            TextButton(onClick = { notesOpen = !notesOpen }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(if (notesOpen) R.string.save_v2_learn_less else R.string.save_v2_learn_more))
+            }
+        }
+        if (notesOpen) {
+            EsvText(stringResource(R.string.flow_savetaskscreen_23), style = v.captionTextStyle, color = v.colors.muted)
+            EsvText(stringResource(R.string.flow_savetaskscreen_24), style = v.captionTextStyle, color = v.colors.muted)
+        }
         // PPT 10: one card per detected media; each states its method, Free / Save Pro, and that size is unknown.
         selection.candidates.forEach { candidate ->
             Column(Modifier.fillMaxWidth().border(v.borderWidth, v.colors.border, RoundedCornerShape(v.cardCorner))

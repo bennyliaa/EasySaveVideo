@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="browser_v2_save_video">Save video</string>
-    <string name="browser_v2_tabs">%1$d open tabs</string>
+    <plurals name="browser_v2_tabs">
+        <item quantity="one">%1$d open tab</item>
+        <item quantity="other">%1$d open tabs</item>
+    </plurals>
+    <string name="save_v2_disclaimer_short">Candidates may be ads or other clips; details are verified before saving.</string>
+    <string name="save_v2_learn_more">Learn more</string>
+    <string name="save_v2_learn_less">Show less</string>
     <string name="save_v2_title">Choose a video to save</string>
     <string name="save_v2_size_unknown">Size unknown</string>
     <string name="save_v2_free">Free</string>

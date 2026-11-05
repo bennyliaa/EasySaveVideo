@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="browser_v2_save_video">保存视频</string>
-    <string name="browser_v2_tabs">%1$d 个标签页</string>
+    <plurals name="browser_v2_tabs">
+        <item quantity="other">%1$d 个标签页</item>
+    </plurals>
+    <string name="save_v2_disclaimer_short">候选可能是广告或其他片段；保存前会在本地核实。</string>
+    <string name="save_v2_learn_more">了解更多</string>
+    <string name="save_v2_learn_less">收起</string>
     <string name="save_v2_title">选择要保存的视频</string>
     <string name="save_v2_size_unknown">大小未知</string>
     <string name="save_v2_free">免费</string>
