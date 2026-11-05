@@ -88,7 +88,9 @@ internal fun TaskStageList(record: SaveRecord) {
                 TaskStageMarker(status)
                 Column {
                     EsvText(stringResource(when (stage) {
-                        TaskStage.TRANSFER -> R.string.task_v3_stage_transfer
+                        // A recording task captures its media; it never downloads.
+                        TaskStage.TRANSFER -> if (record.request.method == TaskMethod.RECORD) R.string.task_v3_stage_record
+                            else R.string.task_v3_stage_transfer
                         TaskStage.VERIFY -> R.string.task_v3_stage_verify
                         TaskStage.PUBLISH -> R.string.task_v3_stage_publish
                     }), style = v.bodyTextStyle)

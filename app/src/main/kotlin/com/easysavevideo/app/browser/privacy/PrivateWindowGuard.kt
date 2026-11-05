@@ -148,7 +148,9 @@ internal class PrivateWindowGuard(
         }
         val restored = restorePrivateCaptureProtection(*actions.toTypedArray())
         protectionFailed = privateCaptureProtectionFailure(protectionFailed, restored)
-        if (!sameAuthorization) attempt { onOwnedHierarchyChanged?.invoke() }
+        // An ordinary window (no private content reserved) has no acknowledged private frame to retire;
+        // covering it here had no ordinary release path and left the app black and without input.
+        if (!sameAuthorization && privateContentReserved) attempt { onOwnedHierarchyChanged?.invoke() }
         return restored && continuousAttachmentHealthy()
     }
     /** Restores local pixels independently. It never substitutes for actual native drain. */
@@ -164,7 +166,7 @@ internal class PrivateWindowGuard(
         }
         val restored = restorePrivateCaptureProtection(*actions.toTypedArray())
         protectionFailed = privateCaptureProtectionFailure(protectionFailed, restored)
-        if (hadAuthorization) attempt { onOwnedHierarchyChanged?.invoke() }
+        if (hadAuthorization && privateContentReserved) attempt { onOwnedHierarchyChanged?.invoke() }
         return restored && continuousAttachmentHealthy()
     }
     private var pendingGates = PrivateWindowPendingGate.entries.toSet()

@@ -235,7 +235,9 @@ internal class PrivateRecordingBridge(
     /** Capture-source release only; this does not prove output/task completion or window protection. */
     internal val captureSourceDrained: Boolean get() { requireMain(); return runtime.recordingSourceObligationsDrained() }
     internal val hasSetupOwner: Boolean get() { requireMain(); return owner != null }
-    internal val hasPresentationOwner: Boolean get() { requireMain(); return owner != null || runtime.continuousRecordingSnapshot != null }
+    // An ordinary BASIC session (no private bridge binding) never covers the ordinary window or revokes its input.
+    internal val hasPresentationOwner: Boolean get() { requireMain()
+        return owner != null || (runtime.continuousRecordingSnapshot != null && runtime.continuousRecordingIsPrivate) }
     /** Window readbacks still independently require secure/cover; STOPPING is never an audio permit. */
     internal val captureExceptionInactive: Boolean get() {
         requireMain(); return runtime.continuousRecordingAuthorization == null &&

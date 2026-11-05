@@ -61,7 +61,9 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
     private val initialization = SaveStorageInitializationProbe(initializationStage)
     private val applicationContext = context.applicationContext
     private val directTransformer by lazy { com.easysavevideo.app.media.transform.TransformerEngine(applicationContext) }
-    private val directory = initialization.at(SaveStorageInitializationStage.STORAGE_DIRECTORY) { File(context.applicationContext.noBackupFilesDir, "save_m3_v1") }
+    // Canonical base: in the app process /data/user/0 resolves to /data/data, and the editor and segment
+    // directories compare canonical paths against this exact root, never the context's alias.
+    private val directory = initialization.at(SaveStorageInitializationStage.STORAGE_DIRECTORY) { File(context.applicationContext.noBackupFilesDir.canonicalFile, "save_m3_v1") }
     private val helper: Database
     private val catalog: Catalog
     private val protocol: PrivateCommitProtocol

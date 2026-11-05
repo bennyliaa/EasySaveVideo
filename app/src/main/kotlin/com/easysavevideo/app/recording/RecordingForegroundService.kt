@@ -71,6 +71,9 @@ class RecordingForegroundService : Service() {
     }
     internal fun showStatus(id: String, status: RecordingNotificationStatus) {
         if (requestId != id || finishing) return
+        // Native snapshots arrive several times a second; reposting an unchanged status replaces the
+        // action buttons mid-tap, so only a real status change is posted.
+        if (notificationDisplay.current(id)?.status == status) return
         val snapshot = notificationDisplay.update(id, status) ?: return
         try { getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(id, snapshot.status)) }
         catch (_: RuntimeException) { /* Missing notification permission never becomes a capture success. */ }

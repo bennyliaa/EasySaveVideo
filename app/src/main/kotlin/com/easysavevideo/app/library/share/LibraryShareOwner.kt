@@ -59,7 +59,7 @@ internal class LibraryShareOwner private constructor(private val context: Contex
             },
             allowed = { !stop && !releaseAttempted && SystemClock.elapsedRealtime() < copy.expires })
     }
-    private val directory = initialization.at(InitializationStage.SHARE_DIRECTORY_RESOLVE) { File(context.noBackupFilesDir, "library_share_v1").absoluteFile }
+    private val directory = initialization.at(InitializationStage.SHARE_DIRECTORY_RESOLVE) { File(context.noBackupFilesDir.canonicalFile, "library_share_v1").absoluteFile } // Same /data/user/0 alias rule as Save.
     private val authority = context.packageName + ".library.share"
     private val lock = Any()
     private val copies = linkedMapOf<String, Copy>()

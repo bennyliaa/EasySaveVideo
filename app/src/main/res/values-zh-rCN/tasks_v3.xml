@@ -6,6 +6,7 @@
     <string name="task_v3_back_to_list">全部任务</string>
     <string name="task_v3_open">打开任务详情</string>
     <string name="task_v3_stage_transfer">下载</string>
+    <string name="task_v3_stage_record">录制屏幕</string>
     <string name="task_v3_stage_verify">验证视频</string>
     <string name="task_v3_stage_publish">加入媒体库</string>
     <string name="task_v3_status_pending">等待中</string>

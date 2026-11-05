@@ -46,7 +46,7 @@ class PrivateRecordingBridgeWiringTest {
     @Test fun ordinaryAndPrivateSubmissionsIssueOneRuntimeAuthorization() {
         val ready = runtime.substringAfter("fun onRecordingServiceReady").substringBefore("internal fun recordingSourceObligationsDrained")
         assertEquals(2, Regex("acceptContinuousSubmission\\(descriptor\\)").findAll(ready).count())
-        assertTrue(runtime.contains("ContinuousRecordingOwner(descriptor, binding?.ownerIdentity ?: Any())"))
+        assertTrue(runtime.contains("ContinuousRecordingOwner(descriptor, binding?.ownerIdentity ?: Any(), privateCapture = binding != null)"))
         assertTrue(runtime.contains("fun requiresDefaultDisplayRecording(id: String): Boolean = segmentRecording?.owns(id) == true"))
     }
     @Test fun lateDiscardSignalsImmediatelyBeforeDurableCommandAndRepeatsAcrossRegistrationGap() {

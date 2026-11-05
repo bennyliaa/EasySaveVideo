@@ -6,6 +6,7 @@
     <string name="task_v3_back_to_list">All tasks</string>
     <string name="task_v3_open">Open task details</string>
     <string name="task_v3_stage_transfer">Download</string>
+    <string name="task_v3_stage_record">Record screen</string>
     <string name="task_v3_stage_verify">Verify video</string>
     <string name="task_v3_stage_publish">Add to library</string>
     <string name="task_v3_status_pending">Pending</string>

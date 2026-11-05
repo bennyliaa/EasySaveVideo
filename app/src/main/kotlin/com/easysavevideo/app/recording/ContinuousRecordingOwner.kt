@@ -29,8 +29,11 @@ internal data class ContinuousRecordingSnapshot(
     val canDiscard: Boolean,
 )
 
-/** Callback-free owner state shared by ordinary and private BASIC. No UI/profile/source lease. */
-internal class ContinuousRecordingOwner(val descriptor: CaptureDescriptor, ownerIdentity: Any) {
+/**
+ * Callback-free owner state shared by ordinary and private BASIC. No UI/profile/source lease.
+ * [privateCapture]: started through the private-browser bridge; an ordinary session carries no private pixels.
+ */
+internal class ContinuousRecordingOwner(val descriptor: CaptureDescriptor, ownerIdentity: Any, val privateCapture: Boolean = false) {
     val authorization = ContinuousRecordingAuthorization(descriptor.sessionId, descriptor.generation,
         ownerIdentity, PrivateCaptureDescriptor(
             if (descriptor.audioChoice == RecordingAudioChoice.NONE) PrivateCaptureAudio.SILENT else PrivateCaptureAudio.DEVICE_AUDIO,

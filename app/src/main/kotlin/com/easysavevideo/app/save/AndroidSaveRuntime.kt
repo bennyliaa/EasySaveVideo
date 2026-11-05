@@ -96,6 +96,8 @@ class AndroidSaveRuntime private constructor(context: Context) {
     @Volatile private var continuousRecordingOwner: ContinuousRecordingOwner? = null
     private val continuousRecordingListeners = linkedSetOf<(ContinuousRecordingSnapshot?) -> Unit>()
     internal var continuousRecordingSnapshot by mutableStateOf<ContinuousRecordingSnapshot?>(null); private set
+    /** Only a private-bridge session needs window protection across pauses and routes. */
+    internal val continuousRecordingIsPrivate: Boolean get() = continuousRecordingOwner?.privateCapture == true
     internal val hasIndependentSubmittedRecordingOwner: Boolean get() =
         continuousRecordingOwner?.isIndependentSubmitted(continuousRecordingSnapshot) == true
     /** Pixel exposure only. Output controls intentionally outlive this authorization. */
@@ -284,6 +286,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
         })
     private val refreshing = AtomicBoolean(false)
     @Volatile private var lastExpiryCheckMillis = 0L
+    private var lastRecordingPollMillis = 0L // Main thread only.
     @Volatile private var foreground = false
     @Volatile private var executionForegroundGeneration = 0L
     var ready by mutableStateOf(false); private set
@@ -1229,7 +1232,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
                     ?: throw SaveFailure(SaveError.CAPTURE_UNAVAILABLE)
             } else null
             privateRecordingBinding = binding; privateRecordingReady = serviceReady; privateRecordingSubmitted = false
-            continuousRecordingOwner = ContinuousRecordingOwner(descriptor, binding?.ownerIdentity ?: Any())
+            continuousRecordingOwner = ContinuousRecordingOwner(descriptor, binding?.ownerIdentity ?: Any(), privateCapture = binding != null)
             val evaluation = if (binding == null) recordingEvaluationLinks.prepared(admission, descriptor) else null
             pendingRecordingEvaluation = evaluation?.let { descriptor to it }
             if (!recorder.prepare(descriptor, audioAllowed, binding, evaluation)) {
@@ -1621,7 +1624,12 @@ class AndroidSaveRuntime private constructor(context: Context) {
         draining = resourcesDraining()
         networkDraining = AndroidLocalMp4Verifier.requiresRestart || Media3LocalHlsEngine.requiresRestart || (::transport.isInitialized && transport.requiresProcessRecovery()) || (::stream.isInitialized && stream.isDraining)
         if (!executionBusy() && pendingCommands.isEmpty() && clock.nowMillis() - lastExpiryCheckMillis < 30_000) return
+        // A live recording changes no task rows between its explicit publications; the one-second
+        // full journal read only contended with destination workers, so poll it every five seconds.
+        val now = clock.nowMillis()
+        if (currentRecordingId != null && pendingCommands.isEmpty() && now - lastRecordingPollMillis < 5_000) return
         if (!ready || !refreshing.compareAndSet(false, true)) return
+        lastRecordingPollMillis = now
         command(onRejected = { refreshing.set(false) }) {
             try { publishRecords() } finally { refreshing.set(false) }
         }
