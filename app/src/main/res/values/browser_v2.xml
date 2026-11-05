@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_v2_save_video">Save video</string>
+    <string name="browser_v2_tabs">%1$d open tabs</string>
+    <string name="save_v2_title">Choose a video to save</string>
+    <string name="save_v2_size_unknown">Size unknown</string>
+    <string name="save_v2_free">Free</string>
+    <string name="save_v2_pro">Save Pro</string>
+    <string name="save_v2_destination_title">Save to</string>
+    <string name="save_v2_destination_body">Library or an allowed folder; you choose after starting.</string>
+    <string name="save_v2_methods_title">Save methods</string>
+    <string name="save_v2_method_direct">① Direct download</string>
+    <string name="save_v2_method_direct_body">Downloads the file the page provides.</string>
+    <string name="save_v2_method_stream">② Stream saving</string>
+    <string name="save_v2_method_stream_body">Saves a streamed video as a playable file.</string>
+    <string name="save_v2_method_record">③ Recording</string>
+    <string name="save_v2_method_record_body">Records the screen; Android asks for permission first.</string>
+    <string name="save_v2_open_record">Recording options</string>
+    <string name="save_v2_available">Available</string>
+    <string name="save_v2_unavailable">Not available now</string>
+    <string name="save_v2_issue_storage_title">Not enough storage</string>
+    <string name="save_v2_issue_protected_title">Protected content cannot be saved</string>
+    <string name="save_v2_issue_audio_title">Internal audio unavailable</string>
+    <string name="save_v2_issue_restart_title">Restart required</string>
+    <string name="save_v2_issue_blocked_title">Connection blocked</string>
+    <string name="save_v2_issue_generic_title">Saving stopped</string>
+    <string name="discovery_visual_advanced_show">Show advanced options</string>
+    <string name="discovery_visual_advanced_hide">Hide advanced options</string>
+</resources>

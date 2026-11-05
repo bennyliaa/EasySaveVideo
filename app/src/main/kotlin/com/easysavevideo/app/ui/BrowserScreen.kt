@@ -30,6 +30,12 @@ import androidx.compose.ui.window.DialogProperties
 import kotlin.reflect.KProperty
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.text.style.TextOverflow
 import com.easysavevideo.app.browser.bookmarks.*
 import com.easysavevideo.app.browser.history.*
 import androidx.compose.ui.Alignment
@@ -100,6 +106,7 @@ fun BrowserScreen(
     val addressDescription = stringResource(R.string.flow_address_description)
     val closeTabDescription = stringResource(R.string.flow_close_tab_description)
     var moreControls by rememberSaveable { mutableStateOf(false) }
+    var tabsExpanded by rememberSaveable { mutableStateOf(false) }
     val state = browser.state
     val selected = state.selectedTab
     val privateMode = selected?.incognito == true
@@ -283,7 +290,7 @@ fun BrowserScreen(
         }
     }
     val inspectorContent: @Composable (Modifier, SaveSelectionPresentation) -> Unit = { modifier, presentation ->
-        saveRuntime?.let { SaveSelectionPanel(it, browser, modifier, presentation) }
+        saveRuntime?.let { SaveSelectionPanel(it, browser, modifier, presentation, onRecord = onRecording) }
     }
     val latestInspectorContent = rememberUpdatedState(inspectorContent)
     val inspectorPanel = remember { movableContentOf<Modifier, SaveSelectionPresentation> { modifier, presentation -> latestInspectorContent.value(modifier, presentation) } }
@@ -295,95 +302,96 @@ fun BrowserScreen(
             val inspector = browserInspectorLayout(pane, saveRuntime?.selection != null,
                 saveRuntime?.preparingStream == true || saveRuntime?.hlsPreparation != null, settingsOpen || bookmarksOpen || historyOpen)
             Column(Modifier.fillMaxSize()) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = visuals.spacingMedium), verticalArrangement = Arrangement.spacedBy(visuals.spacingSmall)) {
-                    EsvText(stringResource(if (privateMode) R.string.private_browser_title else R.string.ui_browser), style = visuals.titleTextStyle)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(visuals.spacingSmall)) {
-                        EsvButton(stringResource(if (privateMode) R.string.private_browser_return_ordinary else R.string.private_browser_enter),
-                            enabled = privateModeActionAllowed() && (privateMode || privateReady), onClick = {
-                                if (!privateModeActionAllowed()) return@EsvButton
-                                if (privateMode) { focus.clearFocus(); if (browser.returnToOrdinaryMode()) prepareModeChange() }
-                                else if (privateReady) { focus.clearFocus(); if (browser.enterPrivateMode()) prepareModeChange() }
-                            })
-                        if (privatePhase == PrivateBrowsingPhase.ACTIVE) EsvButton(stringResource(R.string.private_browser_exit),
-                            enabled = privateModeActionAllowed(), onClick = { if (privateModeActionAllowed()) confirmPrivateExit = true })
+                // PPT 9: one compact bar (back, forward, address, reload/stop, tab count, menu). The former
+                // header actions live in the inline menu below; it is not a popup window (private mode safe).
+                Row(Modifier.fillMaxWidth().padding(horizontal = visuals.spacingSmall, vertical = visuals.spacingExtraSmall),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { if (rootActionAllowed()) browser.back() }, enabled = selected?.canGoBack == true && browser.selectedView() != null) {
+                        Icon(EsvGlyphs.chevronStart, contentDescription = stringResource(R.string.flow_browserscreen_11))
                     }
-                    if (privateMode) EsvText(stringResource(R.string.private_browser_session_note), style = visuals.captionTextStyle)
-                    else if (!privateReady) EsvText(stringResource(when (privatePhase) {
-                        PrivateBrowsingPhase.COLD, PrivateBrowsingPhase.OPENING, PrivateBrowsingPhase.RECOVERING, PrivateBrowsingPhase.DRAINING, PrivateBrowsingPhase.CLEARING -> R.string.private_browser_cleaning
-                        PrivateBrowsingPhase.UNAVAILABLE -> R.string.private_browser_unsupported
-                        PrivateBrowsingPhase.QUARANTINED, PrivateBrowsingPhase.RETIREMENT_REQUIRED -> R.string.private_browser_blocked
-                        else -> if (browser.privateIntegrationReady) R.string.private_browser_busy else R.string.private_browser_not_ready
-                    }), style = visuals.captionTextStyle)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(visuals.spacingSmall)) {
-                        EsvButton(stringResource(R.string.flow_browserscreen_1), onClick = { if (rootActionAllowed()) onDiscovery() })
-                        EsvButton(stringResource(R.string.flow_browserscreen_2), onClick = { if (rootActionAllowed()) { closeHistory(); bookmarksOpen = false; settingsOpen = !settingsOpen; focus.clearFocus() } })
+                    if (wide) IconButton(onClick = { if (rootActionAllowed()) browser.forward() }, enabled = selected?.canGoForward == true && browser.selectedView() != null) {
+                        Icon(EsvGlyphs.chevron, contentDescription = stringResource(R.string.flow_browserscreen_12))
+                    }
+                    OutlinedTextField(value = address, onValueChange = { if (clearOwnerCurrent()) { editing = true; address = it.take(8192); addressClearToken = addressClearGate.invalidate() } },
+                        modifier = Modifier.weight(1f).semantics { contentDescription = addressDescription },
+                        textStyle = visuals.bodyTextStyle, singleLine = true, shape = RoundedCornerShape(visuals.corner),
+                        leadingIcon = { Icon(if (privateMode) EsvGlyphs.incognito else EsvGlyphs.link, contentDescription = null,
+                            Modifier.size(visuals.iconSize), tint = visuals.colors.muted) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = if (privateMode) false else null),
+                        keyboardActions = KeyboardActions(onGo = { go() }),
+                        trailingIcon = { if (editing && address.isNotEmpty()) InputClearButton(R.string.input_clear_address,
+                            enabled = address.isNotEmpty() && addressClearGate.active && clearOwnerCurrent(),
+                            onClear = ::clearAddressDraft) },
+                        placeholder = { Text(stringResource(R.string.flow_browserscreen_5)) })
+                    if (editing && address.isNotBlank()) IconButton(onClick = { go() }) {
+                        Icon(EsvGlyphs.chevron, contentDescription = stringResource(R.string.flow_browserscreen_6), tint = visuals.colors.accent)
+                    } else if (selected?.loadState == BrowserLoadState.LOADING) IconButton(onClick = { if (rootActionAllowed()) browser.stopSelected() }) {
+                        Icon(EsvGlyphs.close, contentDescription = stringResource(R.string.flow_browserscreen_13))
+                    } else IconButton(onClick = { if (rootActionAllowed()) browser.reload() }, enabled = selected?.address != null) {
+                        Icon(EsvGlyphs.reload, contentDescription = stringResource(R.string.flow_browserscreen_14))
+                    }
+                    val tabCountLabel = stringResource(R.string.browser_v2_tabs, state.tabs.size)
+                    OutlinedButton(onClick = { if (rootActionAllowed()) tabsExpanded = !tabsExpanded },
+                        shape = RoundedCornerShape(visuals.corner), contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics {
+                            contentDescription = tabCountLabel; this.selected = tabsExpanded || wide }) {
+                        Text("${state.tabs.size}")
+                    }
+                    IconButton(onClick = { if (rootActionAllowed()) moreControls = !moreControls }) {
+                        Icon(EsvGlyphs.more, contentDescription = stringResource(if (moreControls) R.string.flow_less else R.string.flow_more))
                     }
                 }
-                LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = visuals.spacingMedium),
+                if (selected?.loadState == BrowserLoadState.LOADING) LinearProgressIndicator(
+                    progress = { selected.progressPercent.coerceIn(0, 100) / 100f }, modifier = Modifier.fillMaxWidth(),
+                    color = visuals.colors.accent, trackColor = visuals.colors.border)
+                if (privateMode) Row(Modifier.fillMaxWidth().background(visuals.colors.surface).padding(horizontal = visuals.spacingMedium,
+                    vertical = visuals.spacingExtraSmall), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(visuals.spacingSmall)) {
+                    Icon(EsvGlyphs.incognito, contentDescription = null, Modifier.size(visuals.iconSize), tint = visuals.colors.accent)
+                    Column(Modifier.weight(1f)) {
+                        EsvText(stringResource(R.string.private_browser_title), style = visuals.bodyTextStyle)
+                        EsvText(stringResource(R.string.private_browser_session_note), style = visuals.captionTextStyle, color = visuals.colors.muted, maxLines = 2)
+                    }
+                }
+                // Tabs: always visible on wide windows (PPT 11); behind the tab-count button on phones.
+                if (wide || tabsExpanded) LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = visuals.spacingMedium),
                     horizontalArrangement = Arrangement.spacedBy(visuals.spacingSmall)) {
                     items(state.tabs, key = { it.context.tabId }) { tab ->
                         Row(Modifier.border(visuals.borderWidth,
                             if (tab.context.tabId == state.selectedTabId) visuals.colors.accent else visuals.colors.border,
-                            RoundedCornerShape(visuals.corner)).padding(visuals.spacingSmall), verticalAlignment = Alignment.CenterVertically) {
-                            EsvButton(if (tab.incognito) stringResource(R.string.private_browser_tab) else tab.title?.take(28) ?: tab.address?.value?.take(28) ?: stringResource(R.string.flow_new_tab),
-                                onClick = { if (rootActionAllowed()) { editing = false; browser.selectTab(tab.context.tabId) } },
-                                modifier = Modifier.semantics { this.selected = tab.context.tabId == state.selectedTabId })
-                            EsvButton(stringResource(R.string.flow_browserscreen_3), onClick = { if (rootActionAllowed()) browser.closeTab(tab.context.tabId) },
-                                modifier = Modifier.semantics { contentDescription = closeTabDescription })
+                            RoundedCornerShape(visuals.corner)), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { if (rootActionAllowed()) { editing = false; browser.selectTab(tab.context.tabId) } },
+                                modifier = Modifier.heightIn(min = 48.dp).widthIn(max = 220.dp).semantics { this.selected = tab.context.tabId == state.selectedTabId }) {
+                                Text(if (tab.incognito) stringResource(R.string.private_browser_tab) else tab.title?.take(28) ?: tab.address?.value?.take(28) ?: stringResource(R.string.flow_new_tab),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton(onClick = { if (rootActionAllowed()) browser.closeTab(tab.context.tabId) },
+                                modifier = Modifier.semantics { contentDescription = closeTabDescription }) {
+                                Icon(EsvGlyphs.close, contentDescription = null, Modifier.size(visuals.iconSize))
+                            }
                         }
                     }
-                    item { EsvButton(stringResource(R.string.flow_browserscreen_4), onClick = { if (rootActionAllowed()) { editing = false; browser.newTab() } }) }
+                    item { OutlinedButton(onClick = { if (rootActionAllowed()) { editing = false; browser.newTab() } },
+                        shape = RoundedCornerShape(visuals.corner), modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.flow_browserscreen_4)) } }
                 }
-                Row(Modifier.fillMaxWidth().padding(visuals.spacingMedium), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(visuals.spacingSmall)) {
-                    OutlinedTextField(value = address, onValueChange = { if (clearOwnerCurrent()) { editing = true; address = it.take(8192); addressClearToken = addressClearGate.invalidate() } },
-                        modifier = Modifier.weight(1f).semantics { contentDescription = addressDescription },
-                        textStyle = visuals.bodyTextStyle, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = if (privateMode) false else null),
-                        keyboardActions = KeyboardActions(onGo = { go() }),
-                        trailingIcon = { InputClearButton(R.string.input_clear_address,
-                            enabled = address.isNotEmpty() && addressClearGate.active && clearOwnerCurrent(),
-                            onClear = ::clearAddressDraft) },
-                        placeholder = { Text(stringResource(R.string.flow_browserscreen_5)) })
-                    EsvButton(stringResource(R.string.flow_browserscreen_6), onClick = { go() }, enabled = address.isNotBlank())
-                }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = visuals.spacingMedium),
-                    horizontalArrangement = Arrangement.spacedBy(visuals.spacingSmall)) {
-                    if (browser.videoPresence == BrowserVideoPresence.PRESENT || saveScanning ||
-                        saveRuntime?.selection != null || saveRuntime?.preparingStream == true || saveRuntime?.hlsPreparation != null) {
-                        EsvButton(stringResource(if (saveScanning) R.string.flow_inspecting else R.string.flow_inspect), onClick = { if (rootActionAllowed()) onSave() },
-                            enabled = browserInspectEnabled(selected?.loadState == BrowserLoadState.READY, saveScanning,
-                                saveRuntime?.selection != null, saveRuntime?.preparingStream == true || saveRuntime?.hlsPreparation != null))
-                    }
-                    if (browser.videoPresence == BrowserVideoPresence.PRESENT && onRecording != null) {
-                        EsvButton(stringResource(R.string.video_presence_record), onClick = { if (rootActionAllowed()) onRecording() })
-                    }
-                    EsvButton(stringResource(R.string.flow_browserscreen_7), onClick = { if (rootActionAllowed()) onSaveTasks() })
-                    EsvButton(stringResource(R.string.flow_browserscreen_8), onClick = { if (rootActionAllowed()) onLibrary() })
-                    EsvButton(stringResource(if (moreControls) R.string.flow_less else R.string.flow_more),
-                        onClick = { if (rootActionAllowed()) moreControls = !moreControls })
-                }
-                if (browser.videoPresence == BrowserVideoPresence.PRESENT) {
-                    EsvText(stringResource(R.string.video_presence_found), style = visuals.captionTextStyle,
-                        modifier = Modifier.padding(horizontal = visuals.spacingMedium))
-                }
-                if (moreControls) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = visuals.spacingMedium),
-                    horizontalArrangement = Arrangement.spacedBy(visuals.spacingSmall)) {
-                    EsvButton(stringResource(if (saveScanning) R.string.flow_inspecting else R.string.video_presence_manual),
+                if (moreControls) Row(Modifier.fillMaxWidth().padding(horizontal = visuals.spacingMedium)
+                    .background(visuals.colors.surface, RoundedCornerShape(visuals.cardCorner)).padding(visuals.spacingSmall)) {
+                    FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(visuals.spacingExtraSmall)) {
+                    BrowserMenuAction(stringResource(if (saveScanning) R.string.flow_inspecting else R.string.video_presence_manual),
                         onClick = { if (rootActionAllowed()) onSave() }, enabled = browserInspectEnabled(selected?.loadState == BrowserLoadState.READY,
                             saveScanning, saveRuntime?.selection != null,
                             saveRuntime?.preparingStream == true || saveRuntime?.hlsPreparation != null))
                     bookmarks?.let { runtime ->
-                        EsvButton(stringResource(R.string.flow_browserscreen_9), onClick = {
-                            if (!rootActionAllowed()) return@EsvButton
+                        BrowserMenuAction(stringResource(R.string.flow_browserscreen_9), onClick = {
+                            if (!rootActionAllowed()) return@BrowserMenuAction
                             editing = false; focus.clearFocus()
                             val page = browser.acceptBookmarkPage(bookmarkPage)
                             if (page == null) runtime.stalePage() else runtime.add(page)
                         }, enabled = runtime.state.ready && !runtime.state.busy && bookmarkPage != null)
-                        EsvButton(stringResource(R.string.flow_browserscreen_10), onClick = { if (rootActionAllowed()) { editing = false; focus.clearFocus(); closeHistory(); settingsOpen = false; bookmarksOpen = !bookmarksOpen } })
+                        BrowserMenuAction(stringResource(R.string.flow_browserscreen_10), onClick = { if (rootActionAllowed()) { editing = false; focus.clearFocus(); closeHistory(); settingsOpen = false; bookmarksOpen = !bookmarksOpen } })
                     }
                     ordinaryHistory?.let { runtime ->
-                        EsvButton(stringResource(R.string.history_open_panel), onClick = {
+                        BrowserMenuAction(stringResource(R.string.history_open_panel), onClick = {
                             if (rootActionAllowed() && canSubmitNewTabInput(newTabInputGeneration) && browser.state.selectedTab?.incognito == false) {
                                 historyOwner.invalidate()
                                 editing = false; focus.clearFocus(); settingsOpen = false; bookmarksOpen = false
@@ -392,13 +400,27 @@ fun BrowserScreen(
                             }
                         }, enabled = selected?.incognito == false)
                     }
-                    EsvButton(stringResource(R.string.flow_browserscreen_11), onClick = { if (rootActionAllowed()) browser.back() }, enabled = selected?.canGoBack == true && browser.selectedView() != null)
-                    EsvButton(stringResource(R.string.flow_browserscreen_12), onClick = { if (rootActionAllowed()) browser.forward() }, enabled = selected?.canGoForward == true && browser.selectedView() != null)
-                    if (selected?.loadState == BrowserLoadState.LOADING) EsvButton(stringResource(R.string.flow_browserscreen_13), onClick = { if (rootActionAllowed()) browser.stopSelected() })
-                    else EsvButton(stringResource(R.string.flow_browserscreen_14), onClick = { if (rootActionAllowed()) browser.reload() }, enabled = selected?.address != null)
-                    EsvText(if (selected?.loadState == BrowserLoadState.LOADING) "${selected.progressPercent}%" else stringResource(if (privateMode) R.string.private_browser_tab else R.string.flow_ordinary_tab),
-                        style = visuals.captionTextStyle, modifier = Modifier.align(Alignment.CenterVertically))
+                    if (!wide) BrowserMenuAction(stringResource(R.string.flow_browserscreen_12), onClick = { if (rootActionAllowed()) browser.forward() }, enabled = selected?.canGoForward == true && browser.selectedView() != null)
+                    BrowserMenuAction(stringResource(R.string.flow_browserscreen_1), onClick = { if (rootActionAllowed()) onDiscovery() })
+                    BrowserMenuAction(stringResource(R.string.flow_browserscreen_7), onClick = { if (rootActionAllowed()) onSaveTasks() })
+                    BrowserMenuAction(stringResource(R.string.flow_browserscreen_8), onClick = { if (rootActionAllowed()) onLibrary() })
+                    BrowserMenuAction(stringResource(R.string.flow_browserscreen_2), onClick = { if (rootActionAllowed()) { closeHistory(); bookmarksOpen = false; settingsOpen = !settingsOpen; focus.clearFocus() } })
+                    BrowserMenuAction(stringResource(if (privateMode) R.string.private_browser_return_ordinary else R.string.private_browser_enter),
+                        enabled = privateModeActionAllowed() && (privateMode || privateReady), onClick = {
+                            if (!privateModeActionAllowed()) return@BrowserMenuAction
+                            if (privateMode) { focus.clearFocus(); if (browser.returnToOrdinaryMode()) prepareModeChange() }
+                            else if (privateReady) { focus.clearFocus(); if (browser.enterPrivateMode()) prepareModeChange() }
+                        })
+                    if (privatePhase == PrivateBrowsingPhase.ACTIVE) BrowserMenuAction(stringResource(R.string.private_browser_exit),
+                        enabled = privateModeActionAllowed(), onClick = { if (privateModeActionAllowed()) confirmPrivateExit = true })
+                    }
                 }
+                if (moreControls && !privateMode && !privateReady) EsvText(stringResource(when (privatePhase) {
+                    PrivateBrowsingPhase.COLD, PrivateBrowsingPhase.OPENING, PrivateBrowsingPhase.RECOVERING, PrivateBrowsingPhase.DRAINING, PrivateBrowsingPhase.CLEARING -> R.string.private_browser_cleaning
+                    PrivateBrowsingPhase.UNAVAILABLE -> R.string.private_browser_unsupported
+                    PrivateBrowsingPhase.QUARANTINED, PrivateBrowsingPhase.RETIREMENT_REQUIRED -> R.string.private_browser_blocked
+                    else -> if (browser.privateIntegrationReady) R.string.private_browser_busy else R.string.private_browser_not_ready
+                }), style = visuals.captionTextStyle, color = visuals.colors.muted, modifier = Modifier.padding(horizontal = visuals.spacingMedium))
                 if (!bookmarksOpen) bookmarks?.state?.notice?.let { message ->
                     BookmarkNoticeRow(message, bookmarks::dismissNotice,
                         Modifier.background(visuals.colors.surface).padding(visuals.spacingMedium), canAct = ::rootActionAllowed)
@@ -491,6 +513,27 @@ fun BrowserScreen(
                     if (settingsOpen && wide) Box(Modifier.width(360.dp).fillMaxHeight().background(visuals.colors.surface)) {
                         SettingsPanel(settings, onSettings, browser, onClose = { settingsOpen = false }, clearCookies = { confirmCookies = true },
                             onManageProviders = { settingsOpen = false; onManageProviders() }, destinations = destinations, editable = settingsEditable)
+                    }
+                }
+                // PPT 9: save / record action bar. Inspection stays user-triggered; presence is only a hint.
+                if (selected?.address != null) Column(Modifier.fillMaxWidth().background(visuals.colors.surface)
+                    .padding(horizontal = visuals.spacingMedium, vertical = visuals.spacingSmall),
+                    verticalArrangement = Arrangement.spacedBy(visuals.spacingExtraSmall)) {
+                    if (browser.videoPresence == BrowserVideoPresence.PRESENT) EsvText(stringResource(R.string.video_presence_found),
+                        style = visuals.captionTextStyle, color = visuals.colors.muted, maxLines = 2)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(visuals.spacingSmall),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        EsvButton(stringResource(if (saveScanning) R.string.flow_inspecting else R.string.browser_v2_save_video),
+                            onClick = { if (rootActionAllowed()) onSave() }, modifier = Modifier.weight(1f),
+                            enabled = browserInspectEnabled(selected.loadState == BrowserLoadState.READY, saveScanning,
+                                saveRuntime?.selection != null, saveRuntime?.preparingStream == true || saveRuntime?.hlsPreparation != null))
+                        if (browser.videoPresence == BrowserVideoPresence.PRESENT && onRecording != null) {
+                            OutlinedButton(onClick = { if (rootActionAllowed()) onRecording() }, shape = RoundedCornerShape(visuals.buttonCorner),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                                Icon(EsvGlyphs.record, contentDescription = null, Modifier.size(visuals.iconSize))
+                                Text(stringResource(R.string.video_presence_record), modifier = Modifier.padding(start = visuals.spacingExtraSmall), maxLines = 1)
+                            }
+                        }
                     }
                 }
             }
@@ -700,3 +743,9 @@ internal fun browserErrorResource(code: ErrorCode): Int = when (code) {
     else -> R.string.browser_copy_error_unavailable
 }
 
+
+/** One inline menu action: a standard text button with the existing localized label. */
+@Composable
+private fun BrowserMenuAction(text: String, onClick: () -> Unit, enabled: Boolean = true) {
+    TextButton(onClick = onClick, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text(text) }
+}

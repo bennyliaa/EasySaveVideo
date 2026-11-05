@@ -89,7 +89,7 @@ class SaveDisplayResourcesTest {
     }
     @Test fun originalSourceMetadataAndSaveActionsAreKeptAlongsideGeneratedLabel() {
         val text = source("SaveTaskScreen")
-        assertTrue(text.contains("EsvText(pageSaveCandidateLabel(candidate.displayIndices))"))
+        assertTrue(text.contains("EsvText(pageSaveCandidateLabel(candidate.displayIndices)"))
         assertTrue(text.contains("URI(candidate.url.value).host"))
         assertTrue(text.contains("runtime.choose(candidate, browser)"))
         assertTrue(text.contains("runtime.chooseHlsVariant(variant.identity)"))

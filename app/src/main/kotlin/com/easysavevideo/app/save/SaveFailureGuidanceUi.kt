@@ -1,6 +1,13 @@
 package com.easysavevideo.app.save
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Icon
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -17,7 +24,14 @@ internal fun SaveFailureGuidance(record: SaveRecord, runtime: AndroidSaveRuntime
     val identity = FailedTaskIdentity.from(record)
     val command = remember(identity) { FailureBrowserCommand(identity) }
     var result by remember(identity) { mutableStateOf<FailureNavigationResult?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+    // PPT 26: a titled stop card. Text and actions are the existing advice; nothing retries or switches method.
+    Column(Modifier.fillMaxWidth().border(v.borderWidth, v.colors.error, RoundedCornerShape(v.cardCorner))
+        .background(v.colors.surface, RoundedCornerShape(v.cardCorner)).padding(v.spacingMedium),
+        verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+            Icon(Icons.Default.Warning, contentDescription = null, Modifier.size(v.iconSize), tint = v.colors.error)
+            EsvText(stringResource(saveFailureIssueTitle(advice)), style = v.sectionTextStyle)
+        }
         EsvText(stringResource(R.string.save_failure_next), style = v.bodyTextStyle)
         EsvText(stringResource(saveFailureAdviceResource(advice)), style = v.captionTextStyle)
         if (advice.canReturnToBrowser) {
@@ -45,6 +59,16 @@ internal fun SaveFailureBrowserReminder(runtime: AndroidSaveRuntime) {
             else R.string.save_failure_browser_hint), style = v.captionTextStyle)
         EsvButton(stringResource(R.string.save_failure_dismiss), onClick = runtime::dismissFailureBrowserReminder)
     }
+}
+
+/** PPT 26 card title per existing advice category; restart-required and policy-blocked keep their own titles. */
+internal fun saveFailureIssueTitle(advice: SaveFailureAdvice): Int = when (advice) {
+    SaveFailureAdvice.STORAGE -> R.string.save_v2_issue_storage_title
+    SaveFailureAdvice.PROTECTED -> R.string.save_v2_issue_protected_title
+    SaveFailureAdvice.RECORD_AUDIO -> R.string.save_v2_issue_audio_title
+    SaveFailureAdvice.RESTART_REQUIRED -> R.string.save_v2_issue_restart_title
+    SaveFailureAdvice.CONNECTION_BLOCKED -> R.string.save_v2_issue_blocked_title
+    else -> R.string.save_v2_issue_generic_title
 }
 
 internal fun saveFailureAdviceResource(advice: SaveFailureAdvice): Int = when (advice) {

@@ -73,7 +73,7 @@ class PageSaveCandidatePresentationTest {
         assertFalse(function.contains("remember"))
         assertFalse(function.contains("Locale.getDefault"))
         val screen = source("SaveTaskScreen")
-        assertTrue(screen.contains("EsvText(pageSaveCandidateLabel(candidate.displayIndices))"))
+        assertTrue(screen.contains("EsvText(pageSaveCandidateLabel(candidate.displayIndices)"))
         assertFalse(screen.contains("candidate.label"))
         assertTrue(screen.contains("URI(candidate.url.value).host"))
         assertTrue(screen.contains("runtime.choose(candidate, browser)"))

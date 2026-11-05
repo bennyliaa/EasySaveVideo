@@ -193,6 +193,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     val newTab = bodyState != DiscoveryBodyState.CONTENT && bodyState != DiscoveryBodyState.PENDING_CANDIDATES &&
         bodyState != DiscoveryBodyState.SEARCHING && state.profile.query.isBlank()
     var statusDetails by rememberSaveable { mutableStateOf(false) }
+    var advancedOptions by rememberSaveable { mutableStateOf(false) }
     // PPT 25: an empty body gets the space; the pager appears once any page exists.
     val showPager = !newTab && (state.results.isNotEmpty() || state.materializedPages > 0)
     val page = state.page
@@ -250,12 +251,18 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             EsvText(stringResource(R.string.flow_discoveryscreen_21), style = v.titleTextStyle)
             EsvButton(stringResource(R.string.flow_discoveryscreen_22), onClick = { options = false })
             state.notice?.let { EsvText(DiscoveryPresentationPolicy.noticeText(it, presentationCopy), style = v.captionTextStyle) }
+            // Common choices first (policy, page size, source and duration draft); the rest is one tap away.
+            TextButton(onClick = { advancedOptions = !advancedOptions }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(if (advancedOptions) R.string.discovery_visual_advanced_hide else R.string.discovery_visual_advanced_show))
+            }
+            if (advancedOptions) {
             EsvText(stringResource(R.string.flow_discoveryscreen_23), style = v.captionTextStyle)
             ResultSort.entries.forEach { order ->
                 EsvButton((if (state.profile.sortOrder == order) "✓ " else "") + DiscoveryPresentationPolicy.sortLabel(order, presentationCopy),
                     onClick = { controller.updateSort(order) }, enabled = state.ready && !state.storageUnavailable)
             }
             EsvText(stringResource(R.string.discovery_copy_17), style = v.captionTextStyle)
+            }
             EsvText(stringResource(R.string.flow_discoveryscreen_25), style = v.captionTextStyle)
             RepeatPolicy.entries.forEach { policy -> EsvButton((if (settings.repeatPolicy == policy) "✓ " else "") + policyText(policy), onClick = { onSettings(SettingsEdit.DiscoveryRepeat(policy)) }, enabled = settingsEditable) }
             EsvText(stringResource(R.string.discovery_copy_18, settings.pageSize, settings.columns), style = v.captionTextStyle)
@@ -263,6 +270,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                 EsvButton(stringResource(R.string.flow_discoveryscreen_27), onClick = { onSettings(SettingsEdit.DiscoveryPagePresetStep(-10)) }, enabled = settingsEditable && settings.pageSize > 10)
                 EsvButton(stringResource(R.string.flow_discoveryscreen_28), onClick = { onSettings(SettingsEdit.DiscoveryPagePresetStep(10)) }, enabled = settingsEditable && settings.pageSize < 100)
             }
+            if (advancedOptions) {
             Row(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
                 EsvButton(stringResource(R.string.flow_discoveryscreen_29), onClick = { onSettings(SettingsEdit.DiscoveryColumns(-1)) }, enabled = settingsEditable && settings.columns > 1)
                 EsvButton(stringResource(R.string.flow_discoveryscreen_30), onClick = { onSettings(SettingsEdit.DiscoveryColumns(1)) }, enabled = settingsEditable && settings.columns < 6)
@@ -277,6 +285,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                 EsvText(DiscoveryFilterPresentationPolicy.durationSummary(state.profile.filters, filterCopy), style = v.captionTextStyle)
                 EsvText(stringResource(R.string.discovery_copy_25, if (state.profile.filters.safeSearch) stringResource(R.string.discovery_copy_23) else stringResource(R.string.discovery_copy_24)), style = v.captionTextStyle)
             } else EsvText(stringResource(R.string.flow_discoveryscreen_34), style = v.captionTextStyle)
+            }
             EsvText(stringResource(R.string.flow_discoveryscreen_35), style = v.titleTextStyle)
             EsvText(stringResource(R.string.discovery_copy_26), style = v.captionTextStyle)
             EsvButton((if (draft.sourceNamespaces.isEmpty()) "✓ " else "") + stringResource(R.string.discovery_copy_27), onClick = {
@@ -319,6 +328,8 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             EsvButton(stringResource(R.string.flow_discoveryscreen_44), onClick = {
                 edit(DiscoveryFilterPresentationPolicy.fromProfile(state.profile, state.demo))
             }, enabled = editable && DiscoveryFilterPresentationPolicy.isDirty(draft))
+            // Advanced: source capabilities, source management and local history controls.
+            if (advancedOptions) {
             EsvText(stringResource(R.string.flow_discoveryscreen_45), style = v.titleTextStyle)
             choices.forEach { choice -> DiscoveryFilterPresentationPolicy.capabilityText(choice, filterCopy).forEach {
                 EsvText(it, style = v.captionTextStyle)
@@ -365,6 +376,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             }
             EsvText(stringResource(R.string.discovery_copy_52), style = v.captionTextStyle)
             if (BuildDiscovery.supportsDemo) EsvButton(if (state.demo) stringResource(R.string.discovery_copy_53) else stringResource(R.string.discovery_copy_54), onClick = { controller.enableDemo(!state.demo); options = false })
+            }
         }
     }
     // PPT 7: one compact row "‹ 1 2 ›" of materialized pages only (an unknown total never shows a last

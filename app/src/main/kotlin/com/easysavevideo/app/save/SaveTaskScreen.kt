@@ -5,6 +5,11 @@ import com.easysavevideo.app.library.destination.OrdinaryDestinationHistory
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -240,7 +245,7 @@ internal fun saveSelectionVisuals(v: EsvComposeVisuals, presentation: SaveSelect
 
 @Composable
 fun SaveSelectionPanel(runtime: AndroidSaveRuntime, browser: SystemBrowserHost, modifier: Modifier = Modifier,
-    presentation: SaveSelectionPresentation = SaveSelectionPresentation.INLINE) {
+    presentation: SaveSelectionPresentation = SaveSelectionPresentation.INLINE, onRecord: (() -> Unit)? = null) {
     val v = LocalEsvVisuals.current
     val selection = runtime.selection ?: return
     val admission = LocalPrivateInputAdmission.current
@@ -250,17 +255,26 @@ fun SaveSelectionPanel(runtime: AndroidSaveRuntime, browser: SystemBrowserHost, 
     Column(modifier.fillMaxWidth().background(panel.background, RoundedCornerShape(panel.corner))
         .verticalScroll(rememberScrollState()).padding(panel.padding), verticalArrangement = Arrangement.spacedBy(v.spacingCompact)) {
         EsvText(stringResource(R.string.flow_savetaskscreen_22), style = v.titleTextStyle)
-        EsvText(stringResource(R.string.flow_savetaskscreen_23), style = v.captionTextStyle)
-        EsvText(stringResource(R.string.flow_savetaskscreen_24), style = v.captionTextStyle)
+        EsvText(stringResource(R.string.flow_savetaskscreen_23), style = v.captionTextStyle, color = v.colors.muted)
+        EsvText(stringResource(R.string.flow_savetaskscreen_24), style = v.captionTextStyle, color = v.colors.muted)
+        // PPT 10: one card per detected media; each states its method, Free / Save Pro, and that size is unknown.
         selection.candidates.forEach { candidate ->
-            Column(verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
-                EsvText(pageSaveCandidateLabel(candidate.displayIndices))
+            Column(Modifier.fillMaxWidth().border(v.borderWidth, v.colors.border, RoundedCornerShape(v.cardCorner))
+                .background(v.colors.surface, RoundedCornerShape(v.cardCorner)).padding(v.spacingSmall),
+                verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                    Icon(if (candidate.method == TaskMethod.STREAM) com.easysavevideo.app.ui.EsvGlyphs.link else com.easysavevideo.app.ui.EsvGlyphs.download,
+                        contentDescription = null, Modifier.size(v.iconSize), tint = v.colors.accent)
+                    EsvText(pageSaveCandidateLabel(candidate.displayIndices), style = v.bodyTextStyle, modifier = Modifier.weight(1f))
+                    SaveTierBadge(candidate.method)
+                }
                 EsvText(stringResource(R.string.save_display_candidate,
                     URI(candidate.url.value).host ?: stringResource(R.string.final_copy_54),
                     if (candidate.width != null && candidate.height != null) saveResolutionText(candidate.width, candidate.height)
                         else stringResource(R.string.final_copy_55),
                     candidate.durationMillis?.let { saveSecondsText(it / 1000) } ?: stringResource(R.string.final_copy_56)),
                     style = v.captionTextStyle, color = v.colors.muted)
+                EsvText(stringResource(R.string.save_v2_size_unknown), style = v.captionTextStyle, color = v.colors.muted)
                 EsvButton(when {
                     candidate.protected -> stringResource(R.string.final_copy_57)
                     !candidate.supported -> stringResource(R.string.final_copy_58)
@@ -271,10 +285,61 @@ fun SaveSelectionPanel(runtime: AndroidSaveRuntime, browser: SystemBrowserHost, 
                     else -> stringResource(R.string.final_copy_61)
                 },
                     onClick = { if (ownsSelection() && selection.isCurrent()) runtime.choose(candidate, browser) },
-                    enabled = candidate.supported && !candidate.protected && runtime.canStartSave(candidate.method) && ownsSelection() && selection.isCurrent())
+                    enabled = candidate.supported && !candidate.protected && runtime.canStartSave(candidate.method) && ownsSelection() && selection.isCurrent(),
+                    modifier = Modifier.fillMaxWidth())
             }
         }
+        // The destination is chosen by the existing picker after a method starts; this row only says so.
+        Row(Modifier.fillMaxWidth().padding(vertical = v.spacingExtraSmall), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+            Icon(com.easysavevideo.app.ui.EsvGlyphs.library, contentDescription = null, Modifier.size(v.iconSize), tint = v.colors.muted)
+            Column(Modifier.weight(1f)) {
+                EsvText(stringResource(R.string.save_v2_destination_title), style = v.bodyTextStyle)
+                EsvText(stringResource(R.string.save_v2_destination_body), style = v.captionTextStyle, color = v.colors.muted)
+            }
+        }
+        EsvText(stringResource(R.string.save_v2_methods_title), style = v.sectionTextStyle)
+        listOf(TaskMethod.DIRECT, TaskMethod.STREAM, TaskMethod.RECORD).forEach { method ->
+            val available = !runtime.isSaveMethodDisabled(method) && runtime.canSave(method)
+            Row(Modifier.fillMaxWidth().border(v.borderWidth, v.colors.border, RoundedCornerShape(v.corner)).padding(v.spacingSmall),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                Column(Modifier.weight(1f)) {
+                    EsvText(stringResource(when (method) {
+                        TaskMethod.DIRECT -> R.string.save_v2_method_direct
+                        TaskMethod.STREAM -> R.string.save_v2_method_stream
+                        else -> R.string.save_v2_method_record
+                    }), style = v.bodyTextStyle)
+                    EsvText(stringResource(when (method) {
+                        TaskMethod.DIRECT -> R.string.save_v2_method_direct_body
+                        TaskMethod.STREAM -> R.string.save_v2_method_stream_body
+                        else -> R.string.save_v2_method_record_body
+                    }), style = v.captionTextStyle, color = v.colors.muted)
+                    EsvText(stringResource(when {
+                        runtime.isSaveMethodDisabled(method) -> R.string.save_runtime_notice_method_disabled
+                        !runtime.canSave(method) -> R.string.final_copy_59
+                        else -> R.string.save_v2_available
+                    }), style = v.captionTextStyle, color = if (available) v.colors.accent else v.colors.muted)
+                }
+                SaveTierBadge(method)
+            }
+            // ③ is never started from here: it opens the existing recording flow (user confirmation, then system grant).
+            if (method == TaskMethod.RECORD && onRecord != null) TextButton(onClick = { if (ownsSelection()) { runtime.dismissSelection(); onRecord() } },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.save_v2_open_record)) }
+        }
         EsvButton(stringResource(R.string.flow_savetaskscreen_32), onClick = { if (ownsSelection()) runtime.dismissSelection() })
+    }
+}
+
+/** PPT 10/34 marking: ① is free; ② and ③ belong to Save Pro. Display only; access checks stay in the runtime. */
+@Composable
+internal fun SaveTierBadge(method: TaskMethod) {
+    val v = LocalEsvVisuals.current
+    val free = method == TaskMethod.DIRECT
+    Box(Modifier.border(v.borderWidth, v.colors.accent, RoundedCornerShape(v.corner))
+        .background(if (free) v.colors.accent else v.colors.surface, RoundedCornerShape(v.corner))
+        .padding(horizontal = v.spacingSmall, vertical = v.spacingExtraSmall)) {
+        EsvText(stringResource(if (free) R.string.save_v2_free else R.string.save_v2_pro), style = v.captionTextStyle,
+            color = if (free) v.colors.onAccent else v.colors.accent, maxLines = 1)
     }
 }
 @Composable

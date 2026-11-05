@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_v2_save_video">保存视频</string>
+    <string name="browser_v2_tabs">%1$d 个标签页</string>
+    <string name="save_v2_title">选择要保存的视频</string>
+    <string name="save_v2_size_unknown">大小未知</string>
+    <string name="save_v2_free">免费</string>
+    <string name="save_v2_pro">Save Pro</string>
+    <string name="save_v2_destination_title">保存到</string>
+    <string name="save_v2_destination_body">媒体库或已授权的文件夹；开始后再选择。</string>
+    <string name="save_v2_methods_title">保存方式</string>
+    <string name="save_v2_method_direct">① 直接下载</string>
+    <string name="save_v2_method_direct_body">从网页获取视频文件。</string>
+    <string name="save_v2_method_stream">② 流媒体保存</string>
+    <string name="save_v2_method_stream_body">把流媒体保存为可离线观看的文件。</string>
+    <string name="save_v2_method_record">③ 录制保存</string>
+    <string name="save_v2_method_record_body">通过屏幕录制保存；系统会先请求授权。</string>
+    <string name="save_v2_open_record">录制选项</string>
+    <string name="save_v2_available">可用</string>
+    <string name="save_v2_unavailable">当前不可用</string>
+    <string name="save_v2_issue_storage_title">存储空间不足</string>
+    <string name="save_v2_issue_protected_title">内容受保护，无法保存</string>
+    <string name="save_v2_issue_audio_title">内部音频不可用</string>
+    <string name="save_v2_issue_restart_title">需要重启应用</string>
+    <string name="save_v2_issue_blocked_title">连接被拦截</string>
+    <string name="save_v2_issue_generic_title">保存已停止</string>
+    <string name="discovery_visual_advanced_show">显示高级选项</string>
+    <string name="discovery_visual_advanced_hide">收起高级选项</string>
+</resources>
