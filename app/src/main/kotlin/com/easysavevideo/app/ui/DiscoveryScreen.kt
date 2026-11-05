@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -69,6 +70,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.draw.clip
 
@@ -365,6 +367,46 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             if (BuildDiscovery.supportsDemo) EsvButton(if (state.demo) stringResource(R.string.discovery_copy_53) else stringResource(R.string.discovery_copy_54), onClick = { controller.enableDemo(!state.demo); options = false })
         }
     }
+    // PPT 7: one compact row "‹ 1 2 ›" of materialized pages only (an unknown total never shows a last
+    // page), scrolling with the results as the grid's last item so it never covers cards.
+    val statusToggle: @Composable () -> Unit = {
+        TextButton(onClick = { statusDetails = !statusDetails }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(stringResource(if (statusDetails) R.string.discovery_visual_status_hide else R.string.discovery_visual_status_details),
+                style = v.captionTextStyle.copy(color = v.colors.accent))
+        }
+    }
+    val pagerContent: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            DiscoveryPagerRow(state.pageIndex, state.materializedPages,
+                enabled = state.ready && !state.storageUnavailable && !state.nextPagePending, slots = if (paneLayout.split) 7 else 5,
+                previous = {
+                    IconButton(onClick = { controller.movePage(-1, state.controlTarget, state.pageIndex) }, enabled = state.ready && !state.storageUnavailable && state.pageIndex > 0,
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+                        Icon(EsvGlyphs.chevronStart, contentDescription = stringResource(R.string.flow_discoveryscreen_17))
+                    }
+                },
+                next = {
+                    IconButton(onClick = { controller.movePage(1, state.controlTarget, state.pageIndex) }, enabled = state.ready && !state.storageUnavailable && !state.nextPagePending && DiscoveryPagerPolicy.canAdvance(state.pageIndex, state.materializedPages, state.status),
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+                        Icon(EsvGlyphs.chevron, contentDescription = stringResource(R.string.flow_discoveryscreen_19))
+                    }
+                },
+                onPage = { index ->
+                    when (index) {
+                        state.pageIndex - 1 -> controller.movePage(-1, state.controlTarget, state.pageIndex)
+                        state.pageIndex + 1 -> controller.movePage(1, state.controlTarget, state.pageIndex)
+                        else -> controller.showMaterializedPage(index, state.controlTarget, state.pageIndex)
+                    }
+                })
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall, Alignment.CenterHorizontally)) {
+                EsvText(if (state.materializedPages == 0) stringResource(R.string.discovery_pages_none)
+                    else stringResource(R.string.discovery_pages_materialized, state.pageIndex + 1, state.materializedPages), style = v.captionTextStyle,
+                    color = v.colors.muted, modifier = Modifier.align(Alignment.CenterVertically))
+                TextButton(onClick = controller::retry, enabled = state.ready && !state.storageUnavailable && !state.nextPagePending && !DiscoveryPagerPolicy.sourcesExhausted(state.status),
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.flow_discoveryscreen_20)) }
+            }
+        }
+    }
     // PPT 8 tablet filter sidebar: the four exact policies, source and page size. It reuses the same
     // draft claim and settings edits as the full options panel, which remains one tap away.
     val filterSidebar: @Composable (Modifier) -> Unit = { sidebarModifier ->
@@ -401,11 +443,17 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                     onClick = { search() }, enabled = canSearch, modifier = Modifier.fillMaxWidth())
             }
             DiscoverySidebarSection(stringResource(R.string.discovery_visual_page_size, settings.pageSize)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                    OutlinedButton(onClick = { onSettings(SettingsEdit.DiscoveryPagePresetStep(-10)) }, enabled = settingsEditable && settings.pageSize > 10,
-                        shape = RoundedCornerShape(v.buttonCorner), modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.flow_discoveryscreen_27)) }
-                    OutlinedButton(onClick = { onSettings(SettingsEdit.DiscoveryPagePresetStep(10)) }, enabled = settingsEditable && settings.pageSize < 100,
-                        shape = RoundedCornerShape(v.buttonCorner), modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.flow_discoveryscreen_28)) }
+                // Compact stepper: labelled icon buttons keep one line at any text scale.
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                    OutlinedIconButton(onClick = { onSettings(SettingsEdit.DiscoveryPagePresetStep(-10)) }, enabled = settingsEditable && settings.pageSize > 10,
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+                        Icon(EsvGlyphs.minus, contentDescription = stringResource(R.string.flow_discoveryscreen_27))
+                    }
+                    EsvText("${settings.pageSize}", style = v.bodyTextStyle)
+                    OutlinedIconButton(onClick = { onSettings(SettingsEdit.DiscoveryPagePresetStep(10)) }, enabled = settingsEditable && settings.pageSize < 100,
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+                        Icon(EsvGlyphs.plus, contentDescription = stringResource(R.string.flow_discoveryscreen_28))
+                    }
                 }
             }
             OutlinedButton(onClick = { options = true }, shape = RoundedCornerShape(v.buttonCorner),
@@ -431,7 +479,11 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             Column(Modifier.fillMaxWidth().heightIn(max = headerMaxHeight).verticalScroll(headerScroll),
                 verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
 
-            if (newTab) DiscoveryBrandHeader()
+            // Narrow Discover: brand (new tab) and the Settings entry share one row; no lone gear row.
+            if (newTab) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                DiscoveryBrandHeader(Modifier.weight(1f))
+                DiscoverySettingsButton()
+            }
             // Always present, including zero-Provider/startup/error and pending-search bodies.
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val addressLayout = discoveryResponsiveLayout(maxWidth.value, LocalDensity.current.fontScale, settings.columns, v.spacingSmall.value)
@@ -466,6 +518,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                         modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
                         Icon(EsvGlyphs.chevron, contentDescription = openLabel, tint = v.colors.accent)
                     }
+                    if (!newTab) DiscoverySettingsButton()
                 }
             }
             addressFeedback?.let { feedback ->
@@ -511,7 +564,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                 if (!appliedReadable || state.profile.filters.sourceNamespaces.isEmpty()) stringResource(R.string.discovery_visual_source_all)
                 else state.profile.filters.sourceNamespaces.sorted().joinToString(", ") { namespace ->
                     choices.firstOrNull { it.namespace.equals(namespace, ignoreCase = true) }?.label ?: namespace
-                }, policyText(settings.repeatPolicy), onOpen = { options = true })
+                }, policyText(settings.repeatPolicy), onOpen = { options = true }, trailing = { statusToggle() })
             if (controller.filterSearchPending) EsvText(stringResource(R.string.flow_discoveryscreen_6), style = v.captionTextStyle)
             else if (appliedReadable && DiscoveryFilterPresentationPolicy.isDirty(draft)) EsvText(
                 stringResource(R.string.discovery_copy_0, state.profile.query), style = v.captionTextStyle)
@@ -530,10 +583,8 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                 style = v.captionTextStyle, color = v.colors.error)
             if (state.needsExplicitSearch) EsvText(stringResource(R.string.flow_discoveryscreen_9), style = v.captionTextStyle)
             // Technical source/round status stays available on demand instead of crowding the page.
-            if (!newTab) TextButton(onClick = { statusDetails = !statusDetails }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(if (statusDetails) R.string.discovery_visual_status_hide else R.string.discovery_visual_status_details),
-                    style = v.captionTextStyle.copy(color = v.colors.accent))
-            }
+            // Phones show the toggle at the end of the chip row; wide windows (no chips) give it its own row.
+            if (!newTab && paneLayout.split) statusToggle()
             if (statusDetails && !newTab) {
                 EsvText(statusText(state.status, state.storageUnavailable, state.ready), style = v.captionTextStyle, color = v.colors.muted)
                 if (!state.demo && state.commonsConfigured && state.commonsEnabled) EsvText(stringResource(R.string.flow_discoveryscreen_8), style = v.captionTextStyle)
@@ -551,7 +602,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
 
             }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                val columns = discoveryResponsiveLayout(maxWidth.value, LocalDensity.current.fontScale, settings.columns, v.spacingSmall.value).columns
+                val columns = discoveryGridColumns(maxWidth.value, LocalDensity.current.fontScale, settings.columns, v.spacingSmall.value, wide = paneLayout.split)
                 Column(Modifier.fillMaxSize()) {
                 if (columns < settings.columns) EsvText(stringResource(R.string.discovery_grid_adapted, settings.columns, columns), style = v.captionTextStyle, color = v.colors.muted)
                 if (bodyState == DiscoveryBodyState.PENDING_CANDIDATES) {
@@ -649,43 +700,21 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                                 if (result.provenance.any { it.startsWith("searxng-") }) EsvText(
                                     stringResource(R.string.discovery_copy_15), style = v.captionTextStyle, color = v.colors.muted)
                             }
-                            RightsPresentationPolicy.summary(result.rights, rightsCopy).forEach { EsvText(it, style = v.captionTextStyle, color = v.colors.muted, maxLines = 2) }
+                            RightsPresentationPolicy.summary(result.rights, rightsCopy).take(2).forEach { EsvText(it, style = v.captionTextStyle, color = v.colors.muted, maxLines = 1) }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = { rightsDetails = result }, modifier = Modifier.weight(1f, fill = false).heightIn(min = 48.dp)) { Text(stringResource(R.string.discovery_visual_card_rights), maxLines = 1) }
-                                TextButton(onClick = openCard, enabled = openEnabled, modifier = Modifier.heightIn(min = 48.dp)) { Text(openLabel, maxLines = 1) }
+                                TextButton(onClick = { rightsDetails = result }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = v.spacingSmall)) { Text(stringResource(R.string.discovery_visual_card_rights), style = v.captionTextStyle, maxLines = 1) }
+                                TextButton(onClick = openCard, enabled = openEnabled, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = v.spacingSmall)) { Text(openLabel, style = v.captionTextStyle, maxLines = 1) }
                             }
                         }
                     }
+                    if (showPager) item(key = DISCOVERY_PAGER_ITEM_KEY, span = { GridItemSpan(maxLineSpan) }) { pagerContent() }
                 }
                 }
             }
             Column(Modifier.fillMaxWidth().heightIn(max = paneLayout.footerMaxHeightDp.dp).verticalScroll(pagerScroll)) {
 
-            // PPT 7: numbered pages are only the materialized ones; an unknown total never shows a last page.
-            if (showPager) DiscoveryPagerRow(state.pageIndex, state.materializedPages,
-                enabled = state.ready && !state.storageUnavailable && !state.nextPagePending, slots = if (paneLayout.split) 7 else 3,
-                previous = {
-                    OutlinedButton(onClick = { controller.movePage(-1, state.controlTarget, state.pageIndex) }, enabled = state.ready && !state.storageUnavailable && state.pageIndex > 0,
-                        shape = RoundedCornerShape(v.buttonCorner), modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.flow_discoveryscreen_17)) }
-                },
-                next = {
-                    OutlinedButton(onClick = { controller.movePage(1, state.controlTarget, state.pageIndex) }, enabled = state.ready && !state.storageUnavailable && !state.nextPagePending && DiscoveryPagerPolicy.canAdvance(state.pageIndex, state.materializedPages, state.status),
-                        shape = RoundedCornerShape(v.buttonCorner), modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.flow_discoveryscreen_19)) }
-                },
-                onPage = { index ->
-                    when (index) {
-                        state.pageIndex - 1 -> controller.movePage(-1, state.controlTarget, state.pageIndex)
-                        state.pageIndex + 1 -> controller.movePage(1, state.controlTarget, state.pageIndex)
-                        else -> controller.showMaterializedPage(index, state.controlTarget, state.pageIndex)
-                    }
-                })
-            if (showPager) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                EsvText(if (state.materializedPages == 0) stringResource(R.string.discovery_pages_none)
-                    else stringResource(R.string.discovery_pages_materialized, state.pageIndex + 1, state.materializedPages), style = v.captionTextStyle,
-                    color = v.colors.muted, modifier = Modifier.align(Alignment.CenterVertically))
-                TextButton(onClick = controller::retry, enabled = state.ready && !state.storageUnavailable && !state.nextPagePending && !DiscoveryPagerPolicy.sourcesExhausted(state.status),
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.flow_discoveryscreen_20)) }
-            }
+            // Without a grid (no results yet) the pager stays in the footer; otherwise it ends the grid.
+            if (showPager && bodyState != DiscoveryBodyState.CONTENT) pagerContent()
             if (state.nextPagePending) {
                 EsvText(stringResource(R.string.discovery_page_waiting), style = v.captionTextStyle)
                 EsvButton(stringResource(R.string.discovery_page_cancel), onClick = { controller.cancelNextPage(state.controlTarget) })

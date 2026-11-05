@@ -1,6 +1,8 @@
 package com.easysavevideo.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -136,9 +138,9 @@ internal fun DiscoveryDurationBadge(modifier: Modifier = Modifier, content: @Com
 internal fun DiscoveryPagerRow(pageIndex: Int, materializedPages: Int, enabled: Boolean,
     previous: @Composable () -> Unit, next: @Composable () -> Unit, slots: Int = 5, onPage: (Int) -> Unit) {
     val v = LocalEsvVisuals.current
-    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(v.spacingSmall, Alignment.CenterHorizontally),
-        verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+    // One row; very long windows scroll sideways instead of wrapping under the navigation bar.
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+        verticalAlignment = Alignment.CenterVertically) {
         previous()
         discoveryPageWindow(pageIndex, materializedPages, slots).forEach { page ->
             if (page == null) EsvText("…", style = v.bodyTextStyle, color = v.colors.muted,
@@ -163,7 +165,7 @@ internal fun DiscoveryPagerRow(pageIndex: Int, materializedPages: Int, enabled: 
 
 /** Filter chips under the phone search row (PPT 7); both open the existing options surface. */
 @Composable
-internal fun DiscoveryFilterChipRow(sourceSummary: String, policy: String, onOpen: () -> Unit) {
+internal fun DiscoveryFilterChipRow(sourceSummary: String, policy: String, onOpen: () -> Unit, trailing: @Composable () -> Unit = {}) {
     val v = LocalEsvVisuals.current
     // Chips keep their full text and scroll sideways instead of truncating (UI V1 acceptance).
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
@@ -174,6 +176,7 @@ internal fun DiscoveryFilterChipRow(sourceSummary: String, policy: String, onOpe
             label = { Text(policy, maxLines = 1) },
             colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
                 selectedContainerColor = v.colors.accent, selectedLabelColor = v.colors.onAccent))
+        trailing()
     }
 }
 
@@ -253,3 +256,28 @@ internal val DISCOVERY_EMPTY_RESULT_STATES = setOf(
     com.easysavevideo.app.discovery.DiscoveryBodyState.INVALID_QUERY, com.easysavevideo.app.discovery.DiscoveryBodyState.SOURCE_CONFIGURATION,
     com.easysavevideo.app.discovery.DiscoveryBodyState.UNSUPPORTED_FILTER, com.easysavevideo.app.discovery.DiscoveryBodyState.FAILED,
     com.easysavevideo.app.discovery.DiscoveryBodyState.IDLE)
+
+/** Lazy-grid key of the trailing pager item; result keys are fingerprints and never take this form. */
+internal const val DISCOVERY_PAGER_ITEM_KEY = "esv:discovery-pager"
+
+/**
+ * Wide windows (PPT 8) fill the available width with cards of at least 200dp (scaled with text) instead
+ * of capping at the persisted column preference; narrow windows keep the preference. Layout only.
+ */
+internal fun discoveryGridColumns(widthDp: Float, fontScale: Float, requestedColumns: Int, gapDp: Float, wide: Boolean): Int {
+    val narrow = discoveryResponsiveLayout(widthDp, fontScale, requestedColumns, gapDp).columns
+    if (!wide || !widthDp.isFinite() || widthDp <= 0 || !gapDp.isFinite() || gapDp < 0) return narrow
+    val scale = fontScale.takeIf { it.isFinite() && it > 0 }?.coerceAtLeast(1f) ?: 1f
+    val fits = kotlin.math.floor((widthDp + gapDp) / (200f * scale + gapDp)).toInt().coerceIn(1, 6)
+    return maxOf(narrow, fits)
+}
+
+/** The shell's Settings entry when this page hosts it (narrow Discover); otherwise nothing. */
+@Composable
+internal fun DiscoverySettingsButton() {
+    val entry = com.easysavevideo.app.ui.shell.LocalEsvPageSettingsEntry.current ?: return
+    androidx.compose.material3.IconButton(onClick = entry.open, enabled = entry.enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+        Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.ui_settings),
+            tint = LocalEsvVisuals.current.colors.text)
+    }
+}

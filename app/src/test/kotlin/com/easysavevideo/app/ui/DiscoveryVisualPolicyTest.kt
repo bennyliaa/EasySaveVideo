@@ -24,6 +24,19 @@ class DiscoveryVisualPolicyTest {
         assertEquals(listOf<Int?>(0, 1), discoveryPageWindow(9, 2))
         assertEquals(listOf<Int?>(0, 1), discoveryPageWindow(-3, 2))
     }
+    @Test fun wideWindowsFillWidthWhileNarrowWindowsKeepThePreference() {
+        // Phone width, preference 2: unchanged.
+        assertEquals(2, discoveryGridColumns(379f, 1f, 2, 8f, wide = false))
+        assertEquals(2, discoveryGridColumns(379f, 1f, 2, 8f, wide = true))
+        // Tablet result area (about 880dp next to the sidebar): at least 4 columns of >= 200dp.
+        assertEquals(4, discoveryGridColumns(880f, 1f, 2, 8f, wide = true))
+        assertEquals(2, discoveryGridColumns(880f, 1f, 2, 8f, wide = false))
+        // Larger text widens the card budget; a larger preference is never reduced below the narrow rule.
+        assertEquals(2, discoveryGridColumns(880f, 2f, 2, 8f, wide = true))
+        assertEquals(5, discoveryGridColumns(880f, 1f, 5, 8f, wide = true))
+        for (width in listOf(0f, -1f, Float.NaN)) assertEquals(1, discoveryGridColumns(width, 1f, 3, 8f, wide = true))
+        assertTrue(discoveryGridColumns(4000f, 1f, 1, 8f, wide = true) <= 6)
+    }
     @Test fun recentQueriesAreTrimmedDeduplicatedBoundedAndClearable() {
         val recent = DiscoveryRecentQueries(limit = 3)
         recent.record("  ocean  "); recent.record(""); recent.record("   ")

@@ -53,18 +53,19 @@ fun EsvAppShell(controller: NavHostController, initial: EsvDestination,
             lowWindow = windowSize.heightSizeClass == WindowHeightSizeClass.Compact,
             horizontalInsetsDp = horizontalInsetsDp)
         Scaffold(topBar = {
-            // PPT 6/34: brand on the start side, Settings as the top auxiliary entry. Discover
-            // shows its own brand header, so the bar keeps only the always-reachable entry there.
-            if (chromeVisible) Row(Modifier.fillMaxWidth().statusBarsPadding()
+            // PPT 6/34: brand on the start side, Settings as the top auxiliary entry, in one compact row.
+            // Discover hosts the entry in its own header row and rail layouts in the rail, so neither
+            // spends a separate row on a lone gear (UI V1.1).
+            if (chromeVisible && !layout.rail && destination != EsvDestination.DISCOVER) Row(Modifier.fillMaxWidth().statusBarsPadding()
                 .heightIn(max = layout.headerMaxHeightDp.dp).verticalScroll(headerScroll)
                 .padding(horizontal = visuals.spacingSmall),
                 horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                if (destination != EsvDestination.DISCOVER && !layout.rail) TextButton(onClick = { onNavigate(EsvDestination.DISCOVER) }, enabled = navigationEnabled,
+                TextButton(onClick = { onNavigate(EsvDestination.DISCOVER) }, enabled = navigationEnabled,
                     modifier = Modifier.weight(1f, fill = false).heightIn(min = 48.dp)) {
                     EsvBrandMark(visuals.iconSize)
                     Spacer(Modifier.width(visuals.spacingSmall))
                     Text(stringResource(R.string.ui_app_name), style = visuals.sectionTextStyle.copy(color = visuals.colors.text))
-                } else Spacer(Modifier.weight(1f))
+                }
                 val settingsLabel = stringResource(R.string.ui_settings)
                 IconButton(onClick = { onNavigate(EsvDestination.SETTINGS) }, enabled = navigationEnabled,
                     modifier = Modifier.heightIn(min = 48.dp)) {
@@ -88,7 +89,14 @@ fun EsvAppShell(controller: NavHostController, initial: EsvDestination,
             Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 if (chromeVisible && layout.rail) NavigationRail(
                     modifier = Modifier.width(layout.railWidthDp.dp).fillMaxHeight().verticalScroll(railScroll),
-                    header = { EsvBrandMark(visuals.iconSize * 2, Modifier.padding(vertical = visuals.spacingMedium)) }) {
+                    header = {
+                        EsvBrandMark(visuals.iconSize * 2, Modifier.padding(vertical = visuals.spacingSmall))
+                        // Settings stays reachable from the rail on wide windows.
+                        IconButton(onClick = { onNavigate(EsvDestination.SETTINGS) }, enabled = navigationEnabled,
+                            modifier = Modifier.heightIn(min = 48.dp)) {
+                            Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.ui_settings), tint = visuals.colors.text)
+                        }
+                    }) {
                     EsvDestination.roots.forEach { root ->
                         val label = stringResource(labels.getValue(root))
                         NavigationRailItem(selected = destination !in listOf(EsvDestination.SETTINGS, EsvDestination.SOURCES) && destination.root == root,
@@ -100,11 +108,16 @@ fun EsvAppShell(controller: NavHostController, initial: EsvDestination,
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
-                    NavHost(controller, startDestination = initial.route,
-                        enterTransition = { EnterTransition.None }, exitTransition = { ExitTransition.None },
-                        popEnterTransition = { EnterTransition.None }, popExitTransition = { ExitTransition.None }) {
-                        EsvDestination.entries.forEach { route ->
-                            composable(route.route) { exactEntry -> content(route, exactEntry) }
+                    // Discover on narrow windows hosts the Settings entry in its own header row.
+                    val pageSettings = if (chromeVisible && !layout.rail && destination == EsvDestination.DISCOVER)
+                        EsvPageSettingsEntry(navigationEnabled) { onNavigate(EsvDestination.SETTINGS) } else null
+                    CompositionLocalProvider(LocalEsvPageSettingsEntry provides pageSettings) {
+                        NavHost(controller, startDestination = initial.route,
+                            enterTransition = { EnterTransition.None }, exitTransition = { ExitTransition.None },
+                            popEnterTransition = { EnterTransition.None }, popExitTransition = { ExitTransition.None }) {
+                            EsvDestination.entries.forEach { route ->
+                                composable(route.route) { exactEntry -> content(route, exactEntry) }
+                            }
                         }
                     }
                 }
@@ -112,3 +125,7 @@ fun EsvAppShell(controller: NavHostController, initial: EsvDestination,
         }
     }
 }
+
+/** Settings entry a page hosts itself when the shell shows no top bar for it. */
+class EsvPageSettingsEntry(val enabled: Boolean, val open: () -> Unit)
+val LocalEsvPageSettingsEntry = compositionLocalOf<EsvPageSettingsEntry?> { null }

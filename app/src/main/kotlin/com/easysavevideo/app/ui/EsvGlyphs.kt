@@ -19,8 +19,8 @@ import com.easysavevideo.app.theme.LocalEsvVisuals
  * The stroke colour is only an alpha mask; every caller tints through Icon with a SkinKit colour.
  */
 internal object EsvGlyphs {
-    private fun glyph(name: String, vararg paths: String, stroke: Float = 2f): ImageVector {
-        val builder = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+    private fun glyph(name: String, vararg paths: String, stroke: Float = 2f, mirror: Boolean = false): ImageVector {
+        val builder = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f, autoMirror = mirror)
         for (data in paths) builder.addPath(addPathNodes(data), stroke = SolidColor(Color.Black),
             strokeLineWidth = stroke, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
         return builder.build()
@@ -39,7 +39,10 @@ internal object EsvGlyphs {
     val bookmark = glyph("esv_bookmark", "M12,3.5l2.6,5.3l5.9,0.9l-4.3,4.1l1,5.8l-5.2,-2.7l-5.2,2.7l1,-5.8l-4.3,-4.1l5.9,-0.9z")
     val incognito = glyph("esv_incognito", "M3,11h18", "M6,11l2,-6h8l2,6", circle(7.5f, 16f, 2.8f), circle(16.5f, 16f, 2.8f), "M10.3,16h3.4")
     val link = glyph("esv_link", "M10,14l4,-4", "M11,7l1.5,-1.5a3.5,3.5 0 0,1 5,5l-1.5,1.5", "M13,17l-1.5,1.5a3.5,3.5 0 0,1 -5,-5l1.5,-1.5")
-    val chevron = glyph("esv_chevron", "M9,6l6,6l-6,6")
+    val chevron = glyph("esv_chevron", "M9,6l6,6l-6,6", mirror = true)
+    val chevronStart = glyph("esv_chevron_start", "M15,6l-6,6l6,6", mirror = true)
+    val minus = glyph("esv_minus", "M6,12h12")
+    val plus = glyph("esv_plus", "M6,12h12", "M12,6v12")
     val search = glyph("esv_search", circle(10.5f, 10.5f, 6.5f), "M15.5,15.5l5,5")
     val filter = glyph("esv_filter", "M4,5h16l-6,7.5v5.5l-4,2v-7.5z")
     val clear = glyph("esv_clear", "M4,7h16", "M9,7v-2h6v2", "M6.5,7l1,13h9l1,-13")

@@ -74,3 +74,15 @@
 - **P1-4**：`InputClearButton` 改为标准 TextButton（保留可见本地化文字、48dp、语义标签），不再压住输入框边框；来源芯片默认显示“全部来源”，芯片行横向滚动、不截断。
 - **P1-5**：底部导航每项是 `clickable/focusable` 的合并节点（发现项 `selected=true`），uiautomator 中标签子节点 `[0,0][0,0]` 是其按 app 区域高度 2072（`dumpsys window displays: app=1080x2072`）裁剪所致，桌面启动器节点同样止于 2072；未改语义。TalkBack 实机聚焦仍待 PM 验收。
 - **P2**：开发者工具入口移到发现页底部（页脚），展开内容在对话框中。
+
+## V1.1 布局打磨（2026-11-05，PM 第 2 轮复验后）
+
+1. 结果密度：分页条成为网格最后一个全宽项（`DISCOVERY_PAGER_ITEM_KEY`），随内容滚动；卡片许可摘要只显示前两行、每行 1 行截断，完整信息在“许可”按钮里；手机上“状态详情”并入芯片行。
+2. 分页：单行紧凑“‹ 1 2 ›”，上一页/下一页是带无障碍标签的图标按钮（`flow_discoveryscreen_17/19`），页码 contentDescription 为“第 N 页（当前页）”；窗口过长时横向滚动，不换行。
+3. 宽屏自适应列数：`discoveryGridColumns`，宽窗口按每列不少于 200dp（随字号放大）填满宽度，窄窗口仍遵守列数设置；emulator 平板为 3 列。
+4. 平板侧栏“每页”改为 − 数值 + 步进（OutlinedIconButton，带标签），不再折行；侧栏本身可滚动。
+5. 设置入口：手机非发现页的顶栏为品牌 + 齿轮同一行；手机发现页不再单独占一行，齿轮放在新标签页品牌行或结果页地址行末尾（`LocalEsvPageSettingsEntry`）；宽窗口（rail）的齿轮放在侧边导航品牌下方，不再显示顶栏。
+6. 底部导航无障碍：每个 NavigationBarItem 都是一个 `clickable=true focusable=true` 节点（选中项 `selected=true`），标签和图标是被合并的子节点。uiautomator 读到 `[0,0][0,0]`，是因为它把所有节点裁到 `display.getSize` = app 区域 1080×2072（`dumpsys window displays: app=1080x2072`）；本应用和桌面启动器所有节点的底边最大值都是 2072（`test-workspace\ui-v1\v11\uiautomator_phone.xml`、`uiautomator_launcher.xml`）。同一 Material3 项在侧边导航上，标签边界完整（`uiautomator_tablet_rail.xml`：Discover [33,480][127,512] 等）。未改语义；uiautomator 在本模拟器上无法给出竖屏底部导航标签的完整边界。
+7. 卡片“来源与许可”改为短文案“许可 / License”，并缩小两个按钮的内边距，避免截断。
+
+F1 回归（emulator-5556，versionCode 16）：浏览器输入公开测试 MP4 → 检查并选择 → 开始 Direct 下载 → 任务完成并验证（967 KiB · 640×360 · 10 秒）→ 已验证成片预览可以播放 → 媒体库出现该条目（MP4 · 00:00:10 · 967.8 KiB）。截图：`test-workspace\ui-v1\v11\F1_*.png`。预览页文字在英文界面下仍是中文，属既有问题，留给 V7。

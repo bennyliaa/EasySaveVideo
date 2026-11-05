@@ -18,7 +18,7 @@
     <string name="discovery_visual_more_options">全部发现选项</string>
     <string name="discovery_visual_open_hint_title">点击卡片打开原网页</string>
     <string name="discovery_visual_open_hint">在原网站中查看视频内容，再决定是否保存。</string>
-    <string name="discovery_visual_card_rights">来源与许可</string>
+    <string name="discovery_visual_card_rights">许可</string>
     <string name="discovery_visual_page_number">第 %1$d 页</string>
     <string name="discovery_visual_page_current">第 %1$d 页，当前页</string>
     <string name="discovery_visual_status_details">状态详情</string>

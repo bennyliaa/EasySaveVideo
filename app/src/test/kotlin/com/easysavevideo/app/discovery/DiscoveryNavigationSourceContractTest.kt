@@ -35,7 +35,7 @@ class DiscoveryNavigationSourceContractTest {
         assertEquals(1, Regex("onOpen\\(openRequest\\)").findAll(card).count())
         assertTrue(card.contains("cardOpenRejected = !onOpen(openRequest)"))
         assertEquals(2, Regex("onClick = openCard").findAll(card).count())
-        assertTrue(card.contains("TextButton(onClick = openCard, enabled = openEnabled, modifier = Modifier.heightIn(min = 48.dp)) { Text(openLabel, maxLines = 1) }"))
+        assertTrue(card.contains("TextButton(onClick = openCard, enabled = openEnabled, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = v.spacingSmall)) { Text(openLabel, style = v.captionTextStyle, maxLines = 1) }"))
     }
     @Test fun primaryRegionAndFooterKeepTheSameEnabledAndCurrentInteractionFences() {
         val card = card()
@@ -79,10 +79,10 @@ class DiscoveryNavigationSourceContractTest {
         assertTrue(primary.trimEnd().endsWith("}"))
         // UI V1 (PPT 7): secondary actions are compact text buttons, still after and outside the primary region.
         assertTrue(card.contains("""                            }
-                            RightsPresentationPolicy.summary(result.rights, rightsCopy).forEach { EsvText(it, style = v.captionTextStyle, color = v.colors.muted, maxLines = 2) }
+                            RightsPresentationPolicy.summary(result.rights, rightsCopy).take(2).forEach { EsvText(it, style = v.captionTextStyle, color = v.colors.muted, maxLines = 1) }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = { rightsDetails = result }, modifier = Modifier.weight(1f, fill = false).heightIn(min = 48.dp)) { Text(stringResource(R.string.discovery_visual_card_rights), maxLines = 1) }
-                                TextButton(onClick = openCard, enabled = openEnabled, modifier = Modifier.heightIn(min = 48.dp)) { Text(openLabel, maxLines = 1) }"""))
+                                TextButton(onClick = { rightsDetails = result }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = v.spacingSmall)) { Text(stringResource(R.string.discovery_visual_card_rights), style = v.captionTextStyle, maxLines = 1) }
+                                TextButton(onClick = openCard, enabled = openEnabled, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = v.spacingSmall)) { Text(openLabel, style = v.captionTextStyle, maxLines = 1) }"""))
     }
     @Test fun cardAffordancesAddNoAlternateNavigationSaveSeenOrRecordingAuthority() {
         val card = card()
