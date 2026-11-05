@@ -61,7 +61,7 @@ class DiscoveryThumbnailSession(
         dispatcher.requireCurrentThread()
         if (closed) return
         require(results.size <= 100 && results.map { it.resultId }.distinct().size == results.size)
-        require(pageRevision > 0)
+        require(pageRevision >= 0) // 0 = initial PoolState.viewRevision, a valid real page revision
         val next = results.associate { it.resultId to DiscoveryThumbnailBinding.of(session, pageRevision, it) }
         if (page == next && this.foreground == foreground) return
         cancelAll()

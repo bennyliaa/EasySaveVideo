@@ -21,7 +21,8 @@ class DiscoveryThumbnailBinding private constructor(
     companion object {
         private fun optional(value: String?): String = if (value == null) "null" else framed("present", value)
         fun of(session: SessionStamp, pageRevision: Long, result: VideoSearchResult): DiscoveryThumbnailBinding {
-            require(pageRevision > 0)
+            // 0 is the pool's initial view revision: the first materialized page of a fresh search carries it.
+            require(pageRevision >= 0)
             // Match existing normalized-result and pool ceilings before hashing untrusted metadata.
             require(result.fingerprint.length in 1..128 && result.canonicalPageUrl.length <= 8192)
             require(result.thumbnailUrl == null || result.thumbnailUrl.length <= 8192)

@@ -177,8 +177,10 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
         val claim = editClaim ?: return
         controller.editFilterText(claim, field, value)
     }
-    fun search() {
-        if (controller.submitFilterDraft(draft, state.controlTarget)) { focus.clearFocus(); recentQueries.record(draft.query) }
+    fun search(): Boolean {
+        val accepted = controller.submitFilterDraft(draft, state.controlTarget)
+        if (accepted) { focus.clearFocus(); recentQueries.record(draft.query) }
+        return accepted
     }
     val bodyState = discoveryBodyState(
         hasResults = state.results.isNotEmpty(), hasPendingCandidates = state.pendingCandidates.isNotEmpty(),
@@ -189,6 +191,8 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     val newTab = bodyState != DiscoveryBodyState.CONTENT && bodyState != DiscoveryBodyState.PENDING_CANDIDATES &&
         bodyState != DiscoveryBodyState.SEARCHING && state.profile.query.isBlank()
     var statusDetails by rememberSaveable { mutableStateOf(false) }
+    // PPT 25: an empty body gets the space; the pager appears once any page exists.
+    val showPager = !newTab && (state.results.isNotEmpty() || state.materializedPages > 0)
     val page = state.page
     LaunchedEffect(page, state.controlTarget) { cardOpenRejected = false }
     PreserveDiscoveryReadingAnchor(
@@ -308,7 +312,8 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                 else edit(draft.copy(safeSearch = true))
             }, enabled = editable)
             validation.error?.let { EsvText(it, style = v.captionTextStyle, color = v.colors.error) }
-            EsvButton(stringResource(R.string.flow_discoveryscreen_43), onClick = { search() }, enabled = canSearch)
+            // An accepted search closes the options surface so the results are not hidden behind it.
+            EsvButton(stringResource(R.string.flow_discoveryscreen_43), onClick = { if (search()) options = false }, enabled = canSearch)
             EsvButton(stringResource(R.string.flow_discoveryscreen_44), onClick = {
                 edit(DiscoveryFilterPresentationPolicy.fromProfile(state.profile, state.demo))
             }, enabled = editable && DiscoveryFilterPresentationPolicy.isDirty(draft))
@@ -426,8 +431,6 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             Column(Modifier.fillMaxWidth().heightIn(max = headerMaxHeight).verticalScroll(headerScroll),
                 verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
 
-            // Debug builds: one collapsed developer-tools row. Release compiles an empty entry.
-            evaluationControls()
             if (newTab) DiscoveryBrandHeader()
             // Always present, including zero-Provider/startup/error and pending-search bodies.
             BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -504,8 +507,11 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             if (newTab) DiscoveryCenteredText(stringResource(R.string.discovery_visual_tagline), v.captionTextStyle, v.colors.muted)
             // Phone/narrow results: filter chips open the existing options sheet; wide windows show the sidebar.
             if (!newTab && !paneLayout.split) DiscoveryFilterChipRow(
-                if (appliedReadable) DiscoveryFilterPresentationPolicy.sourceSummary(state.profile.filters, choices, filterCopy)
-                else stringResource(R.string.discovery_copy_27), policyText(settings.repeatPolicy), onOpen = { options = true })
+                // Short chip text: "All sources" or the selected source labels; full detail stays in the options panel.
+                if (!appliedReadable || state.profile.filters.sourceNamespaces.isEmpty()) stringResource(R.string.discovery_visual_source_all)
+                else state.profile.filters.sourceNamespaces.sorted().joinToString(", ") { namespace ->
+                    choices.firstOrNull { it.namespace.equals(namespace, ignoreCase = true) }?.label ?: namespace
+                }, policyText(settings.repeatPolicy), onOpen = { options = true })
             if (controller.filterSearchPending) EsvText(stringResource(R.string.flow_discoveryscreen_6), style = v.captionTextStyle)
             else if (appliedReadable && DiscoveryFilterPresentationPolicy.isDirty(draft)) EsvText(
                 stringResource(R.string.discovery_copy_0, state.profile.query), style = v.captionTextStyle)
@@ -572,18 +578,25 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                             EsvText(stringResource(bodyText.detail), style = v.captionTextStyle, color = v.colors.muted)
                         }
                     }
-                } else if (bodyState != DiscoveryBodyState.CONTENT) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(v.spacingLarge),
-                    verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                } else if (bodyState != DiscoveryBodyState.CONTENT) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(v.spacingMedium),
+                    verticalArrangement = Arrangement.spacedBy(v.spacingSmall), horizontalAlignment = Alignment.CenterHorizontally) {
                     val bodyText = requireNotNull(discoveryBodyText(bodyState))
-                    EsvBrandMark(v.iconSize * 3)
-                    Spacer(Modifier.height(v.spacingMedium))
-                    EsvText(stringResource(bodyText.title), style = v.titleTextStyle)
-                    Spacer(Modifier.height(v.spacingMedium))
-                    EsvText(stringResource(bodyText.detail), color = v.colors.muted)
+                    // Compact PPT 25 layout: reason, then the next steps within the first screen.
+                    EsvBrandMark(v.iconSize * 2)
+                    EsvText(stringResource(bodyText.title), style = v.sectionTextStyle)
+                    EsvText(stringResource(bodyText.detail), style = v.captionTextStyle, color = v.colors.muted)
                     if (bodyText.showFilterGuidance && state.profile.filters.safeSearch && !state.demo) {
-                        EsvText(stringResource(R.string.discovery_copy_12), color = v.colors.muted)
+                        EsvText(stringResource(R.string.discovery_copy_12), style = v.captionTextStyle, color = v.colors.muted)
                     }
-                    Spacer(Modifier.height(v.spacingMedium))
+                    // PPT 25: an ended or empty search offers source/filter exits instead of endless loading.
+                    if (bodyState in DISCOVERY_EMPTY_RESULT_STATES) {
+                        DiscoveryEmptyNextSteps(enabled = active && state.ready && !state.storageUnavailable && !controller.filterSearchPending,
+                            onChangeSource = { options = false; onManageProviders() }, onAdjustFilters = { options = true },
+                            onDisableSafeSearch = if (draft.safeSearch && editable && !state.demo) {
+                                { editClaim?.takeIf(::currentClaimValid)?.let { safeDisableConfirm = it } }
+                            } else null,
+                            onApplyDraft = if (canSearch && DiscoveryFilterPresentationPolicy.isDirty(draft)) { { search() } } else null)
+                    }
                     discoveryBodyRecovery(bodyState)?.let { recovery ->
                         EsvButton(stringResource(discoveryBodyRecoveryLabel(recovery)), onClick = {
                             dispatchDiscoveryBodyRecovery(recovery, state, controller.state,
@@ -594,12 +607,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                         }, enabled = active && state.ready && !state.storageUnavailable && !controller.filterSearchPending)
                     }
                     EsvButton(stringResource(R.string.flow_discoveryscreen_14), onClick = onBrowser)
-                    // PPT 25: an ended or empty search offers source/filter exits instead of endless loading.
-                    if (bodyState in DISCOVERY_EMPTY_RESULT_STATES) {
-                        Spacer(Modifier.height(v.spacingMedium))
-                        DiscoveryEmptyNextSteps(enabled = active && state.ready && !state.storageUnavailable && !controller.filterSearchPending,
-                            onChangeSource = { options = false; onManageProviders() }, onAdjustFilters = { options = true })
-                    }
+                    if (bodyState in DISCOVERY_EMPTY_RESULT_STATES) DiscoveryEmptyTips()
                 } else LazyVerticalGrid(GridCells.Fixed(columns), state = grid, modifier = Modifier.weight(1f).fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(v.spacingSmall), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
                     items(state.results, key = { it.resultId }) { result ->
@@ -654,7 +662,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             Column(Modifier.fillMaxWidth().heightIn(max = paneLayout.footerMaxHeightDp.dp).verticalScroll(pagerScroll)) {
 
             // PPT 7: numbered pages are only the materialized ones; an unknown total never shows a last page.
-            if (!newTab) DiscoveryPagerRow(state.pageIndex, state.materializedPages,
+            if (showPager) DiscoveryPagerRow(state.pageIndex, state.materializedPages,
                 enabled = state.ready && !state.storageUnavailable && !state.nextPagePending, slots = if (paneLayout.split) 7 else 3,
                 previous = {
                     OutlinedButton(onClick = { controller.movePage(-1, state.controlTarget, state.pageIndex) }, enabled = state.ready && !state.storageUnavailable && state.pageIndex > 0,
@@ -671,7 +679,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                         else -> controller.showMaterializedPage(index, state.controlTarget, state.pageIndex)
                     }
                 })
-            if (!newTab) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+            if (showPager) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
                 EsvText(if (state.materializedPages == 0) stringResource(R.string.discovery_pages_none)
                     else stringResource(R.string.discovery_pages_materialized, state.pageIndex + 1, state.materializedPages), style = v.captionTextStyle,
                     color = v.colors.muted, modifier = Modifier.align(Alignment.CenterVertically))
@@ -684,6 +692,8 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             } else if (DiscoveryPagerPolicy.sourcesExhausted(state.status)) {
                 EsvText(stringResource(R.string.discovery_pages_exhausted), style = v.captionTextStyle)
             }
+            // Debug builds only: a collapsed developer-tools row at the end of the page, never above the brand.
+            evaluationControls()
 
             }
         }

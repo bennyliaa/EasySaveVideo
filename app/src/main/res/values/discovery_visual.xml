@@ -25,6 +25,8 @@
     <string name="discovery_visual_status_hide">Hide status details</string>
     <string name="discovery_visual_empty_change_source">Change source</string>
     <string name="discovery_visual_empty_adjust_filters">Adjust filters</string>
+    <string name="discovery_visual_empty_safe_search">Turn off safe search…</string>
+    <string name="discovery_visual_source_all">All sources</string>
     <string name="discovery_visual_empty_tips_title">Tips</string>
     <string name="discovery_visual_empty_tip_source">Try a different source</string>
     <string name="discovery_visual_empty_tip_filters">Check whether the filters are too strict</string>

@@ -9,6 +9,33 @@ import java.util.concurrent.TimeUnit
 
 /** Owned synthetic pixels/fake read authorities only. No network, Android decoder or device. */
 class DiscoveryThumbnailSessionTest {
+    // Regression (UI V1 acceptance): a fresh real search materializes its pages at PoolState.viewRevision 0.
+    @Test fun realPoolPagesAtInitialRevisionZeroAreAcceptedForEveryNumberedPage() {
+        val pool = ResultPool()
+        val results = (1..5).map { result("real-$it") }
+        var state = pool.admit(PoolState(), results, 1).state
+        val h = Harness()
+        for (index in 0..2) {
+            val (next, page) = pool.materialize(state, h.stamp, index, 2, com.easysavevideo.core.model.RepeatPolicy.SHOW_ALL) { null }
+            state = next
+            val snapshot = page!!
+            assertEquals(0L, snapshot.revision)
+            h.revision = snapshot.revision
+            val pageResults = results.filter { it.resultId in snapshot.orderedResultIds }
+            h.page(*pageResults.toTypedArray())
+            val cap = h.cap(pageResults.first()); h.session.request(cap); h.drain()
+            assertEquals(DiscoveryThumbnailStatus.DELIVERED, h.session.status(cap.binding))
+        }
+        assertEquals(3, h.delivered.size)
+        // A later view revision (page size change, cleared history) stays valid and rejects revision-0 capabilities.
+        val revised = pool.revise(state, h.stamp, 0, 2)
+        assertEquals(1L, revised.viewRevision)
+        assertThrowsIllegal { DiscoveryThumbnailBinding.of(h.stamp, -1, results.first()) }
+    }
+    private fun assertThrowsIllegal(action: () -> Unit) {
+        try { action(); fail("Expected rejection") } catch (_: IllegalArgumentException) { }
+    }
+
     @Test fun ownedFixtureIsCopiedBorrowedThenReleasedAndDeduplicated() {
         val h = Harness(); val result = result("one"); h.page(result)
         val bytes = byteArrayOf(10, 20, 30, 40)

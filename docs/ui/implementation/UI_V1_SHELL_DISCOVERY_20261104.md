@@ -64,3 +64,13 @@
 | P23_settings_expanded_dark_zh、P34_settings_topbar_light_en | 34 | 设置顶部入口 |
 
 未截：PPT 25 空状态（需真实来源耗尽或无结果）、200% 字号、TalkBack、低高度窗口；真实来源搜索与真实缩略图未在本批运行。
+
+## 验收修复（2026-11-05，PM 复验 0616be3 不通过后）
+
+- **P0 真实结果崩溃/循环崩溃**：根因是 `ResultPool` 首次物化的页 revision 为 0（`PoolState.viewRevision` 初值），而 `DiscoveryThumbnailBinding.of` 与 `DiscoveryThumbnailSession.updatePage` 要求 `> 0`；V1 让缩略图视口在真实结果上可见后触发。根修：两处契约改为 `>= 0`（0 为合法初始视图 revision）。防护：`AndroidDiscoveryController.updateThumbnailViewport` 先经 `DiscoveryThumbnailViewportPolicy.acceptable` 预检（revision ≥ 0、≤100 条、ID 不重复），不满足即收起视口，不再在主线程抛出。新 JVM 测试：`DiscoveryThumbnailSessionTest.realPoolPagesAtInitialRevisionZeroAreAcceptedForEveryNumberedPage`（真实池页 0..2 逐页投递）、`DiscoveryThumbnailViewportPolicyTest`（新搜索首页、数字分页各页、revise 后、检查点编解码恢复后的页、违规输入撤回、控制器先检查后调用）。emulator-5556 覆盖安装 versionCode 15 后从崩溃状态冷启动恢复，真实 Commons 结果与缩略图正常显示，切页与再次冷启动无崩溃。
+- **P1-1**：安全搜索导致无查询时，空状态直接给出“关闭安全搜索…”（走现有确认对话框，只改草稿），确认后出现“应用并查找”。
+- **P1-2**：无结果且无已物化页时隐藏分页条与“重试/补充”；空状态改为紧凑布局，原因与下一步按钮在首屏。
+- **P1-3**：选项面板“应用草稿查找”被接受后自动关闭面板。
+- **P1-4**：`InputClearButton` 改为标准 TextButton（保留可见本地化文字、48dp、语义标签），不再压住输入框边框；来源芯片默认显示“全部来源”，芯片行横向滚动、不截断。
+- **P1-5**：底部导航每项是 `clickable/focusable` 的合并节点（发现项 `selected=true`），uiautomator 中标签子节点 `[0,0][0,0]` 是其按 app 区域高度 2072（`dumpsys window displays: app=1080x2072`）裁剪所致，桌面启动器节点同样止于 2072；未改语义。TalkBack 实机聚焦仍待 PM 验收。
+- **P2**：开发者工具入口移到发现页底部（页脚），展开内容在对话框中。

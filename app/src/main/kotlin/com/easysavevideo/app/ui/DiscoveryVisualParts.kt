@@ -3,6 +3,8 @@ package com.easysavevideo.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -163,13 +165,13 @@ internal fun DiscoveryPagerRow(pageIndex: Int, materializedPages: Int, enabled: 
 @Composable
 internal fun DiscoveryFilterChipRow(sourceSummary: String, policy: String, onOpen: () -> Unit) {
     val v = LocalEsvVisuals.current
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-        androidx.compose.material3.AssistChip(onClick = onOpen, modifier = Modifier.weight(1f, fill = false).heightIn(min = 48.dp),
-            label = { Text(stringResource(R.string.discovery_visual_source_chip, sourceSummary), maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+    // Chips keep their full text and scroll sideways instead of truncating (UI V1 acceptance).
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+        androidx.compose.material3.AssistChip(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp),
+            label = { Text(stringResource(R.string.discovery_visual_source_chip, sourceSummary), maxLines = 1) },
             leadingIcon = { Icon(EsvGlyphs.filter, contentDescription = null, Modifier.size(v.iconSize)) })
-        androidx.compose.material3.FilterChip(selected = true, onClick = onOpen, modifier = Modifier.weight(1f, fill = false).heightIn(min = 48.dp),
-            label = { Text(policy, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+        androidx.compose.material3.FilterChip(selected = true, onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp),
+            label = { Text(policy, maxLines = 1) },
             colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
                 selectedContainerColor = v.colors.accent, selectedLabelColor = v.colors.onAccent))
     }
@@ -196,12 +198,16 @@ internal fun DiscoveryRadioGroup(content: @Composable ColumnScope.() -> Unit) {
 
 /** PPT 25 next steps. Each action reaches an existing destination; nothing retries or searches. */
 @Composable
-internal fun DiscoveryEmptyNextSteps(enabled: Boolean, onChangeSource: () -> Unit, onAdjustFilters: () -> Unit) {
+internal fun DiscoveryEmptyNextSteps(enabled: Boolean, onChangeSource: () -> Unit, onAdjustFilters: () -> Unit,
+    onDisableSafeSearch: (() -> Unit)? = null, onApplyDraft: (() -> Unit)? = null) {
     val v = LocalEsvVisuals.current
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall, Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+            // Safe search blocks sources that cannot honour it; turning it off goes through the existing confirmation.
+            onDisableSafeSearch?.let { EsvButton(stringResource(R.string.discovery_visual_empty_safe_search), onClick = it, enabled = enabled) }
+            onApplyDraft?.let { EsvButton(stringResource(R.string.discovery_visual_apply_filters), onClick = it, enabled = enabled) }
             EsvButton(stringResource(R.string.discovery_visual_empty_change_source), onClick = onChangeSource, enabled = enabled)
             OutlinedButton(onClick = onAdjustFilters, enabled = enabled, shape = RoundedCornerShape(v.buttonCorner),
                 modifier = Modifier.heightIn(min = 48.dp)) {
@@ -209,6 +215,15 @@ internal fun DiscoveryEmptyNextSteps(enabled: Boolean, onChangeSource: () -> Uni
                 Text(stringResource(R.string.discovery_visual_empty_adjust_filters), modifier = Modifier.padding(start = v.spacingExtraSmall))
             }
         }
+    }
+}
+
+/** PPT 25 tips, after the actions. */
+@Composable
+internal fun DiscoveryEmptyTips() {
+    val v = LocalEsvVisuals.current
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
         EsvText(stringResource(R.string.discovery_visual_empty_tips_title), style = v.sectionTextStyle, color = v.colors.muted)
         listOf(R.string.discovery_visual_empty_tip_source, R.string.discovery_visual_empty_tip_filters,
             R.string.discovery_visual_empty_tip_address).forEach {

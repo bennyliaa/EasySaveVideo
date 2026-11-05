@@ -405,6 +405,6 @@ android {
 }
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
-        variant.outputs.forEach { output -> output.versionCode.set(14) }
+        variant.outputs.forEach { output -> output.versionCode.set(15) }
     }
 }

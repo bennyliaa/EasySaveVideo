@@ -25,6 +25,8 @@
     <string name="discovery_visual_status_hide">收起状态详情</string>
     <string name="discovery_visual_empty_change_source">更换来源</string>
     <string name="discovery_visual_empty_adjust_filters">调整筛选</string>
+    <string name="discovery_visual_empty_safe_search">关闭安全搜索…</string>
+    <string name="discovery_visual_source_all">全部来源</string>
     <string name="discovery_visual_empty_tips_title">小贴士</string>
     <string name="discovery_visual_empty_tip_source">尝试切换不同的网站来源</string>
     <string name="discovery_visual_empty_tip_filters">检查筛选条件是否过于严格</string>

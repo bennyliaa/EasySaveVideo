@@ -1,5 +1,6 @@
 package com.easysavevideo.app.discovery
 
+import com.easysavevideo.app.discovery.thumbnail.DiscoveryThumbnailViewportPolicy
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -773,6 +774,8 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
     /** Main-thread viewport only; no raw URL or generic image reader enters the UI contract. */
     internal fun updateThumbnailViewport(page: PageSnapshot, results: List<VideoSearchResult>, visibleIds: List<String>) {
         check(Looper.myLooper() == Looper.getMainLooper())
+        // A viewport that would violate the thumbnail session contract is withdrawn, never allowed to crash the UI.
+        if (!DiscoveryThumbnailViewportPolicy.acceptable(page, results)) { clearThumbnailViewport(); return }
         val value = state
         val source = sourceIntent.get()
         val lifecycle = pageLifecycle.get()

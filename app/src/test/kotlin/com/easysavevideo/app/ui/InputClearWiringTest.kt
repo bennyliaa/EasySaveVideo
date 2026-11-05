@@ -61,7 +61,9 @@ class InputClearWiringTest {
         assertTrue(browser.contains("InputClearButton(R.string.input_clear_new_tab"))
         assertTrue(discovery.contains("InputClearButton(R.string.input_clear_discovery"))
         val button = source("kotlin/com/easysavevideo/app/ui/InputClearButton.kt")
-        assertTrue(button.contains("EsvButton(stringResource(R.string.input_clear)"))
+        // UI V1: a standard text button with visible localized copy (fits inside the field slot).
+        assertTrue(button.contains("TextButton(onClick = onClear, enabled = enabled,"))
+        assertTrue(button.contains("Text(stringResource(R.string.input_clear))"))
         assertTrue(button.contains("widthIn(min = 48.dp).heightIn(min = 48.dp)"))
         assertTrue(button.contains("contentDescription = label"))
         fun entries(folder: String): Map<String, String> {
