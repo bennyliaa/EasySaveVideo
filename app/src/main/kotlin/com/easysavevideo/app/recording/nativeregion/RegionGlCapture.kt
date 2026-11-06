@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * GPU/driver behavior is a separately unrun device gate, not established by JVM tests.
  */
 internal class RegionGlCapture(private var recipe: RegionCaptureRecipe, frameRate: Int) {
-    private val frameAdmission = RegionFrameAdmission(frameRate)
+    private val cadence = RegionFrameCadence(frameRate)
     private val owner = Thread.currentThread()
     private val framePending = AtomicBoolean()
     private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
@@ -126,6 +126,9 @@ internal class RegionGlCapture(private var recipe: RegionCaptureRecipe, frameRat
         output = EGL14.EGL_NO_SURFACE
     }
 
+    /** A resumed segment starts a new cadence grid at its own first tick. */
+    fun beginSegmentCadence() { assertOwner(); cadence.reset() }
+
     /** Change only the selected region. The original projection/source/context remains owned. */
     fun selectRecipe(selected: RegionCaptureRecipe) {
         assertOwner()
@@ -134,23 +137,42 @@ internal class RegionGlCapture(private var recipe: RegionCaptureRecipe, frameRat
         recipe = selected
     }
 
-    /** Latch/discard while paused or awaiting source attestation. Never synthesize CFR frames. */
-    fun pump(encode: Boolean, earliestFrameNs: Long, stillAllowed: (FloatArray) -> Boolean): Boolean {
+    /**
+     * Latch while paused or awaiting source attestation; while encoding, present the newest latched
+     * frame at every fixed cadence tick from [earliestFrameNs] (segment start). A static screen thus
+     * repeats its unchanged pixels at true tick times. Pixels latched before [contentNotBeforeNs]
+     * (source confirmation / preview handoff) are never encoded, and every tick is re-admitted.
+     */
+    fun pump(encode: Boolean, earliestFrameNs: Long, contentNotBeforeNs: Long, stillAllowed: (FloatArray) -> Boolean): Boolean {
         assertOwner()
-        if (!latch()) return false
-        // Revalidate even while not encoding, including when waiting on preview UI retirement.
-        if (!stillAllowed(transform) || !encode || lastTimestampNs < earliestFrameNs) return true
-        validateTimestamp()
-        if (!frameAdmission.admit(lastTimestampNs)) return true
-        requireNative(output != EGL14.EGL_NO_SURFACE)
-        current(output)
-        val crop = recipe.pixelCrop
-        draw(crop.width, crop.height, RegionTexturePolicy.textureEdges(crop, recipe.source.width, recipe.source.height))
-        if (!stillAllowed(transform)) { current(parking); return true }
-        requireNative(EGLExt.eglPresentationTimeANDROID(display, output, lastTimestampNs))
-        requireNative(EGL14.eglSwapBuffers(display, output))
-        current(parking)
-        return true
+        val latched = latch()
+        if (latched) {
+            // Revalidate even while not encoding, including when waiting on preview UI retirement.
+            if (!stillAllowed(transform)) return true
+            validateTimestamp()
+        }
+        if (!encode) return latched
+        if (lastTimestampNs <= 0 || lastTimestampNs < contentNotBeforeNs) return latched
+        val now = System.nanoTime()
+        if (now < earliestFrameNs) return latched
+        // The first tick of a segment is its first new source frame, or now when the screen is unchanged.
+        val firstTickNs = if (lastTimestampNs >= earliestFrameNs) lastTimestampNs else now
+        var presented = 0
+        while (presented < RegionFrameCadence.MAX_TICKS_PER_PUMP) {
+            val tickNs = cadence.due(now, firstTickNs) ?: break
+            if (!stillAllowed(transform)) return true
+            requireNative(output != EGL14.EGL_NO_SURFACE)
+            current(output)
+            val crop = recipe.pixelCrop
+            draw(crop.width, crop.height, RegionTexturePolicy.textureEdges(crop, recipe.source.width, recipe.source.height))
+            if (!stillAllowed(transform)) { current(parking); return true }
+            requireNative(EGLExt.eglPresentationTimeANDROID(display, output, tickNs))
+            requireNative(EGL14.eglSwapBuffers(display, output))
+            current(parking)
+            cadence.presented()
+            presented++
+        }
+        return latched || presented > 0
     }
 
     /** Admit only a newly latched post-retirement frame, without encoding or another readback. */

@@ -512,8 +512,8 @@ class AndroidRecordingSession internal constructor(
                             }
                         }
                     }
-                } else gl.pump(false, 0, ::confirmRegionFrame)
-            } else gl.pump(false, 0, ::confirmRegionFrame)
+                } else gl.pump(false, 0, 0, ::confirmRegionFrame)
+            } else gl.pump(false, 0, 0, ::confirmRegionFrame)
             idleBriefly()
         }
     }
@@ -610,8 +610,11 @@ class AndroidRecordingSession internal constructor(
             if (stopReason.get() != null) break
             applyBasicGeometry()
             if (stopReason.get() != null || cancelled.get()) break
+            // Content floor (source confirmation / preview handoff) is separate from the segment start:
+            // an unchanged screen after resume is re-presented from the cadence, never older pixels.
+            val contentNotBeforeNs = maxOf(sourceConfirmedAtNs.get(), firstRecordingFrameUs * 1000)
             var worked = regionGl?.pump(!pausedBetweenSegments && regionSourceReady(),
-                maxOf(segmentStartedUs * 1000, sourceConfirmedAtNs.get(), firstRecordingFrameUs * 1000), ::confirmRegionFrame) ?: false
+                maxOf(segmentStartedUs * 1000, contentNotBeforeNs), contentNotBeforeNs, ::confirmRegionFrame) ?: false
             if (pausedBetweenSegments) {
                 if (now - lastProgressUs >= 250_000) { progress(RecordingState.PAUSED); lastProgressUs = now }
                 if (!worked) idleBriefly()
@@ -681,6 +684,7 @@ class AndroidRecordingSession internal constructor(
                 if (nowUs() >= deadline) fail(RecordingError.DEADLINE_EXCEEDED)
             }
             requireNotNull(regionGl).setEncoderSurface(requireNotNull(surface))
+            requireNotNull(regionGl).beginSegmentCadence()
             pausedBetweenSegments = false
             pausedAtUs = null
             progress(RecordingState.RESUMING)
