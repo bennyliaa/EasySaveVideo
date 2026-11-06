@@ -1,6 +1,7 @@
 package com.easysavevideo.app.recording
 
 import android.content.Context
+import com.easysavevideo.app.ui.RuntimeMessageCopy
 import com.easysavevideo.app.ui.RuntimeMessageText
 import com.easysavevideo.library.destination.OrdinaryDestinationAdmission
 import android.media.projection.MediaProjection
@@ -262,7 +263,7 @@ class AndroidSegmentRecordingRuntime internal constructor(
             recipe.encodedWidth.toLong() * recipe.encodedHeight > EditLimits.MAX_PIXELS))) return null
         val id = admission.creationId
         val descriptor = CaptureDescriptor(id, ++generation, choice,
-            RecordingProfile(recipe.encodedWidth, recipe.encodedHeight), recipe)
+            RecordingProfile(recipe.encodedWidth, recipe.encodedHeight, frameRate = RegionCapturePolicy.REGION_FRAME_RATE), recipe)
         val job = Job(descriptor, preview = preview)
         if (!OrdinaryMediaNativeResources.claim(job.owner)) return null
         active = job; presentationOwner = job; completedReference = null; selected = null
@@ -535,8 +536,11 @@ class AndroidSegmentRecordingRuntime internal constructor(
     }
     private fun finishCapture(job: Job, outcome: RecordingOutcome?, confirmed: Boolean) {
         val session = job.descriptor.session
+        // A cadence the device could not sustain is named, not folded into a generic interruption.
+        val tooSlow = (outcome as? RecordingOutcome.Failed)?.error == RecordingError.DEVICE_TOO_SLOW
+        val tooSlowText = if (tooSlow) runtimeText.get(RuntimeMessageCopy.RECORDING_DEVICE_TOO_SLOW) else null
         if (outcome is RecordingOutcome.Failed) job.captureNotice =
-            "录制中断或最后一段未完成，仅尝试保存此前已关闭的有效片段。"
+            tooSlowText ?: "录制中断或最后一段未完成，仅尝试保存此前已关闭的有效片段。"
         else job.fence.stopReason?.takeIf { it != RecordingStopReason.USER_STOP }?.let {
             job.captureNotice = recordingStopReasonLabel(it) + "。成片仅包含安全关闭并通过验证的已录部分。"
         }
@@ -548,7 +552,7 @@ class AndroidSegmentRecordingRuntime internal constructor(
         if (!job.journalCreated) {
             main.post {
                 setPhase(job, if (job.fence.isDiscarded) RecordingSegmentsPhase.CANCELLED else RecordingSegmentsPhase.FAILED,
-                    "未形成可处理的录制片段。需要重新选择并申请系统授权。")
+                    tooSlowText ?: "未形成可处理的录制片段。需要重新选择并申请系统授权。")
                 finishOwner(job, false)
             }; return
         }
@@ -560,7 +564,7 @@ class AndroidSegmentRecordingRuntime internal constructor(
             main.post {
                 selected = retained
                 if (retained != null) showSnapshot(retained, RecordingSegmentsPhase.RECOVERY_REQUIRED,
-                    if (!foreground) "录制已关闭，私有片段保留。回到前台后可尝试处理。" else "录制未完成或被中断。有效私有片段保留，可尝试处理或明确放弃。")
+                    tooSlowText ?: if (!foreground) "录制已关闭，私有片段保留。回到前台后可尝试处理。" else "录制未完成或被中断。有效私有片段保留，可尝试处理或明确放弃。")
                 else setPhase(job, RecordingSegmentsPhase.RECOVERY_REQUIRED, "片段状态待恢复，未发布成功结果。")
                 finishOwner(job, bridge.requiresProcessRecovery())
             }; return

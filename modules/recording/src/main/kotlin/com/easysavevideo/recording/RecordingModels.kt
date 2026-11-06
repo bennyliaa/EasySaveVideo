@@ -73,6 +73,8 @@ enum class RecordingError {
     TIMESTAMP_INVALID, CLOCK_INVALID, FORMAT_TIMEOUT, FORMAT_CHANGED, SAMPLE_INVALID,
     SAMPLE_LIMIT, BUFFER_LIMIT, BYTE_LIMIT, STORAGE_LOW, ENCODER_FAILED, AUDIO_FAILED,
     FINALIZATION_FAILED, DEADLINE_EXCEEDED, RESOURCE_RELEASE_UNCONFIRMED, CANCELLED,
+    /** The device could not present every fixed-cadence frame in time; never saved as a success. */
+    DEVICE_TOO_SLOW,
 }
 class RecordingFailure(val code: RecordingError) : RuntimeException(code.name)
 

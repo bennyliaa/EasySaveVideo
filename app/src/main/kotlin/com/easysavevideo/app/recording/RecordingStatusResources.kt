@@ -72,6 +72,7 @@ internal fun recordingErrorResource(value: RecordingError): Int = when (value) {
     RecordingError.DEADLINE_EXCEEDED -> R.string.final_recording_error_label_10
     RecordingError.CANCELLED -> R.string.final_recording_error_label_11
     RecordingError.BUSY -> R.string.final_recording_error_label_12
+    RecordingError.DEVICE_TOO_SLOW -> R.string.runtime_message_recording_device_too_slow
     RecordingError.INVALID_REQUEST, RecordingError.STALE_SESSION, RecordingError.STALE_REVISION,
     RecordingError.INVALID_STATE -> R.string.final_recording_error_label_13
     RecordingError.KEYFRAME_TIMEOUT, RecordingError.TIMESTAMP_INVALID, RecordingError.CLOCK_INVALID,

@@ -11,6 +11,7 @@ internal enum class RuntimeMessageCopy(val resource: Int) {
     MAIN_EDITOR_DRAFT_REJECTED(R.string.runtime_message_main_editor_draft_rejected),
     MAIN_DISPLAY_GEOMETRY_UNAVAILABLE(R.string.runtime_message_main_display_geometry_unavailable),
     MAIN_RECORDING_RECOVERY_NOT_READY(R.string.runtime_message_main_recording_recovery_not_ready),
+    RECORDING_DEVICE_TOO_SLOW(R.string.runtime_message_recording_device_too_slow),
     MAIN_TABS_RECOVERY_INCOMPLETE(R.string.runtime_message_main_tabs_recovery_incomplete),
     MAIN_SETTINGS_RECOVERY_INCOMPLETE(R.string.runtime_message_main_settings_recovery_incomplete),
     MAIN_FILE_PICKER_UNAVAILABLE(R.string.runtime_message_main_file_picker_unavailable),

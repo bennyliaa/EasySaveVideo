@@ -8,7 +8,7 @@ import com.easysavevideo.recording.RecordingFailure
  * start + k / frameRate, so the encoded track is constant frame rate. The caller draws the newest
  * latched source frame at each tick; a static screen repeats its unchanged pixels at the true tick
  * time instead of leaving a gap. Ticks are never in the future, and a stalled loop may only catch
- * up within [MAX_LAG_NS]; beyond that the session fails rather than inventing a long backlog.
+ * up within [MAX_LAG_NS]; beyond that the session fails as DEVICE_TOO_SLOW, never a backlog or gap.
  */
 internal class RegionFrameCadence(private val frameRate: Int) {
     init { require(frameRate in 15..60) }
@@ -26,7 +26,7 @@ internal class RegionFrameCadence(private val frameRate: Int) {
         }
         val pts = start + index * 1_000_000_000L / frameRate
         if (pts > nowNs) return null
-        if (nowNs - pts > MAX_LAG_NS) throw RecordingFailure(RecordingError.TIMESTAMP_INVALID)
+        if (nowNs - pts > MAX_LAG_NS) throw RecordingFailure(RecordingError.DEVICE_TOO_SLOW)
         return pts
     }
 
@@ -37,5 +37,7 @@ internal class RegionFrameCadence(private val frameRate: Int) {
         const val MAX_LAG_NS = 1_000_000_000L
         /** Catch-up is bounded per loop turn so control and drain work keep running. */
         const val MAX_TICKS_PER_PUMP = 4
+        /** Gap between catch-up presentations within one loop turn, so the encoder acquires each. */
+        const val CATCH_UP_SPACING_MS = 2L
     }
 }

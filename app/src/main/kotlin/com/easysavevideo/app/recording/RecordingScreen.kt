@@ -307,5 +307,5 @@ internal fun recordingErrorLabel(error: RecordingError): String = when (error) {
     RecordingError.KEYFRAME_TIMEOUT, RecordingError.TIMESTAMP_INVALID, RecordingError.CLOCK_INVALID,
     RecordingError.FORMAT_TIMEOUT, RecordingError.FORMAT_CHANGED, RecordingError.SAMPLE_INVALID,
     RecordingError.SAMPLE_LIMIT, RecordingError.BUFFER_LIMIT, RecordingError.ENCODER_FAILED,
-    RecordingError.FINALIZATION_FAILED -> "录制媒体未满足完整性要求；只有后续验证通过才会保存成功。"
+    RecordingError.FINALIZATION_FAILED, RecordingError.DEVICE_TOO_SLOW -> "录制媒体未满足完整性要求；只有后续验证通过才会保存成功。"
 }

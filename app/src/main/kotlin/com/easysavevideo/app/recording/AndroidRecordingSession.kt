@@ -545,7 +545,7 @@ class AndroidRecordingSession internal constructor(
         checkpoint()
         videoCodec = MediaCodec.createByCodecName(video.encoderName)
         checkpoint()
-        requireNotNull(videoCodec).configure(video.format(), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        requireNotNull(videoCodec).configure(video.format(encoderRepeats = descriptor.regionCaptureRecipe == null), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         checkpoint()
         surface = requireNotNull(videoCodec).createInputSurface()
         checkpoint()

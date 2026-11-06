@@ -36,4 +36,5 @@
     <string name="runtime_message_editor_error_verification_failed">The new video failed independent verification and was not added to the library as a successful video. Originals are kept.</string>
     <string name="runtime_message_editor_error_limit">The source or output exceeds the M6-A limits for count, duration, dimensions, or file size. Originals are kept.</string>
     <string name="runtime_message_editor_error_incomplete">This edit did not finish. Check the source and available space, then try again. Originals are kept.</string>
+    <string name="runtime_message_recording_device_too_slow">Recording stopped: this device could not process frames fast enough for region recording (DEVICE_TOO_SLOW). Nothing was saved as a successful video.</string>
 </resources>

@@ -22,7 +22,7 @@ internal class TransformerDataSource(items: List<TransformerEditorItem>, private
             session.checkpoint()
             val source = sources[dataSpec.uri.toString()] ?: reject()
             if (input != null || dataSpec.httpMethod != DataSpec.HTTP_METHOD_GET || dataSpec.httpBody != null ||
-                dataSpec.httpRequestHeaders.isNotEmpty() || dataSpec.position < 0 || dataSpec.length < -1) reject()
+                !progressiveHeadersOnly(dataSpec.httpRequestHeaders) || dataSpec.position < 0 || dataSpec.length < -1) reject()
             val opened = session.openInput(source); input = opened
             try {
                 opened.verifyIdentity()
@@ -53,4 +53,14 @@ internal class TransformerDataSource(items: List<TransformerEditorItem>, private
         }
     }
     private fun reject(): Nothing = throw IOException("TRANSFORM_SOURCE_REJECTED")
+
+    internal companion object {
+        /**
+         * Media3's progressive loader always asks for exactly this ICY header (device run: every
+         * editor read was rejected). This local reader never interprets it; any other header is
+         * still refused, the same rule as the Vault and WebM local data sources.
+         */
+        fun progressiveHeadersOnly(headers: Map<String, String>): Boolean =
+            headers.isEmpty() || headers == mapOf("Icy-MetaData" to "1")
+    }
 }

@@ -10,7 +10,8 @@ internal object CodecProfileSelector {
         val encoderName: String, val width: Int, val height: Int,
         val frameRate: Int, val bitrate: Int, val bitrateMode: Int,
     ) {
-        fun format(): MediaFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+        /** [encoderRepeats]: false when the app presents a fixed cadence itself (region recording). */
+        fun format(encoderRepeats: Boolean = true): MediaFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
             setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
@@ -23,7 +24,9 @@ internal object CodecProfileSelector {
             setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
             // Static screens still produce bounded-duration samples; this is an encoder request,
             // not evidence of a frame. Only actual output samples count toward the result.
-            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
+            // A region cadence must not get encoder-injected repeats: one at +100 ms after a short stall
+            // overtook the owed ticks, which the encoder then dropped as out of order (device run).
+            if (encoderRepeats) setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
         }
     }
 

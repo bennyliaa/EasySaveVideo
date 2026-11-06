@@ -130,6 +130,13 @@ class ConfirmedRegionCapture internal constructor(
 }
 
 object RegionCapturePolicy {
+    /**
+     * Fixed cadence for region (segment) recording. Every tick is encoded, so the device must sustain it:
+     * the emulator's software GL+AVC path delivered ~27 fps, so 24 is used. 30 fps or adaptive
+     * down-shifting is decided after real-device validation; basic recording keeps its own 30 fps.
+     */
+    const val REGION_FRAME_RATE = 24
+
     fun matches(recipe: RegionCaptureRecipe, observation: CaptureGeometryObservation): Boolean =
         recipe.source == observation.geometry && recipe.scopeEvidence == observation.scopeEvidence &&
             observation.observedAtMonotonicUs >= recipe.selectedAtMonotonicUs &&

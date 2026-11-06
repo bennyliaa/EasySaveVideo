@@ -36,4 +36,5 @@
     <string name="runtime_message_editor_error_verification_failed">新视频未通过独立验证，未作为成功视频入库。原件保留。</string>
     <string name="runtime_message_editor_error_limit">来源或输出超出 M6-A 的数量、时长、尺寸或大小限制。原件保留。</string>
     <string name="runtime_message_editor_error_incomplete">此次编辑未完成，请检查来源与可用空间后重试。原件保留。</string>
+    <string name="runtime_message_recording_device_too_slow">录制已停止：设备处理速度不足，跟不上区域录制的固定帧率（DEVICE_TOO_SLOW）。没有保存为成功的视频。</string>
 </resources>

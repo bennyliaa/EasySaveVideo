@@ -141,7 +141,8 @@ internal class RegionGlCapture(private var recipe: RegionCaptureRecipe, frameRat
      * Latch while paused or awaiting source attestation; while encoding, present the newest latched
      * frame at every fixed cadence tick from [earliestFrameNs] (segment start). A static screen thus
      * repeats its unchanged pixels at true tick times. Pixels latched before [contentNotBeforeNs]
-     * (source confirmation / preview handoff) are never encoded, and every tick is re-admitted.
+     * (source confirmation / preview handoff) are never encoded, and every tick is re-admitted
+     * immediately before it is presented (one admission per tick keeps the 30 fps budget).
      */
     fun pump(encode: Boolean, earliestFrameNs: Long, contentNotBeforeNs: Long, stillAllowed: (FloatArray) -> Boolean): Boolean {
         assertOwner()
@@ -155,12 +156,17 @@ internal class RegionGlCapture(private var recipe: RegionCaptureRecipe, frameRat
         if (lastTimestampNs <= 0 || lastTimestampNs < contentNotBeforeNs) return latched
         val now = System.nanoTime()
         if (now < earliestFrameNs) return latched
-        // The first tick of a segment is its first new source frame, or now when the screen is unchanged.
-        val firstTickNs = if (lastTimestampNs >= earliestFrameNs) lastTimestampNs else now
+        // A segment's grid starts when its first tick is actually presented, showing the newest latched
+        // frame (captured at or before now). Starting at an older frame's time left a backlog the
+        // encoder could never drain (device run: ~6 fps delivered, then the lag bound failed).
+        val firstTickNs = now
         var presented = 0
         while (presented < RegionFrameCadence.MAX_TICKS_PER_PUMP) {
             val tickNs = cadence.due(now, firstTickNs) ?: break
-            if (!stillAllowed(transform)) return true
+            // Back-to-back catch-up swaps let the encoder surface replace a not-yet-acquired buffer
+            // (device run: exactly two of three owed ticks lost). Space them so each tick is consumed.
+            if (presented > 0) try { Thread.sleep(RegionFrameCadence.CATCH_UP_SPACING_MS) }
+                catch (_: InterruptedException) { Thread.currentThread().interrupt(); throw RecordingFailure(RecordingError.CANCELLED) }
             requireNative(output != EGL14.EGL_NO_SURFACE)
             current(output)
             val crop = recipe.pixelCrop
