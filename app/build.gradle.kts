@@ -140,6 +140,7 @@ val contractSourceInputs = files(
     "src/main/kotlin/com/easysavevideo/app/save/storage/OwnedDirectTechnicalDiagnostics.kt",
     "src/androidTest/kotlin/com/easysavevideo/app/validation/OwnedVerificationInstrumentation.kt",
     "src/androidTest/kotlin/com/easysavevideo/app/validation/OpusTechnicalValidation.kt",
+    "src/androidTest/kotlin/com/easysavevideo/app/validation/OpusPlatformMeasurement.kt",
     "../modules/save/src/main/kotlin/com/easysavevideo/save/ControlledDirectPipeline.kt",
     "src/main/kotlin/com/easysavevideo/app/save/DirectConvertedAndroidVerifier.kt",
     "src/main/kotlin/com/easysavevideo/app/save/storage/AdoptedCanonicalOutputOwner.kt",
@@ -405,6 +406,6 @@ android {
 }
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
-        variant.outputs.forEach { output -> output.versionCode.set(34) }
+        variant.outputs.forEach { output -> output.versionCode.set(35) }
     }
 }

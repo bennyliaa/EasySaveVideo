@@ -57,6 +57,8 @@ internal object OpusTechnicalValidation {
                 check(sha256(bytes) == fixture.getString("sha256"))
                 val caseRoot = File(root, expectedIds[index]); check(caseRoot.mkdir())
                 val row = runCase(IsolatedOpusContext(instrumentation.targetContext, caseRoot), fixture, bytes)
+                // B2 measurement: independent platform decode of the same owned bytes (observation only).
+                row.put("platform_decode", platformDecode(caseRoot, expectedIds[index], bytes, fixture))
                 rows.put(row)
                 if (!row.optBoolean("expected_technical_result")) failures.put(expectedIds[index])
                 instrumentation.sendStatus(0, Bundle().apply {
@@ -66,6 +68,8 @@ internal object OpusTechnicalValidation {
                     failures.put("RESOURCE_RELEASE_UNCONFIRMED"); break
                 }
             }
+            // B2 measurement: one owned synthetic stereo sample generated in the app-private run root.
+            if (failures.length() == 0 && unclosedCase == null) report.put("synthetic", syntheticCase(instrumentation, root))
         } catch (failure: Throwable) {
             failures.put("HARNESS_${failure.javaClass.simpleName}")
         }
@@ -122,11 +126,20 @@ internal object OpusTechnicalValidation {
                 admission = admission,
                 controlledDirect = ControlledDirectPipeline(gate, components.storage, conversionExecutionEnabled = true)).also { retainedCoordinator = it }
             operationId = OwnedDirectTechnicalDiagnostics.begin(); captureStarted = true
-            val operation = OperationContext(operationId, clock.nowMillis() + 120_000, CancellationSource())
+            // Coordinator admission now requires a bounded single-work budget (submitLocked); match production.
+            val operation = OperationContext(operationId, clock.nowMillis() + 120_000, CancellationSource(),
+                resourceBudget = ResourceBudget(maxConcurrentWork = 1, maxBytes = limits.maxArtifactBytes))
             val source = SelectedMediaResource("fixture", id, SourceUrl("https://example.invalid/opus-technical/$id"), expectedAudio = true)
+            // B2 measurement: harness step markers (fixed names and error codes only) to locate harness failures.
+            row.put("harness_step", "ACQUIRE")
             val acquired = requireNotNull(admission.tryAcquireDirect()); claim = acquired
-            check(coordinator.submit(SaveRequest(taskId, taskId, source), operation, acquired) is SaveSubmission.Accepted)
+            row.put("harness_step", "SUBMIT")
+            val submission = coordinator.submit(SaveRequest(taskId, taskId, source), operation, acquired)
+            if (submission is SaveSubmission.Rejected) row.put("submission_rejected", submission.error.name)
+            check(submission is SaveSubmission.Accepted)
+            row.put("harness_step", "EXECUTE")
             result = coordinator.execute(taskId, acquired)
+            row.put("harness_step", "RESULT")
             val actual = result ?: error("MISSING_SAVE_RESULT")
             row.put("terminal_state", actual.task.state.name).put("terminal_error", actual.error?.name ?: "NONE")
             val noProof = actual.directConversion == null && actual.directNormalization == null &&
@@ -184,6 +197,37 @@ internal object OpusTechnicalValidation {
             }
         }
         return row
+    }
+
+    private fun platformDecode(caseRoot: File, id: String, bytes: ByteArray, fixture: JSONObject): JSONObject = try {
+        val file = File(caseRoot, "platform-$id.webm").also { it.writeBytes(bytes) }
+        OpusPlatformMeasurement.decodeOpus(file, fixture.getLong("known_source_frames")).also { decoded ->
+            decoded.put("frames_equal_known", decoded.optLong("output_frames") == fixture.getLong("known_source_frames"))
+            decoded.put("pcm_equal_reference", decoded.optString("pcm_sha256") == fixture.getString("reference_pcm_sha256"))
+            decoded.put("pcm_prefix_equal_reference", decoded.optString("pcm_prefix_sha256") == fixture.getString("reference_pcm_sha256"))
+            file.delete()
+        }
+    } catch (failure: Throwable) {
+        JSONObject().put("failure", failure.javaClass.simpleName)
+    }
+
+    /** Observation only: generation, platform decode and the real pipeline run; never counted as acceptance. */
+    private fun syntheticCase(instrumentation: Instrumentation, root: File): JSONObject {
+        val result = JSONObject()
+        try {
+            val caseRoot = File(root, "synthetic_stereo").also { check(it.mkdir()) }
+            val (file, meta) = OpusPlatformMeasurement.generateStereo(caseRoot, 2)
+            result.put("generated", meta)
+            val bytes = file.readBytes()
+            val fixture = JSONObject().put("id", "synthetic_stereo_2s").put("reference_pcm_sha256", "NONE")
+                .put("known_source_frames", meta.getLong("fed_pcm_frames")).put("candidate_expected", true)
+            result.put("platform_decode", platformDecode(caseRoot, "synthetic_stereo_2s", bytes, fixture))
+            val pipelineRoot = File(caseRoot, "pipeline").also { check(it.mkdir()) }
+            result.put("pipeline", runCase(IsolatedOpusContext(instrumentation.targetContext, pipelineRoot), fixture, bytes))
+        } catch (failure: Throwable) {
+            result.put("failure", failure.javaClass.simpleName)
+        }
+        return result
     }
 
     private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
