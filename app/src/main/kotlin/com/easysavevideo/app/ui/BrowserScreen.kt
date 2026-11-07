@@ -390,7 +390,10 @@ fun BrowserScreen(
                         }
                     }
                     item { OutlinedButton(onClick = { if (rootActionAllowed()) { editing = false; browser.newTab() } },
-                        shape = RoundedCornerShape(visuals.corner), modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.flow_browserscreen_4)) } }
+                        shape = RoundedCornerShape(visuals.corner), modifier = Modifier.heightIn(min = 48.dp)) {
+                        // One resource for "new tab" everywhere (tab title and this button); the plus is an icon, not copy.
+                        Icon(EsvGlyphs.plus, contentDescription = null, Modifier.size(visuals.iconSize))
+                        Text(stringResource(R.string.flow_new_tab), modifier = Modifier.padding(start = visuals.spacingExtraSmall)) } }
                 }
                 if (moreControls) Row(Modifier.fillMaxWidth().padding(horizontal = visuals.spacingMedium)
                     .background(visuals.colors.surface, RoundedCornerShape(visuals.cardCorner)).padding(visuals.spacingSmall)) {
@@ -493,7 +496,9 @@ fun BrowserScreen(
                                         onClear = ::clearVideoDraft) },
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go, autoCorrectEnabled = if (privateMode) false else null),
                                     keyboardActions = KeyboardActions(onGo = { submitVideoInput() }))
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(visuals.spacingSmall)) {
+                                // Wrapped mode buttons keep the same SkinKit spacing vertically as horizontally.
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(visuals.spacingSmall),
+                                    verticalArrangement = Arrangement.spacedBy(visuals.spacingSmall)) {
                                     NewTabInputMode.entries.filter { !privateMode || it != NewTabInputMode.VIDEO }.forEach { mode ->
                                         EsvButton(stringResource(when (mode) {
                                             NewTabInputMode.AUTO -> R.string.new_tab_auto

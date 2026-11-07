@@ -8,6 +8,7 @@
     <string name="disc7_pagesize_change">Change results per page, currently %1$d</string>
     <string name="disc7_pagesize_value">%1$d per page</string>
     <string name="disc7_repeat_change">Change repeat policy, currently %1$s</string>
+    <string name="disc7_intensity_change">Change search intensity, currently %1$s</string>
     <string name="disc7_intensity_power">Save power</string>
     <string name="disc7_intensity_balanced">Balanced</string>
     <string name="disc7_intensity_active">Active</string>

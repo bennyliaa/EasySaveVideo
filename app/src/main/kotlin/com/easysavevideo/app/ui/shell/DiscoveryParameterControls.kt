@@ -66,19 +66,37 @@ internal fun DiscoveryColumnsSegmented(columns: Int, enabled: Boolean, onSelect:
 internal fun DiscoveryIntensitySegmented(mode: DiscoveryMode, enabled: Boolean, onSelect: (DiscoveryMode) -> Unit) {
     val v = LocalEsvVisuals.current
     val modes = DiscoveryMode.entries
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        modes.forEachIndexed { index, entry ->
-            val full = stringResource(discoveryIntensityLabel(entry))
-            SegmentedButton(selected = mode == entry, onClick = { onSelect(entry) }, enabled = enabled,
-                shape = SegmentedButtonDefaults.itemShape(index, modes.size), colors = segmentColors(),
-                icon = {}, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = full }) {
-                Text(stringResource(discoveryIntensityShortLabel(entry)), softWrap = true)
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // A narrow container (tablet sidebar ~300dp, or large text) cannot fit three one-line segments: the
+        // short label wrapped ("Save power"). Fall back to the same choices as a dropdown; never truncate.
+        val narrow = maxWidth < intensitySegmentMinWidth(fontScale) * modes.size
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+            if (narrow) {
+                // The dropdown shows each full label itself, so no separate description line is repeated.
+                val current = stringResource(discoveryIntensityLabel(mode))
+                DiscoveryDropdown(mode, modes, enabled, { stringResource(discoveryIntensityLabel(it)) },
+                    stringResource(R.string.disc7_intensity_change, current), onSelect)
+            } else {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    modes.forEachIndexed { index, entry ->
+                        val full = stringResource(discoveryIntensityLabel(entry))
+                        SegmentedButton(selected = mode == entry, onClick = { onSelect(entry) }, enabled = enabled,
+                            shape = SegmentedButtonDefaults.itemShape(index, modes.size), colors = segmentColors(),
+                            icon = {}, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = full }) {
+                            Text(stringResource(discoveryIntensityShortLabel(entry)), softWrap = true)
+                        }
+                    }
+                }
+                // The short segment names are paired with the full existing description of the selected mode.
+                EsvText(stringResource(discoveryIntensityLabel(mode)), style = v.captionTextStyle, color = v.colors.muted)
             }
         }
     }
-    // The short segment names are paired with the full existing description of the selected mode.
-    EsvText(stringResource(discoveryIntensityLabel(mode)), style = v.captionTextStyle, color = v.colors.muted)
 }
+
+/** Width one intensity segment needs for a one-line short label; scales with the user's font size. */
+internal fun intensitySegmentMinWidth(fontScale: Float): androidx.compose.ui.unit.Dp = 120.dp * fontScale.coerceAtLeast(1f)
 
 /** A labelled anchor with a checked menu; the menu window re-applies the in-app language. */
 @Composable

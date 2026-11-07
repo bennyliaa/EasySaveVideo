@@ -7,6 +7,7 @@
     <string name="disc7_pagesize_change">更改每页结果数，当前为 %1$d</string>
     <string name="disc7_pagesize_value">每页 %1$d 条</string>
     <string name="disc7_repeat_change">更改重复策略，当前为%1$s</string>
+    <string name="disc7_intensity_change">更改搜索强度，当前为%1$s</string>
     <string name="disc7_intensity_power">省电</string>
     <string name="disc7_intensity_balanced">均衡</string>
     <string name="disc7_intensity_active">积极</string>
