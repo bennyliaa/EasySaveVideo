@@ -17,4 +17,7 @@
     <string name="rec_v42_failed_caption">请在保存任务中查看失败原因。</string>
     <string name="rec_v42_cancelled_caption">此次录制已取消，没有加入媒体库。</string>
     <string name="rec_v5_new_recording">开始新的录制</string>
+    <string name="rec_v6_blocked_audio">暂不可用：请先在上方选择声音来源。</string>
+    <string name="rec_v6_blocked_region">暂不可用：请先在上方确认录制区域。</string>
+    <string name="rec_v6_blocked_ready">暂不可用：录制需要对应权益，以及就绪的存储和录制资源。</string>
 </resources>

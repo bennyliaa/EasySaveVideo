@@ -1,5 +1,6 @@
 package com.easysavevideo.app.ui.shell
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -7,49 +8,66 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.easysavevideo.app.BuildConfig
 import com.easysavevideo.app.R
 import com.easysavevideo.app.vault.VaultRuntimeAvailability
 import com.easysavevideo.core.model.*
 import com.easysavevideo.app.theme.*
 import com.easysavevideo.app.licenses.ThirdPartyNotices
+import com.easysavevideo.app.ui.EsvGlyphs
 import com.easysavevideo.app.ui.responsivePaneLayout
 
+/**
+ * PPT 21 grouped settings (phone list → detail), PPT 23 tablet panes (groups | detail | discovery side
+ * panel when wide). Every control is an existing one; values still go through [onChange].
+ */
 @Composable
-fun EsvSettingsScreen(settings:AppSettings,onChange:(SettingsEdit)->Unit,onSources:()->Unit,onBack:()->Unit, diagnostics: @Composable () -> Unit = {}, discoveryEditable: Boolean = true, persistenceWarning: Boolean = false, loadWarning: Boolean = false, privacy: @Composable () -> Unit = {}, entitlements: @Composable () -> Unit = {}, saveDestination: @Composable () -> Unit = {}, browserEditable: Boolean = false, saveConcurrencyEditable: Boolean = false, onVault: (() -> Unit)? = null, saveMethodsEditable: Boolean = false) {
-    var categoryKey by rememberSaveable { mutableStateOf<String?>(null) }
+fun EsvSettingsScreen(settings:AppSettings,onChange:(SettingsEdit)->Unit,onSources:()->Unit,onBack:()->Unit, diagnostics: @Composable () -> Unit = {}, discoveryEditable: Boolean = true, persistenceWarning: Boolean = false, loadWarning: Boolean = false, privacy: @Composable (PrivacySection) -> Unit = {}, entitlements: @Composable () -> Unit = {}, saveDestination: @Composable () -> Unit = {}, browserEditable: Boolean = false, saveConcurrencyEditable: Boolean = false, onVault: (() -> Unit)? = null, saveMethodsEditable: Boolean = false) {
+    var groupKey by rememberSaveable { mutableStateOf<String?>(null) }
     var notices by rememberSaveable { mutableStateOf(false) }
     val noticesListState = rememberLazyListState()
     val v=LocalEsvVisuals.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Reuse the existing remaining-content geometry policy; no settings-specific thresholds.
         val pane=responsivePaneLayout(maxWidth.value,maxHeight.value,LocalDensity.current.fontScale,v.spacingMedium.value)
-        val presentation=settingsPresentation(categoryKey,pane.split)
-        val back=settingsBackAction(notices,presentation)
+        val presentation=settingsGroupPresentation(groupKey,pane.split)
+        val back=settingsGroupBackAction(notices,presentation)
         fun goBack() { when(back) {
             SettingsBackAction.CLOSE_NOTICES -> notices=false
-            SettingsBackAction.CATEGORIES -> categoryKey=null
+            SettingsBackAction.CATEGORIES -> groupKey=null
             SettingsBackAction.EXIT -> onBack()
         } }
         BackHandler(enabled=back!=SettingsBackAction.EXIT){goBack()}
+        // PPT 23: a third pane for source and history details, only when the detail still keeps its room.
+        val sidePanel=pane.split && presentation.active==SettingsGroup.DISCOVERY &&
+            maxWidth.value>=pane.sideWidthDp+480f+SETTINGS_SIDE_PANEL_DP+2*v.spacingMedium.value
         if(notices) ThirdPartyNotices(onClose={notices=false}, listState=noticesListState)
         else if(pane.split) {
             Column(Modifier.fillMaxSize().padding(v.spacingMedium),verticalArrangement=Arrangement.spacedBy(v.spacingSmall)) {
                 SettingsHeading(onBack={goBack()}, persistenceWarning=persistenceWarning,loadWarning=loadWarning)
                 Row(Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(v.spacingMedium)) {
                     Column(Modifier.width(pane.sideWidthDp.dp).fillMaxHeight().verticalScroll(rememberScrollState())) {
-                        SettingsCategories(presentation.active){categoryKey=it.key}
+                        SettingsCategories(presentation.active){groupKey=it.key}
                     }
                     Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(v.spacingSmall)) {
-                        SettingsDetail(requireNotNull(presentation.active),settings,onChange,onSources,diagnostics,discoveryEditable,browserEditable,saveConcurrencyEditable,saveMethodsEditable,privacy,entitlements,saveDestination,onVault){notices=true}
+                        SettingsGroupDetail(requireNotNull(presentation.active),settings,onChange,onSources,diagnostics,discoveryEditable,browserEditable,saveConcurrencyEditable,saveMethodsEditable,privacy,entitlements,saveDestination,onVault){notices=true}
+                    }
+                    if(sidePanel) Column(Modifier.width(SETTINGS_SIDE_PANEL_DP.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+                        verticalArrangement=Arrangement.spacedBy(v.spacingSmall)) {
+                        DiscoverySidePanel(onSources){groupKey=SettingsGroup.PRIVACY.key}
                     }
                 }
             }
@@ -58,12 +76,13 @@ fun EsvSettingsScreen(settings:AppSettings,onChange:(SettingsEdit)->Unit,onSourc
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(v.spacingMedium),
                 verticalArrangement=Arrangement.spacedBy(v.spacingSmall)) {
                 SettingsHeading(onBack={goBack()}, persistenceWarning=persistenceWarning,loadWarning=loadWarning)
-                if(presentation.categories)SettingsCategories(null){categoryKey=it.key}
-                if(presentation.detail)SettingsDetail(requireNotNull(presentation.active),settings,onChange,onSources,diagnostics,discoveryEditable,browserEditable,saveConcurrencyEditable,saveMethodsEditable,privacy,entitlements,saveDestination,onVault){notices=true}
+                if(presentation.groups)SettingsCategories(null){groupKey=it.key}
+                if(presentation.detail)SettingsGroupDetail(requireNotNull(presentation.active),settings,onChange,onSources,diagnostics,discoveryEditable,browserEditable,saveConcurrencyEditable,saveMethodsEditable,privacy,entitlements,saveDestination,onVault){notices=true}
             }
         }
     }
 }
+internal const val SETTINGS_SIDE_PANEL_DP = 320f
 @Composable private fun SettingsHeading(onBack:()->Unit,persistenceWarning:Boolean,loadWarning:Boolean) {
     val v=LocalEsvVisuals.current
     EsvText(stringResource(R.string.ui_settings),style=v.titleTextStyle)
@@ -84,21 +103,101 @@ fun EsvSettingsScreen(settings:AppSettings,onChange:(SettingsEdit)->Unit,onSourc
     SettingsCategory.DIAGNOSTICS -> R.string.diagnostics_title
     SettingsCategory.ABOUT -> R.string.ui_settings_about
 })
-@Composable private fun SettingsCategories(active:SettingsCategory?,onSelect:(SettingsCategory)->Unit) {
+internal fun settingsGroupTitle(group:SettingsGroup):Int=when(group) {
+    SettingsGroup.DISCOVERY -> R.string.set6_group_discovery
+    SettingsGroup.BROWSER -> R.string.set6_group_browser
+    SettingsGroup.SAVE -> R.string.set6_group_save
+    SettingsGroup.RECORD_EDIT -> R.string.set6_group_record_edit
+    SettingsGroup.PRIVATE_SPACE -> R.string.set6_group_private
+    SettingsGroup.PRIVACY -> R.string.set6_group_privacy
+    SettingsGroup.ENTITLEMENTS -> R.string.set6_group_entitlements
+    SettingsGroup.APPEARANCE -> R.string.set6_group_appearance
+    SettingsGroup.ABOUT -> R.string.set6_group_about
+}
+internal fun settingsGroupSubtitle(group:SettingsGroup):Int=when(group) {
+    SettingsGroup.DISCOVERY -> R.string.set6_group_discovery_sub
+    SettingsGroup.BROWSER -> R.string.set6_group_browser_sub
+    SettingsGroup.SAVE -> R.string.set6_group_save_sub
+    SettingsGroup.RECORD_EDIT -> R.string.set6_group_record_edit_sub
+    SettingsGroup.PRIVATE_SPACE -> R.string.set6_group_private_sub
+    SettingsGroup.PRIVACY -> R.string.set6_group_privacy_sub
+    SettingsGroup.ENTITLEMENTS -> R.string.set6_group_entitlements_sub
+    SettingsGroup.APPEARANCE -> R.string.set6_group_appearance_sub
+    SettingsGroup.ABOUT -> R.string.set6_group_about_sub
+}
+private fun settingsGroupIcon(group:SettingsGroup):ImageVector=when(group) {
+    SettingsGroup.DISCOVERY -> EsvGlyphs.search
+    SettingsGroup.BROWSER -> EsvGlyphs.incognito
+    SettingsGroup.SAVE -> EsvGlyphs.library
+    SettingsGroup.RECORD_EDIT -> EsvGlyphs.record
+    SettingsGroup.PRIVATE_SPACE -> EsvGlyphs.lock
+    SettingsGroup.PRIVACY -> EsvGlyphs.shield
+    SettingsGroup.ENTITLEMENTS -> EsvGlyphs.crown
+    SettingsGroup.APPEARANCE -> EsvGlyphs.palette
+    SettingsGroup.ABOUT -> EsvGlyphs.info
+}
+/** PPT 23 third pane: source summary and history shortcuts; the actions themselves live in their groups. */
+@Composable private fun DiscoverySidePanel(onSources:()->Unit,onHistory:()->Unit) {
+    val v=LocalEsvVisuals.current
+    SettingsCard {
+        EsvText(stringResource(R.string.set6_sources_title),style=v.sectionTextStyle)
+        EsvText(stringResource(R.string.set6_sources_body),style=v.captionTextStyle,color=v.colors.muted)
+        EsvButton(stringResource(R.string.ui_sources),onSources,modifier=Modifier.fillMaxWidth())
+        EsvText(stringResource(R.string.set6_sources_isolation),style=v.captionTextStyle,color=v.colors.muted)
+    }
+    SettingsCard {
+        EsvText(stringResource(R.string.set6_history_title),style=v.sectionTextStyle)
+        EsvButton(stringResource(R.string.set6_history_open),onHistory,modifier=Modifier.fillMaxWidth())
+        EsvText(stringResource(R.string.set6_history_no_files),style=v.captionTextStyle,color=v.colors.muted)
+    }
+    SettingsCard {
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(v.spacingSmall)) {
+            Icon(EsvGlyphs.link,null,Modifier.size(v.iconSize),tint=v.colors.accent)
+            EsvText(stringResource(R.string.set6_address_always),style=v.captionTextStyle,modifier=Modifier.weight(1f))
+        }
+    }
+}
+@Composable private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    val v=LocalEsvVisuals.current
+    Column(Modifier.fillMaxWidth().background(v.colors.surface,RoundedCornerShape(v.cardCorner)).padding(v.spacingMedium),
+        verticalArrangement=Arrangement.spacedBy(v.spacingSmall),content=content)
+}
+/** PPT 21 group rows: icon, title, one-line summary and a chevron; selection is announced as a tab. */
+@Composable private fun SettingsCategories(active:SettingsGroup?,onSelect:(SettingsGroup)->Unit) {
     val v=LocalEsvVisuals.current
     Column(Modifier.selectableGroup(),verticalArrangement=Arrangement.spacedBy(v.spacingSmall)) {
-        SettingsCategory.entries.forEach { category ->
-            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).selectable(selected=active==category,role=Role.Tab,
-                onClick={onSelect(category)}).padding(v.spacingSmall)) {
-                EsvText(categoryLabel(category),color=if(active==category)v.colors.accent else v.colors.text)
+        SettingsGroup.entries.forEach { group ->
+            val selected=active==group
+            Row(Modifier.fillMaxWidth().heightIn(min=56.dp).clip(RoundedCornerShape(v.cardCorner))
+                .background(if(selected)v.colors.accent.copy(alpha=.12f) else v.colors.surface,RoundedCornerShape(v.cardCorner))
+                .selectable(selected=selected,role=Role.Tab,onClick={onSelect(group)}).padding(v.spacingMedium),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(v.spacingMedium)) {
+                Icon(settingsGroupIcon(group),null,Modifier.size(v.iconSize),tint=v.colors.accent)
+                Column(Modifier.weight(1f)) {
+                    EsvText(stringResource(settingsGroupTitle(group)),color=if(selected)v.colors.accent else v.colors.text)
+                    EsvText(stringResource(settingsGroupSubtitle(group)),style=v.captionTextStyle,color=v.colors.muted,maxLines=2)
+                }
+                Icon(EsvGlyphs.chevron,null,Modifier.size(v.iconSize),tint=v.colors.muted)
             }
         }
     }
 }
-@Composable private fun SettingsDetail(category:SettingsCategory,settings:AppSettings,onChange:(SettingsEdit)->Unit,
-    onSources:()->Unit,diagnostics: @Composable () -> Unit,discoveryEditable:Boolean,browserEditable:Boolean,saveConcurrencyEditable:Boolean,saveMethodsEditable:Boolean,privacy: @Composable () -> Unit,entitlements: @Composable () -> Unit,saveDestination: @Composable () -> Unit,onVault:(()->Unit)?,onNotices:()->Unit) {
+@Composable private fun SettingsGroupDetail(group:SettingsGroup,settings:AppSettings,onChange:(SettingsEdit)->Unit,
+    onSources:()->Unit,diagnostics: @Composable () -> Unit,discoveryEditable:Boolean,browserEditable:Boolean,saveConcurrencyEditable:Boolean,saveMethodsEditable:Boolean,privacy: @Composable (PrivacySection) -> Unit,entitlements: @Composable () -> Unit,saveDestination: @Composable () -> Unit,onVault:(()->Unit)?,onNotices:()->Unit) {
     val v=LocalEsvVisuals.current
-    EsvText(categoryLabel(category),style=v.sectionTextStyle)
+    EsvText(stringResource(settingsGroupTitle(group)),style=v.titleTextStyle)
+    if(group==SettingsGroup.PRIVATE_SPACE) privacy(PrivacySection.PRIVATE_SPACE)
+    group.categories.forEach { category ->
+        if(category==SettingsCategory.DIAGNOSTICS) EsvText(stringResource(R.string.set6_no_upload),style=v.captionTextStyle,color=v.colors.muted)
+        SettingsDetail(category,settings,onChange,onSources,diagnostics,discoveryEditable,browserEditable,saveConcurrencyEditable,saveMethodsEditable,privacy,entitlements,saveDestination,onVault,onNotices,
+            showHeading=group.categories.size>1)
+    }
+    if(group==SettingsGroup.RECORD_EDIT) EsvText(stringResource(R.string.set6_record_unavailable),style=v.captionTextStyle,color=v.colors.muted)
+}
+@Composable private fun SettingsDetail(category:SettingsCategory,settings:AppSettings,onChange:(SettingsEdit)->Unit,
+    onSources:()->Unit,diagnostics: @Composable () -> Unit,discoveryEditable:Boolean,browserEditable:Boolean,saveConcurrencyEditable:Boolean,saveMethodsEditable:Boolean,privacy: @Composable (PrivacySection) -> Unit,entitlements: @Composable () -> Unit,saveDestination: @Composable () -> Unit,onVault:(()->Unit)?,onNotices:()->Unit,showHeading:Boolean) {
+    val v=LocalEsvVisuals.current
+    if(showHeading)EsvText(categoryLabel(category),style=v.sectionTextStyle)
     when(category) {
         SettingsCategory.APPEARANCE -> {
             EsvText(stringResource(R.string.ui_theme))
@@ -148,10 +247,11 @@ fun EsvSettingsScreen(settings:AppSettings,onChange:(SettingsEdit)->Unit,onSourc
                 }
             } }
         }
-        SettingsCategory.PRIVACY -> privacy()
+        SettingsCategory.PRIVACY -> privacy(PrivacySection.DATA)
         SettingsCategory.ENTITLEMENTS -> entitlements()
         SettingsCategory.DIAGNOSTICS -> diagnostics()
         SettingsCategory.ABOUT -> {
+            EsvText(stringResource(R.string.set6_version,BuildConfig.VERSION_NAME))
             EsvButton(stringResource(R.string.ui_licenses),onNotices)
             VaultRuntimeAvailability(onVault)
             EsvText(stringResource(R.string.ui_store_unavailable),style=v.captionTextStyle)

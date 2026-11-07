@@ -7,6 +7,37 @@ internal enum class SettingsCategory(val key:String) {
     APPEARANCE("appearance"), LANGUAGE("language"), SOURCES("sources"), BROWSER("browser"), DISCOVERY("discovery"), SAVE("save"), EDITOR("editor"), PRIVACY("privacy"), ENTITLEMENTS("entitlements"), DIAGNOSTICS("diagnostics"), ABOUT("about");
     companion object { fun fromKey(key:String?)=entries.firstOrNull{it.key==key} }
 }
+/**
+ * V6 (PPT 21): the settings page lists these groups; each renders existing category content.
+ * "Browser and web pages" stays its own row after "Discovery and display" (manager decision).
+ */
+internal enum class SettingsGroup(val key: String, val categories: List<SettingsCategory>) {
+    DISCOVERY("group_discovery", listOf(SettingsCategory.DISCOVERY, SettingsCategory.SOURCES)),
+    BROWSER("group_browser", listOf(SettingsCategory.BROWSER)),
+    SAVE("group_save", listOf(SettingsCategory.SAVE)),
+    RECORD_EDIT("group_record_edit", listOf(SettingsCategory.EDITOR)),
+    /** Vault auto-lock lives in the privacy owner section; it is shown here as its own group. */
+    PRIVATE_SPACE("group_private", emptyList()),
+    PRIVACY("group_privacy", listOf(SettingsCategory.PRIVACY, SettingsCategory.DIAGNOSTICS)),
+    ENTITLEMENTS("group_entitlements", listOf(SettingsCategory.ENTITLEMENTS)),
+    APPEARANCE("group_appearance", listOf(SettingsCategory.APPEARANCE, SettingsCategory.LANGUAGE)),
+    ABOUT("group_about", listOf(SettingsCategory.ABOUT));
+    companion object { fun fromKey(key: String?) = entries.firstOrNull { it.key == key } }
+}
+/** Which part of the existing privacy owner section a group shows. */
+enum class PrivacySection { DATA, PRIVATE_SPACE }
+internal data class SettingsGroupPresentation(val active: SettingsGroup?, val groups: Boolean, val detail: Boolean, val backToGroups: Boolean)
+internal fun settingsGroupPresentation(key: String?, split: Boolean): SettingsGroupPresentation {
+    val selected = SettingsGroup.fromKey(key)
+    return SettingsGroupPresentation(selected ?: if (split) SettingsGroup.DISCOVERY else null,
+        split || selected == null, split || selected != null, !split && selected != null)
+}
+internal fun settingsGroupBackAction(notices: Boolean, presentation: SettingsGroupPresentation) = when {
+    notices -> SettingsBackAction.CLOSE_NOTICES
+    presentation.backToGroups -> SettingsBackAction.CATEGORIES
+    else -> SettingsBackAction.EXIT
+}
+
 internal data class SettingsPresentation(val active:SettingsCategory?,val categories:Boolean,val detail:Boolean,val backToCategories:Boolean)
 internal fun settingsPresentation(key:String?,split:Boolean):SettingsPresentation {
     val selected=SettingsCategory.fromKey(key)

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- V6 settings groups (PPT 21–24) -->
+    <string name="set6_group_discovery">Discovery and display</string>
+    <string name="set6_group_discovery_sub">Results, layout and search sources</string>
+    <string name="set6_group_browser">Browser and web pages</string>
+    <string name="set6_group_browser_sub">Page scripts, cookies and tabs</string>
+    <string name="set6_group_save">Saving</string>
+    <string name="set6_group_save_sub">Save methods, Wi-Fi, concurrency and location</string>
+    <string name="set6_group_record_edit">Recording and editing</string>
+    <string name="set6_group_record_edit_sub">Editing defaults</string>
+    <string name="set6_group_private">Private space</string>
+    <string name="set6_group_private_sub">Vault auto-lock · not open yet</string>
+    <string name="set6_group_privacy">Privacy and diagnostics</string>
+    <string name="set6_group_privacy_sub">Clear history, cache and source progress separately</string>
+    <string name="set6_group_entitlements">Features and entitlements</string>
+    <string name="set6_group_entitlements_sub">Free features and planned modules</string>
+    <string name="set6_group_appearance">Appearance and language</string>
+    <string name="set6_group_appearance_sub">Theme and app language</string>
+    <string name="set6_group_about">About and licenses</string>
+    <string name="set6_group_about_sub">Version, licenses and notices</string>
+    <string name="set6_record_unavailable">Recording quality and format settings: not available in this version.</string>
+    <string name="set6_no_upload">Error logs are not uploaded. This version has no upload channel; diagnostics stay on this device.</string>
+    <string name="set6_version">Version %1$s</string>
+    <!-- Discovery side panel (tablet) -->
+    <string name="set6_sources_title">Source details</string>
+    <string name="set6_sources_body">Search sources have their own page: turn them on or off, see versions, and roll back to a safe version.</string>
+    <string name="set6_sources_isolation">One unavailable source does not affect other sources, opening a web address, or ordinary saving.</string>
+    <string name="set6_address_always">No source available? You can still enter a web address.</string>
+    <string name="set6_history_title">Privacy and history</string>
+    <string name="set6_history_open">Clear discovery history or source progress</string>
+    <string name="set6_history_no_files">Clearing never deletes video files.</string>
+    <!-- Source management -->
+    <string name="set6_check_updates">Check for updates</string>
+    <string name="set6_update_all">Update all</string>
+    <string name="set6_updates_unavailable">Not available: this version does not check for or download source updates online.</string>
+    <!-- Entitlements -->
+    <string name="set6_ent_sub">Free features stay available even when payment or the store is unavailable.</string>
+    <string name="set6_free_browser">Browser</string>
+    <string name="set6_free_browser_sub">Built-in browsing</string>
+    <string name="set6_free_direct">① Direct download</string>
+    <string name="set6_free_direct_sub">Common web videos</string>
+    <string name="set6_free_library">Library</string>
+    <string name="set6_free_library_sub">Manage and play</string>
+    <string name="set6_free_vault">Private vault</string>
+    <string name="set6_free_vault_sub">Free · not open yet</string>
+    <string name="set6_status_unknown">Status unknown</string>
+    <string name="set6_status_unavailable">Unavailable</string>
+    <string name="set6_status_sim_satisfied">Debug simulation: requirements met</string>
+    <string name="set6_status_sim_not">Debug simulation: not met</string>
+    <string name="set6_status_sim_unknown">Debug simulation: unknown</string>
+    <string name="set6_restore">Restore purchases</string>
+    <string name="set6_restore_unavailable">Not available: the store is not configured in this build.</string>
+    <string name="set6_bundle">Future bundle · planned</string>
+    <string name="set6_price_note">Prices and purchase methods are not decided. Nothing here shows a real transaction.</string>
+</resources>

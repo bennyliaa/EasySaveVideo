@@ -163,6 +163,12 @@ fun RecordingScreen(
                     // the first composition's startAllowed (false until a region is confirmed), so advanced start did nothing.
                     if (!consent.audioPermissionDenied) EsvButton(if (previewMode) stringResource(R.string.final_copy_89) else stringResource(R.string.final_copy_90), onClick = { audioChoice?.let { begin(it) } },
                         enabled = startAllowed && audioChoice != null, modifier = Modifier.fillMaxWidth())
+                    // V6: say exactly why the start control is disabled, next to it. Retained segment groups
+                    // never block a new recording (device-checked), so they are not listed as a reason.
+                    if (!consent.audioPermissionDenied) recordingStartBlockers(advancedMode, previewMode,
+                        if (advancedMode) regionSetup?.canStart == true else canStart, selectionCurrent, audioChoice != null).forEach {
+                        EsvText(stringResource(recordingStartBlockerResource(it)), style = v.captionTextStyle, color = v.colors.error)
+                    }
                 }
                 if (consent.requestInFlight) {
                     EsvText(if (consent.waitingForAudio) stringResource(R.string.final_copy_91) else stringResource(R.string.final_copy_92))
@@ -230,6 +236,21 @@ fun RecordingScreen(
                 editingSetup = null
             }, onCancel = { editingSetup = null })
     }
+}
+
+internal enum class RecordingStartBlocker { CHOOSE_AUDIO, CONFIRM_REGION, NOT_READY }
+
+/** Conditions currently keeping the start control disabled, in the order the user can resolve them. */
+internal fun recordingStartBlockers(advancedMode: Boolean, previewMode: Boolean, ready: Boolean,
+    selectionCurrent: Boolean, audioChosen: Boolean): List<RecordingStartBlocker> = buildList {
+    if (!ready) add(RecordingStartBlocker.NOT_READY)
+    if (advancedMode && !previewMode && !selectionCurrent) add(RecordingStartBlocker.CONFIRM_REGION)
+    if (!audioChosen) add(RecordingStartBlocker.CHOOSE_AUDIO)
+}
+internal fun recordingStartBlockerResource(blocker: RecordingStartBlocker): Int = when (blocker) {
+    RecordingStartBlocker.CHOOSE_AUDIO -> R.string.rec_v6_blocked_audio
+    RecordingStartBlocker.CONFIRM_REGION -> R.string.rec_v6_blocked_region
+    RecordingStartBlocker.NOT_READY -> R.string.rec_v6_blocked_ready
 }
 
 /** A verified save, or a capture whose owning task reached a terminal state, is the page's final state. */

@@ -1111,16 +1111,19 @@ class MainActivity : ComponentActivity() {
                                 activeDestination == EsvDestination.SETTINGS && !isDestroyed && !isFinishing },
                             readSnapshot = entitlements::snapshot)
                     },
-                    privacy = {
+                    privacy = { section ->
                         val generation = newTabInputGeneration
                         val canUsePrivacy = { generation == newTabInputGeneration && isForeground &&
                             activeDestination == EsvDestination.SETTINGS && !isDestroyed && !isFinishing &&
                             !saves.scanning && saves.selection == null && !saves.preparingStream && saves.hlsPreparation == null &&
                             saves.destinations?.asking != true && browser.jsDialog == null && browser.fullScreenView == null &&
                             !browser.pickerInFlight && !browser.hasPendingFileChoice }
+                        // V6: "Privacy and diagnostics" shows the data controls; "Private space" shows the Vault policy.
+                        if (section == com.easysavevideo.app.ui.shell.PrivacySection.DATA) {
                         PrivacySettingsDetail(ordinaryHistory, generation, canAct = canUsePrivacy,
                             clearCache = browser::clearCacheWithResult)
                         DiscoveryPrivacySettingsDetail(discovery, generation, canAct = canUsePrivacy)
+                        } else {
                         // This lifetime belongs to the composed Privacy section, not the whole Settings route.
                         val policyBinding = vaultBinding
                         val policyActions = remember(privateMode, presentation, rootInputAdmission,
@@ -1148,6 +1151,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             } })
+                        }
                     },
                     onSources = ::openProviderManagement, onBack = { backTo() },
                     diagnostics = { DiagnosticSettings(diagnosticState, diagnostics.controller::begin, diagnostics.controller::cancel) })

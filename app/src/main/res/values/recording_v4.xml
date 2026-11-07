@@ -17,4 +17,7 @@
     <string name="rec_v42_failed_caption">Check the save task for its failure reason.</string>
     <string name="rec_v42_cancelled_caption">This recording was cancelled; nothing was added to the library.</string>
     <string name="rec_v5_new_recording">Start a new recording</string>
+    <string name="rec_v6_blocked_audio">Not available yet: choose an audio source above.</string>
+    <string name="rec_v6_blocked_region">Not available yet: confirm a recording region above.</string>
+    <string name="rec_v6_blocked_ready">Not available yet: recording needs its entitlement and ready storage and recording resources.</string>
 </resources>

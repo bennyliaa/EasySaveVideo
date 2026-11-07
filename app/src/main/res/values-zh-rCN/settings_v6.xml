@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- V6 设置分组（PPT 21–24） -->
+    <string name="set6_group_discovery">发现与显示</string>
+    <string name="set6_group_discovery_sub">调整发现内容、界面显示与搜索来源</string>
+    <string name="set6_group_browser">浏览器与网页</string>
+    <string name="set6_group_browser_sub">网页脚本、Cookie 与标签页</string>
+    <string name="set6_group_save">保存设置</string>
+    <string name="set6_group_save_sub">保存方式、Wi-Fi、并发与默认位置</string>
+    <string name="set6_group_record_edit">录制与编辑</string>
+    <string name="set6_group_record_edit_sub">编辑默认选项</string>
+    <string name="set6_group_private">私密空间</string>
+    <string name="set6_group_private_sub">保险箱自动锁定 · 暂未开放</string>
+    <string name="set6_group_privacy">隐私与诊断</string>
+    <string name="set6_group_privacy_sub">分别清理历史、缓存与来源进度</string>
+    <string name="set6_group_entitlements">功能权益</string>
+    <string name="set6_group_entitlements_sub">免费能力与规划中的付费模块</string>
+    <string name="set6_group_appearance">外观与语言</string>
+    <string name="set6_group_appearance_sub">主题与应用语言</string>
+    <string name="set6_group_about">关于与许可</string>
+    <string name="set6_group_about_sub">版本、许可与声明</string>
+    <string name="set6_record_unavailable">录制质量与格式设置：本版本不可用。</string>
+    <string name="set6_no_upload">错误日志默认不上传。本版本没有任何上传通道，诊断信息只保存在本机。</string>
+    <string name="set6_version">版本 %1$s</string>
+    <!-- 发现侧栏（平板） -->
+    <string name="set6_sources_title">来源详情</string>
+    <string name="set6_sources_body">搜索来源在单独的页面管理：启用或停用、查看版本、回退到安全版本。</string>
+    <string name="set6_sources_isolation">单个来源不可用，不影响其他来源、输入网址或普通保存。</string>
+    <string name="set6_address_always">没有可用来源时，仍可输入网址。</string>
+    <string name="set6_history_title">隐私与历史</string>
+    <string name="set6_history_open">清理发现历史或来源进度</string>
+    <string name="set6_history_no_files">清理不会删除视频文件。</string>
+    <!-- 来源管理 -->
+    <string name="set6_check_updates">检查更新</string>
+    <string name="set6_update_all">更新全部</string>
+    <string name="set6_updates_unavailable">不可用：本版本不联网检查或下载来源更新。</string>
+    <!-- 功能权益 -->
+    <string name="set6_ent_sub">支付或商店不可用时，免费能力仍可使用。</string>
+    <string name="set6_free_browser">浏览器</string>
+    <string name="set6_free_browser_sub">内置浏览</string>
+    <string name="set6_free_direct">①直接下载</string>
+    <string name="set6_free_direct_sub">支持常见网页视频</string>
+    <string name="set6_free_library">媒体库</string>
+    <string name="set6_free_library_sub">本地管理，随时播放</string>
+    <string name="set6_free_vault">私密保险箱</string>
+    <string name="set6_free_vault_sub">永久免费 · 暂未开放</string>
+    <string name="set6_status_unknown">状态未知</string>
+    <string name="set6_status_unavailable">不可用</string>
+    <string name="set6_status_sim_satisfied">Debug 模拟：已满足</string>
+    <string name="set6_status_sim_not">Debug 模拟：未满足</string>
+    <string name="set6_status_sim_unknown">Debug 模拟：未知</string>
+    <string name="set6_restore">恢复购买</string>
+    <string name="set6_restore_unavailable">不可用：本构建未配置商店。</string>
+    <string name="set6_bundle">未来总包 · 规划中</string>
+    <string name="set6_price_note">价格与购买方式尚未确定。这里不展示任何真实交易。</string>
+</resources>

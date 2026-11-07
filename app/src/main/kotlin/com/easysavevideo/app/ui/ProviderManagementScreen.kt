@@ -87,6 +87,13 @@ fun ProviderManagementScreen(
                 EsvText(stringResource(R.string.provider_dialog_3), style = v.captionTextStyle, color = v.colors.muted)
                 view.notice?.let { EsvText(it, color = v.colors.muted,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+                // PPT 22: online update checks do not exist in this version; shown disabled with the reason.
+                Row(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                    EsvButton(stringResource(R.string.set6_check_updates), onClick = {}, enabled = false)
+                    EsvButton(stringResource(R.string.set6_update_all), onClick = {}, enabled = false)
+                }
+                EsvText(stringResource(R.string.set6_updates_unavailable), style = v.captionTextStyle, color = v.colors.muted)
+                EsvText(stringResource(R.string.set6_sources_isolation), style = v.captionTextStyle, color = v.colors.muted)
                 if (wide) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
                         ConfigurationSection(view, configuration, commonsEnabled, canToggleCommons && state.active && idle(),

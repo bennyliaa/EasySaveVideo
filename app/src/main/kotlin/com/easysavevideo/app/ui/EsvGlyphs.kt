@@ -64,6 +64,12 @@ internal object EsvGlyphs {
     val list = glyph("esv_list", "M8,6h12", "M8,12h12", "M8,18h12", circle(4.5f, 6f, 0.5f), circle(4.5f, 12f, 0.5f), circle(4.5f, 18f, 0.5f))
     val select = glyph("esv_select", "M5,4h14a1,1 0 0,1 1,1v14a1,1 0 0,1 -1,1h-14a1,1 0 0,1 -1,-1v-14a1,1 0 0,1 1,-1z", "M8,12l3,3l5,-6")
     val trash = glyph("esv_trash", "M4,7h16", "M9,7v-2h6v2", "M6.5,7l1,13h9l1,-13", "M10,11v5", "M14,11v5")
+    // V6 settings glyphs (original outlines).
+    val shield = glyph("esv_shield", "M12,3l7,3v5c0,4.5 -3,8.5 -7,10c-4,-1.5 -7,-5.5 -7,-10v-5z", "M9,12l2,2l4,-4")
+    val crown = glyph("esv_crown", "M4,18h16", "M4,16l-1,-9l5,4l4,-6l4,6l5,-4l-1,9z")
+    val info = glyph("esv_info", circle(12f, 12f, 9f), "M12,11v6", "M12,7.5v0.5")
+    val palette = glyph("esv_palette", "M12,3a9,9 0 1,0 0,18c1.5,0 2,-1 1.5,-2c-0.5,-1.2 0.3,-2 1.5,-2h2a4,4 0 0,0 4,-4c0,-5.5 -4,-10 -9,-10z",
+        circle(7.5f, 11f, 0.6f), circle(10f, 7f, 0.6f), circle(15f, 7.5f, 0.6f))
     val tools = glyph("esv_tools", circle(12f, 12f, 3f), "M12,2.5v3", "M12,18.5v3", "M2.5,12h3", "M18.5,12h3",
         "M5.3,5.3l2.1,2.1", "M16.6,16.6l2.1,2.1", "M5.3,18.7l2.1,-2.1", "M16.6,7.4l2.1,-2.1")
 }

@@ -11,6 +11,12 @@ import com.easysavevideo.app.theme.*
 import androidx.compose.ui.res.stringResource
 import com.easysavevideo.app.R
 
+/**
+ * All bundled notice texts, in display order. The SkinKit 1.0.0 terms are a separate asset that the
+ * third-party notices only reference, so they are listed here too (V6). No new dependency or text.
+ */
+internal val BUNDLED_NOTICE_ASSETS = listOf("third-party-notices.txt", "skinkit-1.0.0-license.txt")
+
 /** Bundled, offline text. No website, remote license fetch, or product-agreement acceptance. */
 @Composable
 fun ThirdPartyNotices(onClose: () -> Unit) {
@@ -27,10 +33,10 @@ fun ThirdPartyNotices(listState: LazyListState, onClose: () -> Unit) {
         var active = true
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         val worker = Thread({
+            // Every bundled notice asset is listed; a missing one makes the page unavailable, never partial.
             val result = try {
-                context.assets.open("third-party-notices.txt").bufferedReader().use { reader ->
-                    val text = readNoticeText(reader)
-                    noticeSections(text)
+                BUNDLED_NOTICE_ASSETS.flatMap { asset ->
+                    context.assets.open(asset).bufferedReader().use { reader -> noticeSections(readNoticeText(reader)) }
                 }
             } catch (_: Exception) { null }
             main.post { if (active) { sections = result.orEmpty(); unavailable = noticeLoadUnavailable(result) } }
