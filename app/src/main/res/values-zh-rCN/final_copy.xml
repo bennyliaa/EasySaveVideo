@@ -3,7 +3,7 @@
     <string name="final_copy_0">对已入库的普通视频做时长裁剪、顺序拼接、二次画面裁切与压缩。新文件验证并入库后才算完成，原件始终保留。</string>
     <string name="final_copy_1">时间裁剪向内对齐实际来源帧：入点和出点各可能缩短最多一个帧间隔。会记录实际执行边界，不承诺任意微秒边界精确。</string>
     <string name="final_copy_2">当前上限：8 个片段、单来源及成片 30 分钟、请求片段至少 0.25 秒，帧对齐后至少 3 帧。支持范围与输出参数会在开始前再次验证。</string>
-    <string name="final_copy_3">M6-B 录制页提供比例示意选区与私有片段编排，尚无实际画面截图框选。这里的二次裁切不改变此前系统捕获范围，也不是区域独占录屏。Vault 未启用。</string>
+    <string name="final_copy_3">录制页提供比例示意选区与私有片段编排，尚无实际画面截图框选。这里的二次裁切不改变此前系统捕获范围，也不是区域独占录屏。保险箱未启用。</string>
     <string name="final_copy_4">预览已入库的新视频</string>
     <string name="final_copy_5">从下方添加视频。同一来源可以重复添加，每个片段分别设置入点、出点与画面裁切。</string>
     <string name="final_copy_6">正在编辑</string>
@@ -30,7 +30,7 @@
     <string name="final_copy_27">保留可支持的裁切分辨率；当前处理仍会重新编码，不能保证无损或与原件完全一致。</string>
     <string name="final_copy_28">使用较低的输出分辨率与码率策略。实际大小取决于内容、来源与设备，不保证比原件小，不提供未经测量的大小估算。</string>
     <string name="final_copy_29">单来源与输出最多 2 GiB，不同来源合计最多 4 GiB；最长边 1920 像素，总像素不超过 1920 × 1080，最高 60 fps。节省空间最长边 1280 像素。</string>
-    <string name="final_copy_30">M6-A 仅接受验证通过的 H.264/8-bit SDR/固定帧率视频。多段须兼容；静音或一致的 AAC-LC 音轨配置会被检查。不兼容时明确停止。</string>
+    <string name="final_copy_30">当前编辑仅接受验证通过的 H.264/8 位 SDR/固定帧率视频。多段须兼容；静音或一致的 AAC-LC 音轨配置会被检查。不兼容时明确停止。</string>
     <string name="final_copy_31">正在处理，请等待状态更新</string>
     <string name="final_copy_32">创建新视频</string>
     <string name="final_copy_33">提交会重新核对所选项目的准确版本，不会静默换用更新后的原件。离开页面或重复点击不代表已经取消或完成。</string>
@@ -55,13 +55,13 @@
     <string name="final_copy_71">仅支持系统允许的内部播放声音，不使用麦克风。音频可能来自其他允许捕获的应用；视频范围选择不保证相同的音频范围。来源策略、静音或系统限制可能使成片无声。</string>
     <string name="final_copy_72">尊重安全窗口和受保护内容限制，不绕过保护。黑屏或静音不代表已识别 DRM。</string>
     <string name="final_copy_73">录制使用独立的前台服务，离开此页不会停止已开始的会话。可回到这里或使用系统录制通知停止。通知若未获允许，仍可在系统的活动应用入口结束服务。</string>
-    <string name="final_copy_74">配置帧率不是实际帧率保证。观测到的可变帧率或不兼容片段可能无法进入当前 M6-A 固定帧率编辑流程；处理失败保留私有片段供恢复检查，不会假报成功。只有支持且验证入库的视频才能二次裁切、压缩或预览。</string>
+    <string name="final_copy_74">配置帧率不是实际帧率保证。观测到的可变帧率或不兼容片段可能无法进入当前固定帧率编辑流程；处理失败保留私有片段供恢复检查，不会假报成功。只有支持且验证入库的视频才能二次裁切、压缩或预览。</string>
     <string name="final_copy_75">已选：</string>
     <string name="final_copy_76">基础录制（范围由系统选择）</string>
     <string name="final_copy_77">高级录制：比例示意选区（无画面预览）</string>
-    <string name="final_copy_78">高级录制：授权帧选区（当前 ESV 浏览器）</string>
+    <string name="final_copy_78">高级录制：授权帧选区（当前应用内浏览器）</string>
     <string name="final_copy_79">高级录制同时需要基础录制与区域录制权益；暂停 / 继续另需分段权益。停止和放弃始终可用。</string>
-    <string name="final_copy_80">下一步将先返回当前 ESV 浏览器，再申请本次系统授权。授权后只展示一张冻结画面，等你核对来源并确认选区；这时尚未录制。黑屏、画面错误或不想继续时可以取消，不会改用比例示意图。</string>
+    <string name="final_copy_80">下一步将先返回当前应用内浏览器，再申请本次系统授权。授权后只展示一张冻结画面，等你核对来源并确认选区；这时尚未录制。黑屏、画面错误或不想继续时可以取消，不会改用比例示意图。</string>
     <string name="final_copy_81">调整已确认的比例选区</string>
     <string name="final_copy_82">选择 / 重新选择比例范围</string>
     <string name="final_copy_83">此选区的显示几何已失效，请重新选择。</string>

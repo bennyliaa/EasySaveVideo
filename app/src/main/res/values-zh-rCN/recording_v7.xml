@@ -6,7 +6,7 @@
     <string name="rec7_mode_basic">基础录制</string>
     <string name="rec7_mode_proportional">比例示意录制</string>
     <string name="rec7_mode_frame">授权帧选区</string>
-    <string name="rec7_preview_scope">授权帧模式仅用于当前可见的 ESV 浏览器：展示本次系统授权流中的一张冻结画面，不是实时预览，也不支持预览任意其他应用。尺寸相同不能证明来源正确，请亲自核对画面。</string>
+    <string name="rec7_preview_scope">授权帧模式仅用于当前可见的应用内浏览器：展示本次系统授权流中的一张冻结画面，不是实时预览，也不支持预览任意其他应用。尺寸相同不能证明来源正确，请亲自核对画面。</string>
     <string name="rec7_canvas">实际编码画布 %1$d × %2$d · %3$d fps 配置</string>
     <string name="rec7_effective">有效录制时长 %1$s（不含暂停）</string>
     <string name="rec7_resumes">有效恢复 %1$d / 32 次（按实际录入的恢复关键帧计数）</string>

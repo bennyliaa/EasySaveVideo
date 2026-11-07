@@ -39,8 +39,8 @@
     <string name="flow_browserscreen_41">清除全部 Cookie</string>
     <string name="flow_browserscreen_42">清除网页缓存</string>
     <string name="flow_browserscreen_43">相机、麦克风与位置请求会按来源明确拒绝。文件上传需逐次确认并选择文件。</string>
-    <string name="flow_browserscreen_44">Provider 管理与恢复</string>
-    <string name="flow_browserscreen_45">来源配置和本地维护状态可在 Provider 管理中查看。真实支付未接入，免费浏览不依赖来源或权益。</string>
+    <string name="flow_browserscreen_44">来源管理与恢复</string>
+    <string name="flow_browserscreen_45">来源配置和本地维护状态可在来源管理中查看。真实支付未接入，免费浏览不依赖来源或权益。</string>
     <string name="flow_browserscreen_46">第三方软件许可（离线）</string>
     <string name="flow_discoveryscreen_0">视频发现</string>
     <string name="flow_discoveryscreen_1">浏览器</string>
@@ -74,7 +74,7 @@
     <string name="flow_discoveryscreen_43">应用草稿查找</string>
     <string name="flow_discoveryscreen_44">放弃草稿，恢复已应用关键词与筛选</string>
     <string name="flow_discoveryscreen_45">来源能力与未知信息</string>
-    <string name="flow_discoveryscreen_47">Provider 管理与恢复</string>
+    <string name="flow_discoveryscreen_47">来源管理与恢复</string>
     <string name="flow_discoveryscreen_49">本地历史与来源进度</string>
     <string name="flow_discoveryscreen_53">刷新本地统计</string>
     <string name="flow_savetaskscreen_0">保存任务</string>
@@ -106,7 +106,7 @@
     <string name="flow_savetaskscreen_32">取消</string>
     <string name="flow_libraryscreen_0">媒体库</string>
     <string name="flow_libraryscreen_1">返回</string>
-    <string name="flow_libraryscreen_2">Vault 暂不可用</string>
+    <string name="flow_libraryscreen_2">保险箱暂不可用</string>
     <string name="flow_libraryscreen_3">刷新</string>
     <string name="flow_libraryscreen_4">普通媒体库免费使用，仅列出已验证并正式入库的视频。</string>
     <string name="flow_libraryscreen_5">缩略图只在当前前台页面按需生成；无法读取时会保留明确占位提示。</string>
@@ -129,9 +129,9 @@
     <string name="flow_libraryscreen_27">详情 / 预览</string>
     <string name="flow_libraryscreen_29">上一页视频</string>
     <string name="flow_libraryscreen_30">下一页视频</string>
-    <string name="flow_libraryscreen_31">导出与本地保存是独立操作。不会自动公开、分享或移入 Vault。</string>
+    <string name="flow_libraryscreen_31">导出与本地保存是独立操作。不会自动公开、分享或移入保险箱。</string>
     <string name="flow_libraryscreen_34">这是旧数据导入媒体库的时间，不代表拍摄或原始保存时间。</string>
-    <string name="flow_libraryscreen_35">普通媒体存储不等同于加密 Vault。预览为本地只读，需手动播放。</string>
+    <string name="flow_libraryscreen_35">普通媒体存储不等同于加密保险箱。预览为本地只读，需手动播放。</string>
     <string name="flow_libraryscreen_36">视频编辑工具</string>
     <string name="flow_libraryscreen_37">打开只读预览</string>
     <string name="flow_libraryscreen_38">导出服务尚未就绪，原件保留。可返回后稍后重试。</string>

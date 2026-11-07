@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="advanced_copy_1">视频工具 · M6-A</string>
+    <string name="advanced_copy_1">视频工具</string>
     <string name="advanced_copy_2">返回媒体库</string>
     <string name="advanced_copy_3">取消 / 安全停止</string>
     <string name="advanced_copy_4">应用不在前台，编辑和提交暂不可用。取消与返回仍可使用。</string>

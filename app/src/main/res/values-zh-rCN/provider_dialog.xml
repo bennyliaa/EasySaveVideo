@@ -13,7 +13,7 @@
     <string name="provider_dialog_10">构建与本地配置</string>
     <string name="provider_dialog_11">关闭</string>
     <string name="provider_dialog_12">开启</string>
-    <string name="provider_dialog_13">%1$s本地 Commons 来源</string>
+    <string name="provider_dialog_13">%1$s本地 Wikimedia Commons 来源</string>
     <string name="provider_dialog_14">本地开关沿用发现页设置，不能覆盖签名安全策略、隔离或缺失的构建配置。</string>
     <string name="provider_dialog_15">版本与恢复</string>
     <string name="provider_dialog_16">刷新本地状态</string>

@@ -27,7 +27,7 @@ enum class FilterCopy(val resource: Int, val chinese: String) {
     C20(R.string.filter_copy_20, "%1\$s：不支持安全搜索；开启时不会向此来源发送查询。"),
     C21(R.string.filter_copy_21, "时长来自来源报告，可能未知；最短、最长与未知时长开关在本地筛选，不改写关键词。"),
     C22(R.string.filter_copy_22, "发布日期未知：当前适配器未提供。作者与许可为来源报告，需逐文件核对。"),
-    C23(R.string.filter_copy_23, "原生视频的 SAVED（保存）与 PLAYED（播放）仍为 UNKNOWN（未知）。打开网页或来自该页的保存不能证明所选发现视频已保存或播放。"),
+    C23(R.string.filter_copy_23, "原生视频的“已保存”与“已播放”状态仍为“未知”。打开网页或来自该页的保存不能证明所选发现视频已保存或播放。"),
 }
 
 fun interface FilterCopyText {

@@ -112,13 +112,13 @@ class DiscoveryHistoryControlsTest {
         }
         assertTrue(text.contains("不按天数过期")); assertTrue(text.contains("当前已生成页面的数据受保护"))
         assertTrue(text.contains("旧结果可能再次出现")); assertTrue(text.contains("独立保存"))
-        assertTrue(text.contains("不会因此补记")); assertTrue(text.contains("不会删除媒体文件或 Vault"))
+        assertTrue(text.contains("不会因此补记")); assertTrue(text.contains("不会删除媒体文件或保险箱"))
     }
 
     @Test fun statisticsAreLocalRecordCountsNotCompletionOrMediaCounts() {
         val text = DiscoveryPresentationPolicy.statisticsText("当前资料", HistoryStatistics(1, 2, 3, 4, 5))
         assertTrue(text.contains("1 个资料")); assertTrue(text.contains("2 个会话检查点"))
-        assertTrue(text.contains("3 个 Seen 身份")); assertTrue(text.contains("4 条 Seen 别名"))
+        assertTrue(text.contains("3 个已看身份")); assertTrue(text.contains("4 条已看别名"))
         assertTrue(text.contains("5 条来源进度")); assertFalse(text.contains("%"))
     }
 

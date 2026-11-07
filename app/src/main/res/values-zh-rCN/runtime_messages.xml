@@ -22,11 +22,11 @@
     <string name="runtime_message_editor_media_busy">媒体资源忙，请关闭预览并稍后重试。</string>
     <string name="runtime_message_editor_published">新视频已独立验证并入库。原件保留；压缩后的大小可能大于原件。</string>
     <string name="runtime_message_editor_stop_requested">已请求安全停止，等待媒体资源实际退出；原件保留。</string>
-    <string name="runtime_message_editor_entitlement_required">此编辑需要 Video Tools Pro 对应能力。开发版可使用设置中的现有 Fake Entitlement；正式版未接入购买。</string>
+    <string name="runtime_message_editor_entitlement_required">此编辑需要 Video Tools Pro 对应能力。开发版可使用设置中的现有模拟权益；正式版未接入购买。</string>
     <string name="runtime_message_editor_queue_full">编辑队列已满，请稍后重试。</string>
     <string name="runtime_message_editor_release_unconfirmed">媒体资源退出或提交状态尚未确认，已停止新编辑且保留相关文件。请完全退出应用后重新打开进行恢复检查。</string>
     <string name="runtime_message_editor_publication_checking">最终入库提交已开始，不能再确认取消。正在核对提交结果；原件保留。</string>
-    <string name="runtime_message_editor_error_unsupported_profile">此来源不在 M6-A 支持范围：8 位 SDR、方形像素、整数恒定帧率 AVC，静音或一致的 AAC-LC 音轨。原件保留。</string>
+    <string name="runtime_message_editor_error_unsupported_profile">此来源不在当前编辑支持范围：8 位 SDR、方形像素、整数恒定帧率 AVC，静音或一致的 AAC-LC 音轨。原件保留。</string>
     <string name="runtime_message_editor_error_incompatible_segments">片段的裁后宽高比、帧率或音轨配置不一致，当前无法合并。原件保留。</string>
     <string name="runtime_message_editor_error_source_unavailable">来源已变化或不可读取，请返回媒体库重新选择。</string>
     <string name="runtime_message_editor_error_insufficient_space">空间不足，未覆盖原件。请释放空间后重试。</string>
@@ -34,7 +34,7 @@
     <string name="runtime_message_editor_error_release_unconfirmed">媒体资源尚未确认退出，请完全退出应用后重新打开。</string>
     <string name="runtime_message_editor_error_timeout">处理超过当前预算，已请求安全停止。原件保留。</string>
     <string name="runtime_message_editor_error_verification_failed">新视频未通过独立验证，未作为成功视频入库。原件保留。</string>
-    <string name="runtime_message_editor_error_limit">来源或输出超出 M6-A 的数量、时长、尺寸或大小限制。原件保留。</string>
+    <string name="runtime_message_editor_error_limit">来源或输出超出当前编辑的数量、时长、尺寸或大小限制。原件保留。</string>
     <string name="runtime_message_editor_error_incomplete">此次编辑未完成，请检查来源与可用空间后重试。原件保留。</string>
     <string name="runtime_message_recording_device_too_slow">录制已停止：设备处理速度不足，跟不上区域录制的固定帧率（DEVICE_TOO_SLOW）。没有保存为成功的视频。</string>
     <!-- V5 媒体库运行时提示 -->
@@ -46,7 +46,7 @@
     <string name="runtime_message_library_delete_queue_full">已有较多删除等待清理，请等待完成后再删除其他项目。</string>
     <string name="runtime_message_library_folder_has_content">此文件夹仍有 %1$d 个视频、%2$d 个子文件夹。请先逐项移动内容；本版本只删除空文件夹。</string>
     <string name="runtime_message_library_deleted">已删除。</string>
-    <string name="runtime_message_library_vault_unavailable">Vault 将保持免费。此开发阶段尚未提供加密存储或解锁，当前普通媒体库不具有 Vault 保护。</string>
+    <string name="runtime_message_library_vault_unavailable">保险箱将保持免费。此开发阶段尚未提供加密存储或解锁，当前普通媒体库不具有保险箱保护。</string>
     <string name="runtime_message_library_export_unavailable">导出服务尚未就绪。原视频仍在应用普通媒体库中。</string>
     <string name="runtime_message_library_delete_unverifiable">部分已确认删除的项目状态暂不可核实，未确认完成。请刷新重试。</string>
     <string name="runtime_message_library_delete_failed_pending">部分已确认删除仍待清理，尚未完成。可稍后刷新重试。</string>

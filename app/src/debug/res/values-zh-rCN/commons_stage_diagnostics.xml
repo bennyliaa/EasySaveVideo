@@ -1,5 +1,5 @@
 <resources>
-    <string name="commons_stage_title">Commons 请求阶段诊断（Debug）</string>
+    <string name="commons_stage_title">Wikimedia Commons 请求阶段诊断（Debug）</string>
     <string name="commons_stage_notice">仅限本机内存。开始后只记录下一次有效的显式搜索，包括筛选面板的搜索按钮；不会自行发出或重启请求。预览不会读取文件或访问网络。停止、离开发现页、转入后台或更改来源都会封存记录。</string>
     <string name="commons_stage_start">开始：记录下一次显式搜索</string>
     <string name="commons_stage_stop">停止并保留本地预览</string>

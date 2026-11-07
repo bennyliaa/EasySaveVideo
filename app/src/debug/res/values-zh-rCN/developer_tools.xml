@@ -2,7 +2,7 @@
     <string name="developer_tools_title">开发者工具（Debug）</string>
     <string name="developer_tools_show">展开开发者工具</string>
     <string name="developer_tools_hide">收起开发者工具</string>
-    <string name="developer_tools_stop_cards">停止卡片预览（PPT 26）</string>
+    <string name="developer_tools_stop_cards">停止卡片预览</string>
     <string name="developer_tools_stop_cards_note">仅视觉预览：不创建任务、错误或提示。</string>
     <string name="developer_tools_json_phase">评测导出（JSON）：%1$s</string>
     <string name="developer_tools_ent_title">开发权益测试</string>
@@ -15,7 +15,7 @@
     <string name="developer_tools_ent_unknown">来源未知</string>
     <string name="developer_tools_ent_actual">本阶段实际能力：</string>
     <string name="developer_tools_ent_contract">契约测试平台（仅测试权益组合）：</string>
-    <string name="developer_tools_vault_preview">保险箱锁定画面预览（PPT 19）</string>
+    <string name="developer_tools_vault_preview">保险箱锁定画面预览</string>
     <string name="developer_tools_vault_preview_note">仅视觉预览。保险箱仍停用；不读取任何媒体，也不会解锁任何内容。</string>
     <string name="developer_tools_vault_preview_open">打开锁定画面预览</string>
     <string name="developer_tools_vault_back">关闭预览</string>

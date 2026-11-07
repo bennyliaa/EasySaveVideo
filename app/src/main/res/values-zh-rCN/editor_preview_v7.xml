@@ -2,8 +2,8 @@
 <resources>
     <!-- V7 编辑校验与标签（原为硬编码） -->
     <string name="edit7_src_unreadable">此来源已不可读取，请重新选择。</string>
-    <string name="edit7_src_too_large">此来源大小超出 M6-A 范围（单个最多 2 GiB）。</string>
-    <string name="edit7_src_too_long">此来源超过 M6-A 的 30 分钟上限。</string>
+    <string name="edit7_src_too_large">此来源大小超出当前编辑范围（单个最多 2 GiB）。</string>
+    <string name="edit7_src_too_long">此来源超过当前编辑的 30 分钟上限。</string>
     <string name="edit7_src_too_short">此来源不足 0.25 秒。</string>
     <string name="edit7_seg_start_invalid">入点请输入有效秒数，最多 6 位小数。</string>
     <string name="edit7_seg_end_invalid">出点请输入有效秒数，最多 6 位小数。</string>

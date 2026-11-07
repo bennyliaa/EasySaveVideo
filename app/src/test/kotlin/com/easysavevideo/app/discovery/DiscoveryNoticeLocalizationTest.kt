@@ -18,9 +18,9 @@ class DiscoveryNoticeLocalizationTest {
         DiscoveryNotice.STORAGE_RECOVERY_UNAVAILABLE to Expected("storage_recovery_unavailable", "发现数据暂不可读，原始数据已保留。仍可使用浏览器地址栏。", "Discovery data is temporarily unreadable. The original data is retained. The browser address bar is still available."),
         DiscoveryNotice.CONTROL_STALE to Expected("control_stale", "查询或本地视图已变化，未执行操作。请重新打开确认。", "The query or local view has changed. No action was performed. Open the confirmation again."),
         DiscoveryNotice.CONTROL_FAILED to Expected("control_failed", "本地操作未成功，未确认任何清除或重置。请检查本地存储状态后重试。", "The local operation was unsuccessful. No clear or reset has been confirmed. Check local storage before trying again."),
-        DiscoveryNotice.CONTROL_CURRENT_HISTORY_CLEARED to Expected("control_current_history_cleared", "已清除当前资料的 Seen 历史，来源进度和媒体文件保留。", "Seen history for the current profile was cleared. Source progress and media files are retained."),
-        DiscoveryNotice.CONTROL_ALL_HISTORY_CLEARED to Expected("control_all_history_cleared", "已清除全部资料的 Seen 历史，来源进度和媒体文件保留。", "Seen history for all profiles was cleared. Source progress and media files are retained."),
-        DiscoveryNotice.CONTROL_PROVIDER_PROGRESS_RESET to Expected("control_provider_progress_reset", "已重置所选来源在当前资料的进度，Seen 历史和其他来源进度保留。", "Progress for the selected source in the current profile was reset. Seen history and other source progress are retained."),
+        DiscoveryNotice.CONTROL_CURRENT_HISTORY_CLEARED to Expected("control_current_history_cleared", "已清除当前资料的已看历史，来源进度和媒体文件保留。", "Seen history for the current profile was cleared. Source progress and media files are retained."),
+        DiscoveryNotice.CONTROL_ALL_HISTORY_CLEARED to Expected("control_all_history_cleared", "已清除全部资料的已看历史，来源进度和媒体文件保留。", "Seen history for all profiles was cleared. Source progress and media files are retained."),
+        DiscoveryNotice.CONTROL_PROVIDER_PROGRESS_RESET to Expected("control_provider_progress_reset", "已重置所选来源在当前资料的进度，已看历史和其他来源进度保留。", "Progress for the selected source in the current profile was reset. Seen history and other source progress are retained."),
     )
 
     @Test fun allTwelveFiniteNoticesResolveExactEnglishChineseAndHistoricalDefaults() {

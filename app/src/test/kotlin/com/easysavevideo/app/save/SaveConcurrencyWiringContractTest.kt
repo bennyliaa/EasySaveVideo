@@ -106,7 +106,7 @@ class SaveConcurrencyWiringContractTest {
         assertTrue(en.getValue("save_concurrency_scope").contains("one at a time"))
         assertTrue(en.getValue("save_concurrency_lowering").contains("does not stop"))
         val zh = localized.getValue("values-zh-rCN")
-        assertTrue(zh.getValue("save_concurrency_scope").contains("仅适用于 Direct"))
+        assertTrue(zh.getValue("save_concurrency_scope").contains("仅适用于直链下载"))
         assertTrue(zh.getValue("save_concurrency_scope").contains("独占"))
         assertTrue(zh.getValue("save_concurrency_scope").contains("逐个"))
         assertTrue(zh.getValue("save_concurrency_lowering").contains("不会停止"))

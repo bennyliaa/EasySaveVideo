@@ -108,7 +108,7 @@ class DiscoveryPresentationLocalizationTest {
             "or delete media files or Vault").forEach { assertTrue(it, en.contains(it)) }
         val zh = DiscoveryPresentationPolicy.retentionNotice(copy = discoveryPresentationFixture("values-zh-rCN"))
         listOf("不按天数过期", "最久未在本地变更", "当前已生成页面的数据受保护", "旧结果可能再次出现", "独立保存",
-            "不会因此补记", "不会删除媒体文件或 Vault").forEach { assertTrue(it, zh.contains(it)) }
+            "不会因此补记", "不会删除媒体文件或保险箱").forEach { assertTrue(it, zh.contains(it)) }
     }
 
     @Test fun rightsEmptyMissingMultipleAndWarningBranchesRemainConservative() {

@@ -21,7 +21,7 @@ class ProviderManagementPresentationTest {
         assertTrue(view.configuration.any { it.contains("包验签根：缺失") })
         assertTrue(view.configuration.any { it.contains("策略验签根：缺失") })
         assertTrue(view.configuration.any { it.contains("无法检查远程更新") })
-        assertTrue(view.versions.any { it.contains("内置 v0") })
+        assertTrue(view.versions.any { it.contains("内置版本 0") })
     }
 
     @Test fun failedInspectionDoesNotInventZeroVersionsOrHealthyState() {
@@ -50,7 +50,7 @@ class ProviderManagementPresentationTest {
     @Test fun localDisableRemainsVisibleWhenRepositoryAllowsBundled() {
         val view = present(snapshot(), enabled = false)
         assertTrue(view.summary.contains("本地来源已关闭"))
-        assertTrue(view.configuration.contains("本地 Commons 开关：关"))
+        assertTrue(view.configuration.contains("本地 Wikimedia Commons 开关：关"))
     }
 
     @Test fun pendingCandidateAloneDoesNotOfferRecovery() {
@@ -85,7 +85,7 @@ class ProviderManagementPresentationTest {
         assertTrue(view.versions.contains("签名包高水位：v12"))
         assertTrue(view.versions.contains("安全策略版本：v7"))
         assertTrue(view.versions.contains("最低安全包版本：v8"))
-        assertTrue(view.versions.any { it.contains("LKG，可为停用包") && it.endsWith("v10") })
+        assertTrue(view.versions.any { it.contains("上次可用版本，可为停用包") && it.endsWith("v10") })
     }
 
     @Test fun probationShowsBoundedCountersAndNoStatisticalGuarantee() {
@@ -148,7 +148,7 @@ class ProviderManagementPresentationTest {
             val view = present(base.copy(error = error, canRollback = true,
                 pendingVersion = 7, canRejectCandidate = true))
             assertTrue(view.summary.contains("不可确认"))
-            assertFalse(view.versions.any { it.contains("高水位：v0") || it.contains("内置 v0") })
+            assertFalse(view.versions.any { it.contains("高水位：v0") || it.contains("内置版本 0") })
             assertTrue(view.versions.any { it.contains("均不能据此确定") })
             assertTrue(view.health.single().contains("不可确认"))
             assertTrue(view.quarantine.single().contains("不能视为没有隔离记录"))

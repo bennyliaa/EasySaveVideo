@@ -306,7 +306,7 @@ class DiscoveryFilterPresentationPolicyTest {
         val demoCopy = policy.capabilityText(policy.admittedSources(listOf(demo), true).single()).joinToString()
         assertTrue(demoCopy.contains("不能据此证明真实来源能力"))
         val historyCopy = policy.nativeHistoryNotice()
-        assertTrue(historyCopy.contains("SAVED")); assertTrue(historyCopy.contains("PLAYED")); assertTrue(historyCopy.contains("UNKNOWN"))
+        assertTrue(historyCopy.contains("“已保存”")); assertTrue(historyCopy.contains("“已播放”")); assertTrue(historyCopy.contains("“未知”"))
         val unknown = ProviderDescriptor("unmapped", "1")
         assertEquals(listOf("unmapped"), policy.unknownDescriptorIds(listOf(commons, unknown), policy.admittedSources(listOf(commons, unknown), false)))
     }

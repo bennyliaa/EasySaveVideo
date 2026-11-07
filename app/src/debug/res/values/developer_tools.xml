@@ -2,7 +2,7 @@
     <string name="developer_tools_title">Developer tools (Debug)</string>
     <string name="developer_tools_show">Show developer tools</string>
     <string name="developer_tools_hide">Hide developer tools</string>
-    <string name="developer_tools_stop_cards">Stop card preview (PPT 26)</string>
+    <string name="developer_tools_stop_cards">Stop card preview</string>
     <string name="developer_tools_stop_cards_note">Visual preview only: no task, error or notice is created.</string>
     <string name="developer_tools_json_phase">Evaluation export (JSON): %1$s</string>
     <string name="developer_tools_ent_title">Development entitlement testing</string>
@@ -15,7 +15,7 @@
     <string name="developer_tools_ent_unknown">Source unknown</string>
     <string name="developer_tools_ent_actual">Actual capabilities in this stage: </string>
     <string name="developer_tools_ent_contract">Contract test platform (entitlement combinations only): </string>
-    <string name="developer_tools_vault_preview">Vault lock screen preview (PPT 19)</string>
+    <string name="developer_tools_vault_preview">Vault lock screen preview</string>
     <string name="developer_tools_vault_preview_note">Visual preview only. The vault stays disabled; this reads no media and unlocks nothing.</string>
     <string name="developer_tools_vault_preview_open">Open lock screen preview</string>
     <string name="developer_tools_vault_back">Close preview</string>

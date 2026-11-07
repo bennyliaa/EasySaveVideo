@@ -125,7 +125,7 @@ class DiscoveryPresentationResourceContractTest {
         )
         val digests = mapOf(
             "values" to "7b5cef1f5b1d2c321ca848d921740d9403a6401a77b557cde35cf44932147edd",
-            "values-zh-rCN" to "7a4565af23a7033be9a265ae3436ba81cfae161b3e86c553c0c955e6e4f2b828",
+            "values-zh-rCN" to "6fc1dccd8f4d23256983c4f988b7182953d3322a035cc7763db7f29a162a6fa7", // V7 B1e: Seen→已看, Vault→保险箱
         )
         for ((folder, digest) in digests) {
             val all = discoveryPresentationResourceStrings(folder)

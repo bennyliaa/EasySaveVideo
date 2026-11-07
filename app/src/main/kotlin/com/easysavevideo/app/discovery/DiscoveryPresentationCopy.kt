@@ -15,8 +15,8 @@ data class DiscoveryPresentationCopy(
     val sortNewest: String = "发布日期：新到旧",
     val sortShortest: String = "时长：短到长",
     val sortLongest: String = "时长：长到短",
-    val retention: String = "本地容量上限：%1\$s 个资料、%2\$s 条 Seen 别名、%3\$s 条来源进度、%4\$s 个会话检查点。按容量保留，不按天数过期；优先清理最久未在本地变更且未受保护的记录，当前已生成页面的数据受保护。记录被清理后，旧结果可能再次出现。Seen 历史与来源进度独立保存，不会因此补记展示、打开、播放或保存事件，也不会删除媒体文件或 Vault。",
-    val statistics: String = "%1\$s：%2\$s 个资料 · %3\$s 个会话检查点 · %4\$s 个 Seen 身份 · %5\$s 条 Seen 别名 · %6\$s 条来源进度",
+    val retention: String = "本地容量上限：%1\$s 个资料、%2\$s 条已看别名、%3\$s 条来源进度、%4\$s 个会话检查点。按容量保留，不按天数过期；优先清理最久未在本地变更且未受保护的记录，当前已生成页面的数据受保护。记录被清理后，旧结果可能再次出现。已看历史与来源进度独立保存，不会因此补记展示、打开、播放或保存事件，也不会删除媒体文件或保险箱。",
+    val statistics: String = "%1\$s：%2\$s 个资料 · %3\$s 个会话检查点 · %4\$s 个已看身份 · %5\$s 条已看别名 · %6\$s 条来源进度",
     val providerProgress: String = "来源 %1\$s：%2\$s%3\$s%4\$s",
     val providerNotStarted: String = "尚未查询",
     val providerRequesting: String = "正在请求",
@@ -42,9 +42,9 @@ data class DiscoveryPresentationCopy(
     val noticeStorageRecoveryUnavailable: String = "发现数据暂不可读，原始数据已保留。仍可使用浏览器地址栏。",
     val noticeControlStale: String = "查询或本地视图已变化，未执行操作。请重新打开确认。",
     val noticeControlFailed: String = "本地操作未成功，未确认任何清除或重置。请检查本地存储状态后重试。",
-    val noticeControlCurrentHistoryCleared: String = "已清除当前资料的 Seen 历史，来源进度和媒体文件保留。",
-    val noticeControlAllHistoryCleared: String = "已清除全部资料的 Seen 历史，来源进度和媒体文件保留。",
-    val noticeControlProviderProgressReset: String = "已重置所选来源在当前资料的进度，Seen 历史和其他来源进度保留。",
+    val noticeControlCurrentHistoryCleared: String = "已清除当前资料的已看历史，来源进度和媒体文件保留。",
+    val noticeControlAllHistoryCleared: String = "已清除全部资料的已看历史，来源进度和媒体文件保留。",
+    val noticeControlProviderProgressReset: String = "已重置所选来源在当前资料的进度，已看历史和其他来源进度保留。",
     val duration: String = "%1\$d:%2\$02d",
 ) {
     fun format(template: String, vararg arguments: Any): String = String.format(locale, template, *arguments)
