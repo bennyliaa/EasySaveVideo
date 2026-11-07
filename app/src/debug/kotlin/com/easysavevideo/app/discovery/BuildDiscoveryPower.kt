@@ -4,12 +4,13 @@ import com.easysavevideo.discovery.*
 
 /** Synthetic inputs are opt-in, process-local, and absent from the Release source set. */
 object BuildDiscoveryPower {
+    // Labels are shown from resources (powerScenarioLabelResource); the label field only carries the id.
     val scenarios = listOf(
-        DiscoveryPowerScenario("disconnected", "关闭模拟：使用 Android 系统信号"),
-        DiscoveryPowerScenario("normal", "模拟：正常电量、温度与非计费网络"),
-        DiscoveryPowerScenario("conserving", "模拟：低电量、温热与计费网络"),
-        DiscoveryPowerScenario("unknown", "模拟：已启用但信号未知"),
-        DiscoveryPowerScenario("paused", "模拟：临界电量、过热与离线"),
+        DiscoveryPowerScenario("disconnected", "disconnected"),
+        DiscoveryPowerScenario("normal", "normal"),
+        DiscoveryPowerScenario("conserving", "conserving"),
+        DiscoveryPowerScenario("unknown", "unknown"),
+        DiscoveryPowerScenario("paused", "paused"),
     )
     fun selection(id: String): DiscoveryPowerSelection? = when (id) {
         "disconnected" -> DiscoveryPowerSelection(null, DiscoveryPowerSignals())

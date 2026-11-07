@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- V7 验证服务设置（原为硬编码） -->
+    <string name="ver7_approved_source">已批准来源：%1$s</string>
+    <string name="ver7_consent_sources">同意本次会话按所选来源的有限策略验证候选页面</string>
+    <string name="ver7_apply_sources">应用来源选择</string>
+    <string name="ver7_configure">配置本次会话的验证服务</string>
+    <string name="ver7_disable">关闭验证并清除会话端点</string>
+    <string name="ver7_dialog_title">选择你信任且有权使用的服务</string>
+    <string name="ver7_dialog_scope">输入完整公共 HTTPS /v1/verify 地址。禁止账号、密码、查询参数、片段、IP 和本地地址。地址及同意仅保留在本次应用进程内。</string>
+    <string name="ver7_endpoint_label">HTTPS 网页验证服务端点</string>
+    <string name="ver7_dialog_disclosure">主动查找时，会把候选的完整网页地址（可能含查询参数及其中的信息）发给此端点；服务可读取该网页。不会附加你的搜索词、浏览器 Cookie 或登录凭据。请勿使用需要私密信息的地址。</string>
+    <string name="ver7_allow_javascript">允许服务在其已获准的网页上执行 JavaScript 验证</string>
+    <string name="ver7_dynamic_note">动态验证仍须由服务独立准入；本开关不授权部署、付费或绕过网站限制。配置变化会取消旧验证、使旧结果失效；不会自动查找。</string>
+    <string name="ver7_consent_send">我同意将候选完整网页地址发送给以上端点，按以上方式验证</string>
+    <string name="ver7_invalid_endpoint">地址不符合验证服务端点规则。</string>
+    <string name="ver7_cancel">取消</string>
+    <string name="ver7_enable">同意并在本次会话启用</string>
+    <!-- V7 SearXNG 配置提示 -->
+    <string name="sx7_changed_reopen">来源配置已变更或暂不可用，请关闭旧窗口后重新核对。</string>
+    <string name="sx7_unchanged">配置没有变化。</string>
+    <string name="sx7_cannot_apply">来源配置暂不能应用；已保存资料未改动。</string>
+    <string name="sx7_saved_sync_failed">配置已保存，但来源同步失败；请重新读取配置。</string>
+    <string name="sx7_saved">配置已保存。需要主动点击查找；不会自动发送查询。</string>
+    <string name="sx7_changed_unverifiable">来源配置已变更或不可核对；旧操作未覆盖它，请重新读取配置。</string>
+    <string name="sx7_write_failed">配置写入失败；原始资料已保留，来源暂不可用。</string>
+    <string name="sx7_local_unavailable">本地配置暂不可用；原始资料已保留。</string>
+    <string name="sx7_subscription_unavailable">来源配置订阅暂不可用；此页面的 SearXNG 来源停用。</string>
+    <string name="sx7_issue_endpoint">请输入公共域名的 HTTPS 搜索地址，以 /search 结尾，可含路径前缀；不可含账号、密码、查询参数、片段、端口、IP 或本地地址。</string>
+    <string name="sx7_issue_duplicate">此服务已在另一个实例配置；同一服务不能重复配置为 JSON 与 HTML 来源。</string>
+    <string name="sx7_issue_ack">请先勾选查询数据发送说明。</string>
+    <string name="sx7_issue_revision">配置版本已达上限；原始资料已保留。</string>
+    <string name="sx7_issue_unknown_slot">来源实例不存在或已删除。</string>
+    <string name="sx7_issue_instance_limit">最多配置 %1$d 个实例；请先删除不需要的实例。</string>
+    <string name="sx7_issue_id_exhausted">实例标识已达上限；原始资料已保留。</string>
+    <!-- V7 浏览器提示 -->
+    <string name="br7_private_unconfirmed">无痕保护未能确认，页面已停用。请关闭并重新打开应用后重试。</string>
+    <string name="br7_tab_limit">最多保留 12 个标签，请先关闭一个。</string>
+    <string name="br7_invalid_address">请输入有效的 http 或 https 网页地址。暂不提供搜索来源。</string>
+    <string name="br7_private_data_scope">无痕数据由独立会话管理；退出无痕会话后统一清理。</string>
+    <string name="br7_leave_private_first">请先退出无痕会话，再清理普通网页缓存。</string>
+    <string name="br7_cache_requested">普通网页缓存清理已请求。Cookie 需单独清除。</string>
+    <string name="br7_cache_failed">系统 WebView 未能清除缓存，请稍后重试。</string>
+    <string name="br7_history_too_large">标签历史过大，已仅保留当前地址。</string>
+    <string name="br7_download_not_started">网页下载未自动开始。请使用保存按钮检测并选择兼容 MP4。</string>
+    <string name="br7_webview_unavailable">系统 WebView 不可用。请检查系统 WebView，或用系统浏览器打开地址。</string>
+    <string name="br7_navigation_blocked">已阻止网页发起的外部或不安全地址跳转。</string>
+    <string name="br7_http_auth">此版本不处理 HTTP 身份验证弹窗；普通网站登录表单可在网页内使用。</string>
+    <string name="br7_private_renderer_stopped">无痕渲染进程已停止，该无痕会话正在清理。</string>
+    <string name="br7_renderer_stopped">网页渲染进程已停止，受影响页面已释放。点击重新加载可安全重建。</string>
+</resources>

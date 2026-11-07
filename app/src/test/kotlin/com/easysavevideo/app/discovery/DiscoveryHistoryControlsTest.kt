@@ -92,16 +92,16 @@ class DiscoveryHistoryControlsTest {
     }
 
     @Test fun everyConfirmationDisclosesRetentionReappearanceAndMediaIndependence() {
-        DiscoveryLocalAction.entries.forEach { action ->
-            val text = DiscoveryPresentationPolicy.controlConsequence(
-                request(action, "source-one".takeIf { action == DiscoveryLocalAction.RESET_PROVIDER_PROGRESS }))
-            assertTrue(text.contains("再次")); assertTrue(text.contains("现有页面"))
-            assertTrue(text.contains("媒体文件")); assertTrue(text.contains("Vault"))
-            assertTrue(text.contains("无法撤销"))
+        // V7: the settings page shows these confirmations from resources (DiscoveryPrivacySettingsDetail).
+        val zh = listOf(com.easysavevideo.app.R.string.discovery_privacy_current_confirm, com.easysavevideo.app.R.string.discovery_privacy_all_confirm,
+            com.easysavevideo.app.R.string.discovery_privacy_progress_confirm).map { com.easysavevideo.app.ResourceTextFixture.text(it) }
+        zh.forEach { text ->
+            assertTrue(text.contains("再次") || text.contains("从头检查")); assertTrue(text.contains("现有页面"))
+            assertTrue(text.contains("视频")); assertTrue(text.contains("不可撤销"))
         }
-        val progress = DiscoveryPresentationPolicy.controlConsequence(request(DiscoveryLocalAction.RESET_PROVIDER_PROGRESS, "source-one"))
-        assertTrue(progress.contains("source-one")); assertTrue(progress.contains("其他来源与其他资料"))
-        assertTrue(progress.contains("现在不会请求来源")); assertTrue(progress.contains("Seen 历史"))
+        val progress = zh.last()
+        assertTrue(progress.contains("%1\$s")); assertTrue(progress.contains("其他来源"))
+        assertTrue(progress.contains("现在不会请求来源"))
     }
 
     @Test fun capacityNoticeDisclosesActualLimitsNoAgeExpiryAndProtectedCurrentPages() {

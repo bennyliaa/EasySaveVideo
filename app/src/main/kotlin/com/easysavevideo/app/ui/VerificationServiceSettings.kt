@@ -58,22 +58,22 @@ fun VerificationServiceSettings(controller: VerificationConfigurationController)
             EsvText(stringResource(R.string.verification_candidate_empty_catalog), style = v.captionTextStyle)
         }
         controller.availableLocalSourceIds.sorted().forEach { id ->
-            VerificationCheckbox("已批准来源：$id", id in localIds, !controller.busy) { checked ->
+            VerificationCheckbox(stringResource(R.string.ver7_approved_source, id), id in localIds, !controller.busy) { checked ->
                 localIds = if (checked) localIds + id else localIds - id
                 localAcknowledged = false
             }
         }
         if (controller.availableLocalSourceIds.isNotEmpty()) {
-            VerificationCheckbox("同意本次会话按所选来源的有限策略验证候选页面", localAcknowledged, !controller.busy) {
+            VerificationCheckbox(stringResource(R.string.ver7_consent_sources), localAcknowledged, !controller.busy) {
                 localAcknowledged = it
             }
-            EsvButton("应用来源选择", enabled = !controller.busy && localIds != state.localSources.ids &&
+            EsvButton(stringResource(R.string.ver7_apply_sources), enabled = !controller.busy && localIds != state.localSources.ids &&
                 (localIds.isEmpty() || localAcknowledged), onClick = {
                     controller.configureLocalSources(controller.claim(), localIds, localAcknowledged)
                 })
         }
-        EsvButton("配置本次会话的验证服务", onClick = { edit = controller.claim() })
-        if (state.endpoint != null) EsvButton("关闭验证并清除会话端点", onClick = { controller.disable(controller.claim()) })
+        EsvButton(stringResource(R.string.ver7_configure), onClick = { edit = controller.claim() })
+        if (state.endpoint != null) EsvButton(stringResource(R.string.ver7_disable), onClick = { controller.disable(controller.claim()) })
     }
     edit?.let { claim -> VerificationEditor(controller, claim) { edit = null } }
 }
@@ -90,26 +90,27 @@ private fun VerificationEditor(controller: VerificationConfigurationController, 
     Dialog(onDismissRequest = dismiss) {
         Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).background(v.colors.surface, RoundedCornerShape(v.corner))
             .padding(v.spacingLarge).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-            EsvText("选择你信任且有权使用的服务", style = v.titleTextStyle)
-            EsvText("输入完整公共 HTTPS /v1/verify 地址。禁止账号、密码、查询参数、片段、IP 和本地地址。地址及同意仅保留在本次应用进程内。", style = v.captionTextStyle)
+            EsvText(stringResource(R.string.ver7_dialog_title), style = v.titleTextStyle)
+            EsvText(stringResource(R.string.ver7_dialog_scope), style = v.captionTextStyle)
+            val endpointLabel = stringResource(R.string.ver7_endpoint_label)
             BasicTextField(url, onValueChange = { if (it.length <= 2048 && it.toByteArray(Charsets.UTF_8).size <= 2048) {
                 url = it; acknowledged = false
             } }, singleLine = true, enabled = current,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
                 textStyle = v.bodyTextStyle.copy(color = v.colors.text), cursorBrush = SolidColor(v.colors.accent),
                 modifier = Modifier.fillMaxWidth().border(v.borderWidth, v.colors.border, RoundedCornerShape(v.corner))
-                    .padding(v.spacingMedium).semantics { contentDescription = "HTTPS 网页验证服务端点" })
-            EsvText("主动查找时，会把候选的完整网页地址（可能含查询参数及其中的信息）发给此端点；服务可读取该网页。不会附加你的搜索词、浏览器 Cookie 或登录凭据。请勿使用需要私密信息的地址。", style = v.captionTextStyle)
-            VerificationCheckbox("允许服务在其已获准的网页上执行 JavaScript 验证", dynamic, current) {
+                    .padding(v.spacingMedium).semantics { contentDescription = endpointLabel })
+            EsvText(stringResource(R.string.ver7_dialog_disclosure), style = v.captionTextStyle)
+            VerificationCheckbox(stringResource(R.string.ver7_allow_javascript), dynamic, current) {
                 dynamic = it; acknowledged = false
             }
-            EsvText("动态验证仍须由服务独立准入；本开关不授权部署、付费或绕过网站限制。配置变化会取消旧验证、使旧结果失效；不会自动查找。", style = v.captionTextStyle)
-            VerificationCheckbox("我同意将候选完整网页地址发送给以上端点，按以上方式验证", acknowledged, current && valid) {
+            EsvText(stringResource(R.string.ver7_dynamic_note), style = v.captionTextStyle)
+            VerificationCheckbox(stringResource(R.string.ver7_consent_send), acknowledged, current && valid) {
                 acknowledged = it
             }
-            if (url.isNotEmpty() && !valid) EsvText("地址不符合验证服务端点规则。", color = v.colors.error, style = v.captionTextStyle)
-            EsvButton("取消", onClick = dismiss)
-            EsvButton("同意并在本次会话启用", enabled = current && valid && acknowledged,
+            if (url.isNotEmpty() && !valid) EsvText(stringResource(R.string.ver7_invalid_endpoint), color = v.colors.error, style = v.captionTextStyle)
+            EsvButton(stringResource(R.string.ver7_cancel), onClick = dismiss)
+            EsvButton(stringResource(R.string.ver7_enable), enabled = current && valid && acknowledged,
                 onClick = { if (controller.enable(claim, url, dynamic, acknowledged)) dismiss() })
         }
     }

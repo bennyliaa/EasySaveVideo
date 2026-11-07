@@ -43,7 +43,7 @@ class SearxngConfigurationHub(
             // An unregistered discovery owner must never use a generation it cannot observe.
             try { fence() } catch (_: Exception) { }
             try { onState(SearxngConfigurationState(SearxngConfigurationStatus.UNAVAILABLE,
-                notice = "来源配置订阅暂不可用；此页面的 SearXNG 来源停用。")) } catch (_: Exception) { }
+                notice = com.easysavevideo.app.R.string.sx7_subscription_unavailable)) } catch (_: Exception) { }
             return AutoCloseable { }
         }
         val current = controller.state

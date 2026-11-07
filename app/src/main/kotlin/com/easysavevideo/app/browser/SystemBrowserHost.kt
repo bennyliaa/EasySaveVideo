@@ -218,7 +218,7 @@ class SystemBrowserHost(
         }
         try { fullScreenView?.visibility = View.INVISIBLE } catch (_: Exception) { }
         state = BrowserSessionState()
-        notice = BrowserNotice.Text("无痕保护未能确认，页面已停用。请关闭并重新打开应用后重试。")
+        notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_private_unconfirmed)
         if (retire && !transitioning && !retiringPrivate) exitPrivateSession()
     }
     /** Protection-path only: synchronously mute every private View without consulting grants. */
@@ -794,7 +794,7 @@ class SystemBrowserHost(
     fun newTab(userAction: Boolean = true) {
         requireMain(); if (!canAct()) return
         val owner = controller
-        if (owner.state.tabs.size >= 12) { notice = BrowserNotice.Text("最多保留 12 个标签，请先关闭一个。"); return }
+        if (owner.state.tabs.size >= 12) { notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_tab_limit); return }
         if (userAction && !touched()) return
         if (!leaveCurrentTab() || owner !== controller || !canAct()) return
         owner.openTab(UUID.randomUUID().toString(), UUID.randomUUID().toString(), incognito = privateMode)
@@ -821,7 +821,7 @@ class SystemBrowserHost(
     fun navigate(input: String) {
         requireMain(); if (!canAct()) return
         val address = BrowserInputPolicy.address(input, allowBareHost = true)
-        if (address == null) { notice = BrowserNotice.Text("请输入有效的 http 或 https 网页地址。暂不提供搜索 Provider。"); return }
+        if (address == null) { notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_invalid_address); return }
         val owner = controller
         val tab = owner.state.selectedTab ?: return
         if (!touched() || owner !== controller || owner.state.selectedTab?.context != tab.context) return
@@ -1052,7 +1052,7 @@ class SystemBrowserHost(
     fun clearCookies(feedbackCurrent: () -> Boolean = { true }, onComplete: (Boolean) -> Unit) {
         requireMain()
         if (!canAct() || privateMode) {
-            if (privateMode) notice = BrowserNotice.Text("无痕数据由独立会话管理；退出无痕会话后统一清理。")
+            if (privateMode) notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_private_data_scope)
             onComplete(false); return
         }
         val request = cookieClearFeedback.begin()
@@ -1086,7 +1086,7 @@ class SystemBrowserHost(
         requireMain()
         // Never route a private UI command to the default profile's cache or create a default View.
         if (!canAct() || privateSession != null || privateMode) {
-            if (privateSession != null || privateMode) notice = BrowserNotice.Text("请先退出无痕会话，再清理普通网页缓存。")
+            if (privateSession != null || privateMode) notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_leave_private_first)
             return BrowserCacheClearResult.FAILED
         }
         val result = requestBrowserCacheClear {
@@ -1096,9 +1096,9 @@ class SystemBrowserHost(
                 try { temporary.clearCache(true) } finally { releaseView(temporary) }
             }
         }
-        notice = BrowserNotice.Text(when (result) {
-            BrowserCacheClearResult.REQUESTED -> "普通网页缓存清理已请求。Cookie 需单独清除。"
-            BrowserCacheClearResult.FAILED -> "系统 WebView 未能清除缓存，请稍后重试。"
+        notice = BrowserNotice.Resource(when (result) {
+            BrowserCacheClearResult.REQUESTED -> com.easysavevideo.app.R.string.br7_cache_requested
+            BrowserCacheClearResult.FAILED -> com.easysavevideo.app.R.string.br7_cache_failed
         })
         return result
     }
@@ -1276,7 +1276,7 @@ class SystemBrowserHost(
         try {
             parcel.writeBundle(bundle)
             if (parcel.dataSize() <= 128 * 1024) history[entry.context.tabId] = bundle
-            else notice = BrowserNotice.Text("标签历史过大，已仅保留当前地址。")
+            else notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_history_too_large)
         } finally { parcel.recycle() }
     }
     private fun recreateEntry(ref: BrowserContextRef): Entry? {
@@ -1320,7 +1320,7 @@ class SystemBrowserHost(
             view.webViewClient = client(entry)
             view.webChromeClient = chrome(entry)
             view.setDownloadListener { _, _, _, _, _ ->
-                if (entryLive(entry) && isSelected(entry)) notice = BrowserNotice.Text("网页下载未自动开始。请使用保存按钮检测并选择兼容 MP4。")
+                if (entryLive(entry) && isSelected(entry)) notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_download_not_started)
             }
             if (foreground) view.resumeTimers()
             if (!foreground || !isSelected(entry)) view.onPause()
@@ -1333,7 +1333,7 @@ class SystemBrowserHost(
             if (session != null) blockPrivateExposure()
             else {
                 platformAvailable = false
-                notice = BrowserNotice.Text("系统 WebView 不可用。请检查系统 WebView，或用系统浏览器打开地址。")
+                notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_webview_unavailable)
                 errors.report(ErrorEnvelope(ErrorCode.WEBVIEW_UNAVAILABLE, ErrorModule.BROWSER, true, UserAction.OPEN_SYSTEM_BROWSER))
             }
             null
@@ -1445,7 +1445,7 @@ class SystemBrowserHost(
             if (view !== entry.view || !entryLive(entry)) return true
             val address = BrowserInputPolicy.address(request.url.toString())
             if (address == null) {
-                if (isSelected(entry)) notice = BrowserNotice.Text("已阻止网页发起的外部或不安全地址跳转。")
+                if (isSelected(entry)) notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_navigation_blocked)
                 return true
             }
             if (!request.isForMainFrame) return false
@@ -1600,7 +1600,7 @@ class SystemBrowserHost(
         override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String, realm: String) {
             handler.cancel()
             if (view === entry.view && entryLive(entry) && isSelected(entry))
-                notice = BrowserNotice.Text("此版本不处理 HTTP 身份验证弹窗；普通网站登录表单可在网页内使用。")
+                notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_http_auth)
         }
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             if (view !== entry.view) return true
@@ -1620,7 +1620,7 @@ class SystemBrowserHost(
             if (privateSessionAffected) exitPrivateSession()
             if (belongs && !closed) {
                 errors.report(ErrorEnvelope(ErrorCode.RENDERER_GONE, ErrorModule.BROWSER, true, UserAction.RETRY))
-                if (!privacyBlocked) notice = BrowserNotice.Text(if (entry.session != null) "无痕渲染进程已停止，该无痕会话正在清理。" else "网页渲染进程已停止，受影响页面已释放。点击重新加载可安全重建。")
+                if (!privacyBlocked) notice = BrowserNotice.Resource(if (entry.session != null) com.easysavevideo.app.R.string.br7_private_renderer_stopped else com.easysavevideo.app.R.string.br7_renderer_stopped)
                 viewRevision++; publish()
             }
             return true

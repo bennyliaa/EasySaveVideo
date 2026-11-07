@@ -28,11 +28,6 @@ data class ProviderManagementPresentation(
 )
 
 object ProviderManagementPresentationPolicy {
-    const val SELF_TEST_NOTICE = "固定自测只做离线解析结构校验，不访问网站，也不代表真实网站兼容。"
-    const val QUARANTINE_NOTICE = "结构异常隔离表示当前包与环境组合中观察到连续解析结构异常；不证明代码损坏或恶意。手动拒绝与固定自测失败会分别标明原因。"
-    const val LIMIT_NOTICE = "这些阈值是本地有界策略，没有统计健康保证。稳定版本不做长期健康监控；网络中断等不能据此判为坏包。"
-    const val RECOVERY_NOTICE = "恢复只使用仓库当前允许的候选拒绝或回滚。签名包高水位、策略版本、安全下限和累计撤销不会被清除；事务完成后仍可能停用。"
-    const val LIFECYCLE_NOTICE = "关闭页面或进入后台会撤销本次显示并请求取消；已提交的本地事务不会撤回。重开后重新读取，旧操作退出前不会开启第二个管理任务。"
 
     fun present(state: ProviderManagementState, config: ProviderManagementConfiguration,
         localEnabled: Boolean, text: ProviderCopyText = ProviderCopyText.CHINESE): ProviderManagementPresentation {

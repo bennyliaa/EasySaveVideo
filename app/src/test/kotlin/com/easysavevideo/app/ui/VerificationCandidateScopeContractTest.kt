@@ -49,7 +49,11 @@ class VerificationCandidateScopeContractTest {
         for (required in listOf("controller.configureLocalSources(controller.claim(), localIds, localAcknowledged)",
             "controller.disable(controller.claim())", "current && valid && acknowledged",
             "if (controller.enable(claim, url, dynamic, acknowledged)) dismiss()",
-            "不会附加你的搜索词、浏览器 Cookie 或登录凭据", "本开关不授权部署、付费或绕过网站限制"))
+            "R.string.ver7_dialog_disclosure", "R.string.ver7_dynamic_note"))
             assertTrue(required, source.contains(required))
+        val disclosure = com.easysavevideo.app.ResourceTextFixture.text(com.easysavevideo.app.R.string.ver7_dialog_disclosure)
+        assertTrue(disclosure.contains("不会附加你的搜索词、浏览器 Cookie 或登录凭据"))
+        assertTrue(com.easysavevideo.app.ResourceTextFixture.text(com.easysavevideo.app.R.string.ver7_dynamic_note)
+            .contains("本开关不授权部署、付费或绕过网站限制"))
     }
 }

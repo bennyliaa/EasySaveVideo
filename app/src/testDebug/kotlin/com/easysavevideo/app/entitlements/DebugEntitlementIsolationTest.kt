@@ -16,10 +16,10 @@ class DebugEntitlementIsolationTest {
         val source=FakeEntitlementSource()
         assertEquals(EntitlementSourceState.UNKNOWN,source.snapshot().sourceState)
         assertEquals(GateStatus.DENIED_ENTITLEMENT,decision(source).status)
-        source.select("免费");assertEquals(GateStatus.DENIED_ENTITLEMENT,decision(source).status)
+        source.select("free");assertEquals(GateStatus.DENIED_ENTITLEMENT,decision(source).status)
     }
     @Test fun deliberateInternalSavePresetCanAuthorizeEntitlementButNotPlatformOrPolicy() {
-        val source=FakeEntitlementSource();source.select("部分权益")
+        val source=FakeEntitlementSource();source.select("partial")
         assertEquals(GateStatus.ALLOWED,decision(source).status)
         assertEquals(GateStatus.UNAVAILABLE_PLATFORM,decision(source,capabilities=PlatformCapabilities(emptySet())).status)
         assertEquals(GateStatus.BLOCKED_POLICY,decision(source,policy=BuildFeaturePolicy(blocked=setOf(Feature.RECORD_SAVE))).status)
@@ -27,7 +27,7 @@ class DebugEntitlementIsolationTest {
     }
     @Test fun revokedExpiredAndUnknownStillRefuseRealFeatureRequests() {
         val source=FakeEntitlementSource()
-        for(preset in listOf("已撤销","已过期","来源未知")) {
+        for(preset in listOf("revoked","expired","unknown")) {
             source.select(preset);assertEquals(GateStatus.DENIED_ENTITLEMENT,decision(source).status)
         }
     }

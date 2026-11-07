@@ -28,7 +28,8 @@ data class SearxngConfigurationState(
     val status: SearxngConfigurationStatus = SearxngConfigurationStatus.NOT_LOADED,
     val config: SearxngSourceConfiguration? = null,
     val busy: Boolean = false,
-    val notice: String? = null,
+    /** A string resource id rendered in the UI language. */
+    val notice: Int? = null,
 ) {
     val loaded: Boolean get() = status != SearxngConfigurationStatus.NOT_LOADED
     val unavailable: Boolean get() = status in setOf(SearxngConfigurationStatus.MALFORMED,
@@ -117,19 +118,19 @@ class SearxngConfigurationController(
     }
 
     private fun rejectStale(): Boolean {
-        if (!closed) state = state.copy(notice = "来源配置已变更或暂不可用，请关闭旧窗口后重新核对。")
+        if (!closed) state = state.copy(notice = com.easysavevideo.app.R.string.sx7_changed_reopen)
         return false
     }
     private fun apply(claim: SearxngConfigurationClaim, edit: SearxngConfigurationEdit): Boolean {
         when (edit) {
-            SearxngConfigurationEdit.Unchanged -> { state = state.copy(notice = "配置没有变化。"); return false }
-            is SearxngConfigurationEdit.Rejected -> { state = state.copy(notice = issueText(edit.issue)); return false }
+            SearxngConfigurationEdit.Unchanged -> { state = state.copy(notice = com.easysavevideo.app.R.string.sx7_unchanged); return false }
+            is SearxngConfigurationEdit.Rejected -> { state = state.copy(notice = issueResource(edit.issue)); return false }
             is SearxngConfigurationEdit.Accepted -> {
                 val operation = ++epoch
                 invalidateClaims()
                 state = state.copy(busy = true, notice = null)
                 try { onChangeStarting() } catch (_: Exception) {
-                    state = state.copy(busy = false, notice = "来源配置暂不能应用；已保存资料未改动。")
+                    state = state.copy(busy = false, notice = com.easysavevideo.app.R.string.sx7_cannot_apply)
                     onChangeFinished(); return false
                 }
                 return enqueue(operation, {
@@ -144,14 +145,14 @@ class SearxngConfigurationController(
                             if (closed || operation != epoch) return@synchronized
                             state = when {
                                 !synchronizedRuntime -> SearxngConfigurationState(SearxngConfigurationStatus.UNAVAILABLE,
-                                    notice = "配置已保存，但来源同步失败；请重新读取配置。")
+                                    notice = com.easysavevideo.app.R.string.sx7_saved_sync_failed)
                                 result is SearxngConfigurationWrite.Committed -> SearxngConfigurationState(
-                                    SearxngConfigurationStatus.READY, result.config, notice = "配置已保存。需要主动点击查找；不会自动发送查询。")
+                                    SearxngConfigurationStatus.READY, result.config, notice = com.easysavevideo.app.R.string.sx7_saved)
                                 result is SearxngConfigurationWrite.Conflict -> SearxngConfigurationState(
                                     SearxngConfigurationStatus.UNAVAILABLE,
-                                    notice = "来源配置已变更或不可核对；旧操作未覆盖它，请重新读取配置。")
+                                    notice = com.easysavevideo.app.R.string.sx7_changed_unverifiable)
                                 else -> SearxngConfigurationState(SearxngConfigurationStatus.UNAVAILABLE,
-                                    notice = "配置写入失败；原始资料已保留，来源暂不可用。")
+                                    notice = com.easysavevideo.app.R.string.sx7_write_failed)
                             }
                             onChangeFinished()
                         }
@@ -165,7 +166,7 @@ class SearxngConfigurationController(
         io.execute(work); true
     } catch (_: Exception) {
         if (!closed && operation == epoch) state = SearxngConfigurationState(SearxngConfigurationStatus.UNAVAILABLE,
-            notice = "本地配置暂不可用；原始资料已保留。")
+            notice = com.easysavevideo.app.R.string.sx7_local_unavailable)
         if (started) onChangeFinished() else onLoaded(state)
         false
     }
@@ -188,14 +189,20 @@ class SearxngConfigurationController(
                 SearxngConfigurationRead.Malformed -> SearxngConfigurationStatus.MALFORMED
                 SearxngConfigurationRead.Unavailable -> SearxngConfigurationStatus.UNAVAILABLE
             }, value.readableConfiguration())
-        fun issueText(issue: SearxngConfigurationIssue): String = when (issue) {
-            SearxngConfigurationIssue.INVALID_ENDPOINT -> "请输入公共域名的 HTTPS 搜索地址，以 /search 结尾，可含路径前缀；不可含账号、密码、查询参数、片段、端口、IP 或本地地址。"
-            SearxngConfigurationIssue.DUPLICATE_ORIGIN -> "此服务已在另一个实例配置；同一服务不能重复配置为 JSON 与 HTML 来源。"
-            SearxngConfigurationIssue.ACKNOWLEDGEMENT_REQUIRED -> "请先勾选查询数据发送说明。"
-            SearxngConfigurationIssue.REVISION_EXHAUSTED -> "配置版本已达上限；原始资料已保留。"
-            SearxngConfigurationIssue.UNKNOWN_SLOT -> "来源实例不存在或已删除。"
-            SearxngConfigurationIssue.INSTANCE_LIMIT -> "最多配置 ${SearxngConfigurationPolicy.MAX_INSTANCES} 个实例；请先删除不需要的实例。"
-            SearxngConfigurationIssue.ID_EXHAUSTED -> "实例标识已达上限；原始资料已保留。"
+        /** INSTANCE_LIMIT takes [SearxngConfigurationPolicy.MAX_INSTANCES]; see the composable searxngIssueText. */
+        fun issueResource(issue: SearxngConfigurationIssue): Int = when (issue) {
+            SearxngConfigurationIssue.INVALID_ENDPOINT -> com.easysavevideo.app.R.string.sx7_issue_endpoint
+            SearxngConfigurationIssue.DUPLICATE_ORIGIN -> com.easysavevideo.app.R.string.sx7_issue_duplicate
+            SearxngConfigurationIssue.ACKNOWLEDGEMENT_REQUIRED -> com.easysavevideo.app.R.string.sx7_issue_ack
+            SearxngConfigurationIssue.REVISION_EXHAUSTED -> com.easysavevideo.app.R.string.sx7_issue_revision
+            SearxngConfigurationIssue.UNKNOWN_SLOT -> com.easysavevideo.app.R.string.sx7_issue_unknown_slot
+            SearxngConfigurationIssue.INSTANCE_LIMIT -> com.easysavevideo.app.R.string.sx7_issue_instance_limit
+            SearxngConfigurationIssue.ID_EXHAUSTED -> com.easysavevideo.app.R.string.sx7_issue_id_exhausted
         }
     }
 }
+
+/** Renders a configuration issue in the UI language (the instance limit carries its maximum). */
+@androidx.compose.runtime.Composable
+internal fun searxngIssueText(issue: SearxngConfigurationIssue): String = androidx.compose.ui.res.stringResource(
+    SearxngConfigurationController.issueResource(issue), SearxngConfigurationPolicy.MAX_INSTANCES)

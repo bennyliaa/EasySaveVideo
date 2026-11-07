@@ -98,7 +98,7 @@ class ProviderManagementPresentationTest {
         assertTrue(view.health.contains("确定性观察：4 / 12"))
         assertTrue(view.health.contains("总观察：6 / 20"))
         assertTrue(view.health.any { it.contains("1970-01-02T00:00:00Z") })
-        assertTrue(ProviderManagementPresentationPolicy.LIMIT_NOTICE.contains("没有统计健康保证"))
+        assertTrue(ProviderCopy.C2.chinese.contains("没有统计健康保证"))
     }
 
     @Test fun healthyPhaseDoesNotDisplayResetZeroAsOngoingFailedProbation() {
@@ -124,14 +124,14 @@ class ProviderManagementPresentationTest {
         assertTrue(view.quarantine.any { it.contains("固定离线自测未通过") })
         assertTrue(view.quarantine.any { it.contains("本地显式拒绝候选") })
         assertFalse((view.versions + view.quarantine).joinToString().contains(secret))
-        assertTrue(ProviderManagementPresentationPolicy.QUARANTINE_NOTICE.contains("不证明代码损坏或恶意"))
+        assertTrue(ProviderCopy.C1.chinese.contains("不证明代码损坏或恶意"))
     }
 
     @Test fun fixedSelfTestAndLifecycleLimitsAreExplicit() {
-        assertTrue(ProviderManagementPresentationPolicy.SELF_TEST_NOTICE.contains("离线解析结构校验"))
-        assertTrue(ProviderManagementPresentationPolicy.SELF_TEST_NOTICE.contains("不代表真实网站兼容"))
-        assertTrue(ProviderManagementPresentationPolicy.LIFECYCLE_NOTICE.contains("已提交的本地事务不会撤回"))
-        assertTrue(ProviderManagementPresentationPolicy.RECOVERY_NOTICE.contains("累计撤销不会被清除"))
+        assertTrue(ProviderCopy.C0.chinese.contains("离线解析结构校验"))
+        assertTrue(ProviderCopy.C0.chinese.contains("不代表真实网站兼容"))
+        assertTrue(ProviderCopy.C4.chinese.contains("已提交的本地事务不会撤回"))
+        assertTrue(ProviderCopy.C3.chinese.contains("累计撤销不会被清除"))
     }
 
     @Test fun allTechnicalErrorsHaveSafeUserText() {

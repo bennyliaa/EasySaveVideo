@@ -3,6 +3,8 @@ package com.easysavevideo.app.entitlements
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.*
+import androidx.compose.ui.res.stringResource
+import com.easysavevideo.app.R
 import com.easysavevideo.app.theme.*
 import com.easysavevideo.core.domain.FeatureGate
 import com.easysavevideo.core.model.*
@@ -18,13 +20,13 @@ class FakeEntitlementSource : EntitlementSource, StoreAdapter {
     fun select(preset: String) {
         val now = System.currentTimeMillis()
         val grants = when (preset) {
-            "部分权益" -> mapping.entitlementsFor("development.save")
-            "全部权益", "已撤销", "已过期" -> mapping.entitlementsFor("development.all")
+            "partial" -> mapping.entitlementsFor("development.save")
+            "all", "revoked", "expired" -> mapping.entitlementsFor("development.all")
             else -> emptySet()
         }
-        val state = when (preset) { "已撤销" -> GrantState.REVOKED; "已过期" -> GrantState.EXPIRED; else -> GrantState.ACTIVE }
+        val state = when (preset) { "revoked" -> GrantState.REVOKED; "expired" -> GrantState.EXPIRED; else -> GrantState.ACTIVE }
         current = EntitlementSnapshot(current.revision + 1, grants.map { EntitlementGrant(it, state) }, now,
-            sourceState = if (preset == "来源未知") EntitlementSourceState.UNKNOWN else EntitlementSourceState.VALIDATED)
+            sourceState = if (preset == "unknown") EntitlementSourceState.UNKNOWN else EntitlementSourceState.VALIDATED)
     }
     override fun snapshot() = current
     override fun refresh(operation: OperationContext): EntitlementSnapshot = if (operation.stopReason(System.currentTimeMillis()) == null) current else EntitlementSnapshot(sourceState = EntitlementSourceState.UNAVAILABLE)
@@ -37,21 +39,27 @@ object BuildEntitlements {
 }
 @Composable fun DevelopmentEntitlementPanel(canAct: () -> Boolean = { true }) {
     val visuals = LocalEsvVisuals.current
-    var selected by remember { mutableStateOf("来源未知") }
+    var selected by remember { mutableStateOf("unknown") }
     val snapshot = remember(selected) { BuildEntitlements.source.snapshot() }
     Column(verticalArrangement = Arrangement.spacedBy(visuals.spacingSmall)) {
-        EsvText("开发权益测试", style = visuals.titleTextStyle)
-        EsvText("仅 Debug 有此面板。模拟权益不启动保存、录制或支付。", style = visuals.captionTextStyle)
-        listOf("免费", "部分权益", "全部权益", "已撤销", "已过期", "来源未知").forEach { preset ->
-            EsvButton(if (selected == preset) "✓ $preset" else preset, onClick = { if (canAct()) { BuildEntitlements.source.select(preset); selected = preset } })
+        EsvText(stringResource(R.string.developer_tools_ent_title), style = visuals.titleTextStyle)
+        EsvText(stringResource(R.string.developer_tools_ent_note), style = visuals.captionTextStyle)
+        DEVELOPMENT_PRESETS.forEach { (preset, label) ->
+            EsvButton(if (selected == preset) "✓ " + stringResource(label) else stringResource(label), onClick = { if (canAct()) { BuildEntitlements.source.select(preset); selected = preset } })
         }
         val gate = FeatureGate()
         val actual = PlatformCapabilities(setOf(Feature.BROWSER, Feature.DIRECT_SAVE, Feature.STREAM_SAVE, Feature.RECORD_SAVE, Feature.SEGMENT_RECORDING))
-        EsvText("本阶段实际能力：" + Feature.entries.joinToString("；") { feature ->
+        EsvText(stringResource(R.string.developer_tools_ent_actual) + Feature.entries.joinToString("; ") { feature ->
             "$feature=${gate.evaluate(FeatureRequest(feature), snapshot, actual, BuildFeaturePolicy(), System.currentTimeMillis()).status}"
         }, style = visuals.captionTextStyle)
-        EsvText("契约测试平台（仅测试权益组合）：" + listOf(Feature.STREAM_SAVE, Feature.RECORD_SAVE, Feature.REGION_RECORDING, Feature.VIDEO_CROP).joinToString("；") { feature ->
+        EsvText(stringResource(R.string.developer_tools_ent_contract) + listOf(Feature.STREAM_SAVE, Feature.RECORD_SAVE, Feature.REGION_RECORDING, Feature.VIDEO_CROP).joinToString("; ") { feature ->
             "$feature=${gate.evaluate(FeatureRequest(feature), snapshot, PlatformCapabilities(Feature.entries.toSet()), BuildFeaturePolicy(), System.currentTimeMillis()).status}"
         }, style = visuals.captionTextStyle)
     }
 }
+
+/** Debug-only simulation presets: a stable id and its paired debug label resource. */
+private val DEVELOPMENT_PRESETS = listOf(
+    "free" to R.string.developer_tools_ent_free, "partial" to R.string.developer_tools_ent_partial,
+    "all" to R.string.developer_tools_ent_all, "revoked" to R.string.developer_tools_ent_revoked,
+    "expired" to R.string.developer_tools_ent_expired, "unknown" to R.string.developer_tools_ent_unknown)

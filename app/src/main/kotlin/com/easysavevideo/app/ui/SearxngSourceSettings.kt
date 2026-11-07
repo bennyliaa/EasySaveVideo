@@ -95,7 +95,7 @@ fun SearxngSourceSettings(controller: SearxngConfigurationController, modifier: 
             SearxngConfigurationStatus.CLOSED -> EsvText(stringResource(R.string.searxng_settings_closed), style = v.captionTextStyle)
             else -> if (state.busy) EsvText(stringResource(R.string.searxng_settings_saving), style = v.captionTextStyle)
         }
-        state.notice?.let { EsvText(it, style = v.captionTextStyle) }
+        state.notice?.let { EsvText(stringResource(it), style = v.captionTextStyle) }
         state.config?.let { config ->
             EsvText(stringResource(R.string.searxng_settings_count, config.slots.size, SearxngConfigurationPolicy.MAX_INSTANCES), style = v.bodyTextStyle)
             if (config.slots.isEmpty()) EsvText(stringResource(R.string.searxng_settings_empty), style = v.captionTextStyle)
@@ -221,7 +221,7 @@ private fun SearxngEndpointEditor(controller: SearxngConfigurationController, cl
             if (validation is SearxngConfigurationEdit.Rejected &&
                 (!needsAcknowledgement || validation.issue != com.easysavevideo.app.discovery.SearxngConfigurationIssue.ACKNOWLEDGEMENT_REQUIRED))
                 EsvText(if (validation.issue == com.easysavevideo.app.discovery.SearxngConfigurationIssue.DUPLICATE_ORIGIN)
-                    stringResource(R.string.searxng_settings_duplicate_origin) else SearxngConfigurationController.issueText(validation.issue), style = v.captionTextStyle, color = v.colors.error)
+                    stringResource(R.string.searxng_settings_duplicate_origin) else com.easysavevideo.app.discovery.searxngIssueText(validation.issue), style = v.captionTextStyle, color = v.colors.error)
             if (!current) EsvText(stringResource(R.string.searxng_settings_stale), style = v.captionTextStyle, color = v.colors.error)
             EsvButton(stringResource(R.string.searxng_settings_cancel), onClick = onDismiss)
             EsvButton(stringResource(R.string.searxng_settings_save), enabled = current && formatChosen && validation is SearxngConfigurationEdit.Accepted,

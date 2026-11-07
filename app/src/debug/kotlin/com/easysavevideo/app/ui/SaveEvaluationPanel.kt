@@ -41,7 +41,7 @@ import com.easysavevideo.app.theme.*
             EsvButton(stringResource(R.string.evaluation_export), onClick = { exportRefused = !onExport(value) }, enabled = !exportState.busy)
         }
         if (exportRefused) EsvText(stringResource(R.string.evaluation_export_refused))
-        EsvText("JSON: ${exportState.phase}")
+        EsvText(stringResource(R.string.developer_tools_json_phase, exportState.phase.toString()))
         if (exportState.busy) EsvButton(stringResource(R.string.diagnostics_cancel), onClick = onCancelExport)
         if (exportState.releaseUnconfirmed) EsvText(stringResource(R.string.diagnostics_release_unconfirmed))
     }

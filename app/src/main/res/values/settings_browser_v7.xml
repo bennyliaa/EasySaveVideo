@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- V7 verification service settings (were hardcoded) -->
+    <string name="ver7_approved_source">Approved source: %1$s</string>
+    <string name="ver7_consent_sources">I agree to verify candidate pages for this session with the limited policy of the selected sources</string>
+    <string name="ver7_apply_sources">Apply source selection</string>
+    <string name="ver7_configure">Configure this session\'s verification service</string>
+    <string name="ver7_disable">Turn off verification and clear the session endpoint</string>
+    <string name="ver7_dialog_title">Choose a service you trust and are allowed to use</string>
+    <string name="ver7_dialog_scope">Enter a full public HTTPS /v1/verify address. Accounts, passwords, query parameters, fragments, IPs and local addresses are not allowed. The address and your consent are kept only for this app process.</string>
+    <string name="ver7_endpoint_label">HTTPS web page verification service endpoint</string>
+    <string name="ver7_dialog_disclosure">When you search, the candidate\'s full web address (which may include query parameters and the information in them) is sent to this endpoint, and the service may read that page. Your search terms, browser cookies and sign-in credentials are never attached. Do not use addresses that need private information.</string>
+    <string name="ver7_allow_javascript">Allow the service to run JavaScript verification on pages it is approved for</string>
+    <string name="ver7_dynamic_note">Dynamic verification still needs the service\'s own admission; this switch does not authorize deployment, payment or bypassing site restrictions. Changing the configuration cancels old verification and invalidates old results; nothing is searched automatically.</string>
+    <string name="ver7_consent_send">I agree to send candidate full web addresses to the endpoint above for verification as described</string>
+    <string name="ver7_invalid_endpoint">This address does not meet the verification service endpoint rules.</string>
+    <string name="ver7_cancel">Cancel</string>
+    <string name="ver7_enable">Agree and enable for this session</string>
+    <!-- V7 SearXNG configuration notices -->
+    <string name="sx7_changed_reopen">The source configuration changed or is unavailable. Close the old window and check again.</string>
+    <string name="sx7_unchanged">Nothing changed in the configuration.</string>
+    <string name="sx7_cannot_apply">The source configuration cannot be applied right now; saved data is unchanged.</string>
+    <string name="sx7_saved_sync_failed">The configuration was saved, but syncing the source failed. Read the configuration again.</string>
+    <string name="sx7_saved">Configuration saved. Searching needs an explicit tap; no query is sent automatically.</string>
+    <string name="sx7_changed_unverifiable">The source configuration changed or cannot be checked; the old operation did not overwrite it. Read the configuration again.</string>
+    <string name="sx7_write_failed">Writing the configuration failed; the original data is kept and the source is unavailable for now.</string>
+    <string name="sx7_local_unavailable">Local configuration is unavailable right now; the original data is kept.</string>
+    <string name="sx7_subscription_unavailable">The source configuration subscription is unavailable, so SearXNG sources on this page are turned off.</string>
+    <string name="sx7_issue_endpoint">Enter a public-domain HTTPS search address ending in /search, optionally with a path prefix. Accounts, passwords, query parameters, fragments, ports, IPs and local addresses are not allowed.</string>
+    <string name="sx7_issue_duplicate">This service is already configured in another instance; the same service cannot be configured as both a JSON and an HTML source.</string>
+    <string name="sx7_issue_ack">Tick the query data disclosure first.</string>
+    <string name="sx7_issue_revision">The configuration revision limit is reached; the original data is kept.</string>
+    <string name="sx7_issue_unknown_slot">The source instance does not exist or was deleted.</string>
+    <string name="sx7_issue_instance_limit">At most %1$d instances can be configured. Delete ones you do not need first.</string>
+    <string name="sx7_issue_id_exhausted">The instance identifier limit is reached; the original data is kept.</string>
+    <!-- V7 browser notices -->
+    <string name="br7_private_unconfirmed">Private browsing protection could not be confirmed, so the page was disabled. Close and reopen the app, then try again.</string>
+    <string name="br7_tab_limit">At most 12 tabs are kept. Close one first.</string>
+    <string name="br7_invalid_address">Enter a valid http or https web address. Search providers are not offered here yet.</string>
+    <string name="br7_private_data_scope">Private browsing data is managed by its own session and cleaned up together when you leave it.</string>
+    <string name="br7_leave_private_first">Leave the private session first, then clear the ordinary web cache.</string>
+    <string name="br7_cache_requested">Clearing the ordinary web cache was requested. Cookies are cleared separately.</string>
+    <string name="br7_cache_failed">The system WebView could not clear its cache. Try again later.</string>
+    <string name="br7_history_too_large">Tab history was too large; only the current address was kept.</string>
+    <string name="br7_download_not_started">The page download did not start automatically. Use the save button to detect and choose a compatible MP4.</string>
+    <string name="br7_webview_unavailable">The system WebView is unavailable. Check the system WebView, or open the address in the system browser.</string>
+    <string name="br7_navigation_blocked">An external or unsafe navigation started by the page was blocked.</string>
+    <string name="br7_http_auth">This version does not handle HTTP authentication prompts; ordinary site sign-in forms work inside the page.</string>
+    <string name="br7_private_renderer_stopped">The private renderer process stopped; this private session is being cleaned up.</string>
+    <string name="br7_renderer_stopped">The page renderer process stopped and the affected page was released. Tap reload to rebuild it safely.</string>
+</resources>

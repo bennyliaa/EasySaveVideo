@@ -74,21 +74,6 @@ object DiscoveryPresentationPolicy {
         return if (committed) DiscoveryControlOutcome.COMMITTED else DiscoveryControlOutcome.FAILED
     }
 
-    fun controlTitle(request: DiscoveryControlRequest): String = when (request.action) {
-        DiscoveryLocalAction.CLEAR_CURRENT_HISTORY -> "清除当前资料的 Seen 历史？"
-        DiscoveryLocalAction.CLEAR_ALL_HISTORY -> "清除全部资料的 Seen 历史？"
-        DiscoveryLocalAction.RESET_PROVIDER_PROGRESS -> "重置来源 ${request.providerId} 的进度？"
-    }
-
-    fun controlConsequence(request: DiscoveryControlRequest): String = when (request.action) {
-        DiscoveryLocalAction.CLEAR_CURRENT_HISTORY ->
-            "仅清除打开此确认时，当前关键词、筛选和语言资料的展示、打开、播放、保存事件记录。之后可能再次看到旧结果。来源进度、现有页面、媒体文件和 Vault 保留。此操作无法撤销。"
-        DiscoveryLocalAction.CLEAR_ALL_HISTORY ->
-            "清除本地全部关键词、筛选和语言资料的展示、打开、播放、保存事件记录。之后可能再次看到旧结果。所有来源进度、现有页面、媒体文件和 Vault 保留。此操作无法撤销。"
-        DiscoveryLocalAction.RESET_PROVIDER_PROGRESS ->
-            "仅重置打开此确认时，当前资料中来源 ${request.providerId} 的续页和结束记录。下次主动请求将从头检查，旧结果可能再次出现。Seen 历史、其他来源与其他资料的进度、现有页面、媒体文件和 Vault 保留。现在不会请求来源。此操作无法撤销。"
-    }
-
     fun controlOutcomeNotice(action: DiscoveryLocalAction, outcome: DiscoveryControlOutcome): DiscoveryNotice = when (outcome) {
         DiscoveryControlOutcome.STALE -> DiscoveryNotice.CONTROL_STALE
         DiscoveryControlOutcome.FAILED -> DiscoveryNotice.CONTROL_FAILED

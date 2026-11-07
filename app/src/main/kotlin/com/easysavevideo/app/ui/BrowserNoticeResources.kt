@@ -11,6 +11,7 @@ import com.easysavevideo.app.browser.BrowserPermissionKind
 @Composable
 internal fun browserNoticeText(notice: BrowserNotice): String = when (notice) {
     is BrowserNotice.Text -> notice.value
+    is BrowserNotice.Resource -> stringResource(notice.resource)
     is BrowserNotice.CookieClear -> stringResource(browserCookieClearResource(notice.result))
     is BrowserNotice.PermissionDenied -> stringResource(browserPermissionDeniedResource(notice.kind),
         notice.origin ?: stringResource(R.string.browser_permission_unknown_origin))

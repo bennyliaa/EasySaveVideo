@@ -15,9 +15,10 @@ private class DemoVideoProvider : VideoSearchProvider {
         val offset = request.progress?.cursor?.toIntOrNull() ?: 0
         val end = minOf(offset + 25, 160)
         return ProviderPage(results = (offset until end).map { index ->
-            RawVideoResult("https://example.invalid/esv-demo/$index", true, "演示数据 · 视频卡片 ${index + 1}",
-                "本地合成来源", "local-demo", "demo-$index", durationMs = if (index % 5 == 0) null else (index + 1L) * 10_000,
-                description = "仅测试分页与导航，不是真实视频，也没有发出搜索网络请求。")
+            // Synthetic result content is language-neutral (brand + number), not UI copy.
+            RawVideoResult("https://example.invalid/esv-demo/$index", true, "EasySaveVideo · " + (index + 1).toString().padStart(3, '0'),
+                "EasySaveVideo", "local-demo", "demo-$index", durationMs = if (index % 5 == 0) null else (index + 1L) * 10_000,
+                description = null)
         }, nextCursor = if (end < 160) end.toString() else null, exhausted = end >= 160)
     }
 }
