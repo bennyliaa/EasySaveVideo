@@ -7,7 +7,6 @@
     <string name="lib5_search_close">Close search</string>
     <string name="lib5_more">More options</string>
     <string name="lib5_select">Select</string>
-    <string name="lib5_vault">Private vault</string>
     <string name="lib5_location_root">Library root</string>
     <string name="lib5_location_folder">Folder: %1$s</string>
     <string name="lib5_location_loading">Loading folder…</string>
@@ -104,15 +103,4 @@
     <string name="lib5_xs_list_previous">Previous records</string>
     <string name="lib5_xs_list_next">Next records</string>
     <string name="lib5_xs_list_close">Close list</string>
-    <!-- Vault lock visual (Vault stays disabled) -->
-    <string name="lib5_vault_title">Private vault</string>
-    <string name="lib5_vault_free">Always free</string>
-    <string name="lib5_vault_heading">Encrypted storage for videos and thumbnails</string>
-    <string name="lib5_vault_sub">Only you can open this content.</string>
-    <string name="lib5_vault_biometric">Unlock with biometrics</string>
-    <string name="lib5_vault_pin">Use PIN or password</string>
-    <string name="lib5_vault_autolock">Locks as soon as you leave</string>
-    <string name="lib5_vault_autolock_sub">An extra layer of protection for your private moments.</string>
-    <string name="lib5_vault_not_open">The vault is not open in this version. Nothing is encrypted or protected yet, and these buttons do not unlock anything.</string>
-    <string name="lib5_vault_back">Back to library</string>
 </resources>

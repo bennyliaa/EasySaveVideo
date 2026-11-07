@@ -10,7 +10,7 @@
 | 18 | 批量删除：对当前页的精确快照做一次明确确认（列出每个名称），再逐项走现有的单项确认删除接口；每项单独报告结果（已删除 / 待清理 / 已变化未删除 / 已不可用 / 无法确认 / 未开始）；待清理项沿用现有清理轮询，不提前宣称完成 | `library/LibraryBatchDelete.kt`、`AndroidLibraryRuntime.requestDeleteBatch / confirmDeleteBatch` |
 | 20 | 详情（手机为对话框，平板为右侧面板）：预览区（点击播放）、名称 + 重命名、文件信息；“管理”：重命名、移动到文件夹、移入私密空间（Vault 停用时置灰并注明暂未开放）、编辑视频；“导出与分享”：导出到相册 / 保存到文件 / 系统分享，下方固定提示“导出会另建普通副本，原视频保留不变”；删除放在最后 | `LibraryScreen.kt DetailContent` |
 | 20 | 导出：详情里的三个入口只打开导出确认框并预选目标，确认框说明该目标的风险后才“确认导出”，也可“选择其他方式”；导出仍由原有 `AndroidExportRuntime` 完成，媒体库原件不动 | `library/LibraryExportDialog.kt`、`MainActivity.kt` |
-| 19 | 保险箱锁定画面（只做视觉）：从媒体库“更多 → 私密保险箱”进入；组件不接收任何目录、标题、缩略图或 Vault 状态，因此不可能泄露内容；两个解锁按钮置灰，并写明“此版本尚未开放保险箱，没有任何内容被加密或保护”。`AndroidVaultRuntimeEntry.ENABLED` 仍为 `false`，真实 Vault 代码未改动 | `LibraryV5Parts.kt VaultLockedVisual` |
+| 19 | 保险箱锁定画面（只做视觉，manager 决定方案 B）：预览只在 debug 源集，入口在“发现 → 开发者工具 → 保险箱锁定画面预览”；release 只有空桩，不编译画面和字符串，也不显示入口。画面不接收任何参数和媒体数据，被锁内容用中性占位；两个解锁按钮置灰，并写明“保险箱尚未开放，没有加密保护”（中英各一份，debug 资源）。release 媒体库保留原来置灰的“Vault unavailable”。`AndroidVaultRuntimeEntry.ENABLED` 仍为 `false`，真实 Vault 代码未改动 | `src/debug/.../library/VaultLockedPreview.kt`、`src/release/.../VaultLockedPreview.kt` |
 
 英文界面残留中文：媒体库页面、详情、导出确认框、改名与删除对话框的文案全部改为 `values/` 与 `values-zh-rCN/` 成对资源（`library_v5.xml`）。媒体库运行时提示（保存、移动、删除、错误等）改为 `RuntimeMessageCopy` 有限键，按应用语言渲染（`runtime_messages.xml`），中文文案与原来一致。
 
@@ -31,7 +31,8 @@
 
 - 分段录制在本轮设备上合成失败两次（会话 3 次尝试，均为 `INVALID_REQUEST`）：jdb 定位在 `EditPlanner.plan` 第 25 行，请求的片段结束时间大于探测到的片段文件时长。属于录制片段时长与文件时长的对齐问题，在 V5 改动范围之外（命名只在发布时生效）；失败时片段保留、提示正确，没有假成功。因此“分段成片命名为 Video”与“分段成功后先显示最终状态”只有单测，未能在设备上看到成功的分段成片。
 - 导出运行时（`AndroidExportRuntime`）自身的结果提示与预览页仍是中文，属于 V7 范围。
-- 最近任务缩略图会显示保险箱锁定画面本身（不含任何标题或缩略图）；普通媒体库页面本来就不加 FLAG_SECURE，未改动。
+- 最近任务里显示的是锁定预览画面本身：只有中性占位，没有标题或缩略图。普通媒体库页面本来就不加 FLAG_SECURE，未改动。
+- 在最近任务界面里按返回键时出现过一次系统 ANR（“Application does not have a focused window”，输入分发超时）；当时主线程空闲在消息循环里，没有被阻塞，重新打开应用后一切正常。属于这台 2 GB 模拟器在应用切换时的焦点问题。
 - 已有媒体库条目的名称不迁移（之前的分段成片仍叫 `Edit <id>`）。
 
 ## 未改动

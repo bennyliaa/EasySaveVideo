@@ -22,7 +22,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.easysavevideo.app.R
 import com.easysavevideo.app.theme.*
@@ -238,47 +237,3 @@ internal fun LibraryCopyNotice(text: String) {
     }
 }
 
-/**
- * PPT 19 vault lock visual. It is static by construction: it takes no catalog, title, thumbnail or
- * vault state, so it cannot leak private content. Vault stays disabled; the unlock buttons are
- * disabled and the page says plainly that nothing is encrypted yet.
- */
-@Composable
-internal fun VaultLockedVisual(onBack: () -> Unit, modifier: Modifier = Modifier) {
-    val v = LocalEsvVisuals.current
-    Column(modifier.fillMaxWidth().padding(v.spacingMedium), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            LibraryIconAction(EsvGlyphs.chevronStart, stringResource(R.string.lib5_vault_back), onBack)
-            LibraryAlignedText(stringResource(R.string.lib5_vault_title), style = v.titleTextStyle, textAlignCenter = true,
-                modifier = Modifier.weight(1f).semantics { heading() })
-            Spacer(Modifier.size(48.dp))
-        }
-        Spacer(Modifier.height(v.spacingLarge))
-        Box(Modifier.size(112.dp).background(v.colors.accent.copy(alpha = .12f), CircleShape), contentAlignment = Alignment.Center) {
-            Icon(EsvGlyphs.lock, null, Modifier.size(48.dp), tint = v.colors.accent)
-        }
-        EsvText(stringResource(R.string.lib5_vault_free), style = v.captionTextStyle, color = v.colors.onAccent,
-            modifier = Modifier.background(v.colors.accent, RoundedCornerShape(v.buttonCorner)).padding(horizontal = v.spacingMedium, vertical = v.spacingExtraSmall))
-        LibraryAlignedText(stringResource(R.string.lib5_vault_heading), style = v.sectionTextStyle, textAlignCenter = true)
-        LibraryAlignedText(stringResource(R.string.lib5_vault_sub), style = v.captionTextStyle, color = v.colors.muted, textAlignCenter = true)
-        Column(Modifier.widthIn(max = 420.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-            LibraryActionRow(EsvGlyphs.fingerprint, stringResource(R.string.lib5_vault_biometric), {}, enabled = false)
-            LibraryActionRow(EsvGlyphs.lock, stringResource(R.string.lib5_vault_pin), {}, enabled = false)
-            LibraryAlignedText(stringResource(R.string.lib5_vault_not_open), style = v.captionTextStyle, color = v.colors.error,
-                textAlignCenter = true, modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite })
-        }
-        Spacer(Modifier.height(v.spacingLarge))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-            Icon(EsvGlyphs.lock, null, Modifier.size(18.dp), tint = v.colors.text)
-            EsvText(stringResource(R.string.lib5_vault_autolock), style = v.bodyTextStyle)
-        }
-        LibraryAlignedText(stringResource(R.string.lib5_vault_autolock_sub), style = v.captionTextStyle, color = v.colors.muted, textAlignCenter = true)
-    }
-}
-
-@Composable
-private fun LibraryAlignedText(text: String, style: androidx.compose.ui.text.TextStyle, textAlignCenter: Boolean, modifier: Modifier = Modifier,
-    color: androidx.compose.ui.graphics.Color = LocalEsvVisuals.current.colors.text) {
-    Text(text, modifier = modifier, style = style.copy(color = color, textAlign = if (textAlignCenter) TextAlign.Center else TextAlign.Start))
-}

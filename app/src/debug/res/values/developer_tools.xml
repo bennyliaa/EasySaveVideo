@@ -4,4 +4,16 @@
     <string name="developer_tools_hide">Hide developer tools</string>
     <string name="developer_tools_stop_cards">Stop card preview (PPT 26)</string>
     <string name="developer_tools_stop_cards_note">Visual preview only: no task, error or notice is created.</string>
+    <string name="developer_tools_vault_preview">Vault lock screen preview (PPT 19)</string>
+    <string name="developer_tools_vault_preview_note">Visual preview only. The vault stays disabled; this reads no media and unlocks nothing.</string>
+    <string name="developer_tools_vault_preview_open">Open lock screen preview</string>
+    <string name="developer_tools_vault_back">Close preview</string>
+    <string name="developer_tools_vault_title">Private vault</string>
+    <string name="developer_tools_vault_free">Always free</string>
+    <string name="developer_tools_vault_heading">Encrypted storage for videos and thumbnails</string>
+    <string name="developer_tools_vault_sub">Only you can open this content.</string>
+    <string name="developer_tools_vault_biometric">Unlock with biometrics</string>
+    <string name="developer_tools_vault_pin">Use PIN or password</string>
+    <string name="developer_tools_vault_not_open">The vault is not open yet and has no encryption protection.</string>
+    <string name="developer_tools_vault_autolock">Locks as soon as you leave</string>
 </resources>

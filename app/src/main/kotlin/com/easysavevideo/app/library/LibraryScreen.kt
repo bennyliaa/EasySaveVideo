@@ -81,8 +81,6 @@ fun LibraryScreen(
     var grid by rememberSaveable { mutableStateOf(true) }
     var foldersTab by rememberSaveable { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
-    // PPT 19 lock visual: static, never fed catalog data; Vault itself stays disabled.
-    var vaultVisual by rememberSaveable { mutableStateOf(false) }
     var thumbnailsRequested by remember(thumbnails) { mutableStateOf(false) }
     var multi by remember { mutableStateOf(LibraryMultiSelection.inactive()) }
     val currentMulti = multi.reconcile(state.items)
@@ -131,7 +129,6 @@ fun LibraryScreen(
         }
     }
     fun handleBack() {
-        if (vaultVisual) { vaultVisual = false; return }
         if (state.batchDeletion != null) { runtime.cancelDeleteBatch(); return }
         dispatchLibraryBack(runtime.state, multi.active,
             cancelDelete = runtime::cancelDelete, cancelEditor = runtime::cancelEditor,
@@ -140,11 +137,7 @@ fun LibraryScreen(
     }
     BackHandler { handleBack() }
     EsvBackdrop(Modifier.fillMaxSize()) {
-        if (vaultVisual) {
-            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
-                VaultLockedVisual(onBack = { vaultVisual = false }, modifier = Modifier.widthIn(max = 640.dp))
-            }
-        } else BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             val layout = libraryPanelLayout(maxWidth.value, maxHeight.value, LocalDensity.current.fontScale, v.spacingMedium.value)
             val expanded = layout.expanded
             val thumbnailEnabled = libraryThumbnailAdmission(thumbnailsRequested, state.foreground, state.ready,
@@ -172,8 +165,6 @@ fun LibraryScreen(
                     LibraryMenuItem(stringResource(if (thumbnailsRequested) R.string.lib5_thumbnails_stop else R.string.lib5_thumbnails_load),
                         { dismiss(); thumbnailsRequested = !thumbnailsRequested }, enabled = interactive && state.move == null && thumbnails != null,
                         icon = EsvGlyphs.image)
-                    LibraryMenuItem(stringResource(R.string.lib5_vault), { dismiss(); multi = LibraryMultiSelection.inactive(); runtime.dismissSelection(); vaultVisual = true },
-                        enabled = state.move == null && state.editor == null && state.deletion == null && !state.busy, icon = EsvGlyphs.lock)
                 }
                 if (searchOpen && state.move == null) Column(Modifier.padding(horizontal = v.spacingSmall)) {
                     LibraryField(state.query.text, runtime::search, stringResource(R.string.flow_library_search), enabled = state.foreground && !state.busy)
@@ -193,6 +184,8 @@ fun LibraryScreen(
                     item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
                         Column(verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
                             LibraryLocationRow(state, interactive, onUp = runtime::up, onRoot = { runtime.enterFolder(null) })
+                            // Unchanged release entry: Vault stays disabled (plan V5: the entry stays closed).
+                            EsvButton(stringResource(R.string.flow_libraryscreen_2), onClick = runtime::unavailableVault, enabled = false)
                             if (thumbnailAdmissionFenced) EsvText(stringResource(R.string.flow_libraryscreen_6), style = v.captionTextStyle, color = v.colors.error)
                             else if (thumbnailsRequested && state.foreground && !thumbnailAdmissionReady) EsvText(stringResource(R.string.flow_libraryscreen_7), style = v.captionTextStyle, color = v.colors.muted)
                             if (thumbnails == null) EsvText(stringResource(R.string.thumbnail_module_unavailable), style = v.captionTextStyle, color = v.colors.muted)

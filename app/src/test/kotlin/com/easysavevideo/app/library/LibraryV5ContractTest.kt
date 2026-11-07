@@ -115,16 +115,41 @@ class LibraryV5ContractTest {
         assertTrue(activity.contains("preferred = libraryExportPreferred)"))
     }
 
-    @Test fun vaultLockVisualIsStaticAndVaultStaysDisabled() {
+    @Test fun vaultLockPreviewExistsOnlyInDebugAndIsStatic() {
         assertFalse(com.easysavevideo.app.vault.AndroidVaultRuntimeEntry.ENABLED)
-        val parts = source("library/LibraryV5Parts.kt")
-        val visual = parts.substringAfter("internal fun VaultLockedVisual(").substringBefore("private fun LibraryAlignedText(")
+        val srcRoot = root.parentFile
+        val debug = File(srcRoot, "debug/kotlin/com/easysavevideo/app/library/VaultLockedPreview.kt").readText()
+        val release = File(srcRoot, "release/kotlin/com/easysavevideo/app/library/VaultLockedPreview.kt").readText()
+        // Release: an empty stub, no visual, strings or entry anywhere in the release source set.
+        assertTrue(release.contains("@Composable internal fun VaultLockedPreviewEntry() { }"))
+        File(srcRoot, "release").walkTopDown().filter { it.isFile }.forEach { file ->
+            val text = file.readText()
+            for (marker in listOf("VaultLockedVisual", "developer_tools_vault", "lib5_vault")) assertFalse("${file.name}: $marker", text.contains(marker))
+        }
+        // Main: no visual and no vault preview strings; the only hook is the developer-tools stub call.
+        File(root, "kotlin").walkTopDown().filter { it.isFile }.forEach { assertFalse(it.name, it.readText().contains("VaultLockedVisual")) }
+        for (locale in listOf("values", "values-zh-rCN"))
+            File(root, "res/$locale").listFiles().orEmpty().forEach { assertFalse(it.name, it.readText().contains("developer_tools_vault") || it.readText().contains("lib5_vault")) }
+        val activity = source("MainActivity.kt")
+        val tools = activity.substringAfter("evaluationControls = { com.easysavevideo.app.ui.DeveloperToolsEntry {").substringBefore("} },")
+        assertTrue(tools.contains("com.easysavevideo.app.library.VaultLockedPreviewEntry()"))
+        assertEquals(1, Regex("VaultLockedPreviewEntry\\(").findAll(activity).count())
+        // The existing release library entry stays a disabled "Vault unavailable" button.
+        assertTrue(source("library/LibraryScreen.kt").contains(
+            "EsvButton(stringResource(R.string.flow_libraryscreen_2), onClick = runtime::unavailableVault, enabled = false)"))
+        // Debug visual: takes no input, reads no media, both unlock rows disabled, paired strings.
+        val visual = debug.substringAfter("private fun VaultLockedVisual(").substringBefore("private fun LockedPlaceholderTile(")
         assertTrue(visual.startsWith("onBack: () -> Unit, modifier: Modifier = Modifier)"))
-        for (forbidden in listOf("MediaItem", "displayName", "Thumbnail", "runtime", "Vault" + "Host", "state."))
-            assertFalse(forbidden, visual.contains(forbidden))
+        assertTrue(debug.contains("internal fun VaultLockedPreviewEntry() {"))
+        for (forbidden in listOf("MediaItem", "displayName", "LibraryThumbnail", "runtime", "Vault" + "Host", "Vault" + "Runtime", "state."))
+            assertFalse(forbidden, debug.lines().filterNot { it.startsWith("import ") }.any { it.contains(forbidden) })
         assertEquals("Both unlock rows are disabled", 2, Regex("\\{\\}, enabled = false\\)").findAll(visual).count())
-        val screen = source("library/LibraryScreen.kt")
-        assertTrue(screen.contains("VaultLockedVisual(onBack = { vaultVisual = false }"))
+        val en = File(srcRoot, "debug/res/values/developer_tools.xml").readText()
+        val zh = File(srcRoot, "debug/res/values-zh-rCN/developer_tools.xml").readText()
+        assertTrue(en.contains(">The vault is not open yet and has no encryption protection.<"))
+        assertTrue(zh.contains(">保险箱尚未开放，没有加密保护。<"))
+        val keys = Regex("name=\"(developer_tools_vault[a-z_]*)\"")
+        assertEquals(keys.findAll(en).map { it.groupValues[1] }.toList(), keys.findAll(zh).map { it.groupValues[1] }.toList())
     }
 
     @Test fun detailAndLibraryCopyComeFromPairedResourcesWithoutHardcodedChinese() {

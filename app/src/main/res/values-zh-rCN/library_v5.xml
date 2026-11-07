@@ -7,7 +7,6 @@
     <string name="lib5_search_close">关闭搜索</string>
     <string name="lib5_more">更多选项</string>
     <string name="lib5_select">选择</string>
-    <string name="lib5_vault">私密保险箱</string>
     <string name="lib5_location_root">媒体库根目录</string>
     <string name="lib5_location_folder">文件夹：%1$s</string>
     <string name="lib5_location_loading">正在读取文件夹…</string>
@@ -101,15 +100,4 @@
     <string name="lib5_xs_list_previous">上一页记录</string>
     <string name="lib5_xs_list_next">下一页记录</string>
     <string name="lib5_xs_list_close">关闭列表</string>
-    <!-- 保险箱锁定画面（Vault 仍停用） -->
-    <string name="lib5_vault_title">私密保险箱</string>
-    <string name="lib5_vault_free">永久免费</string>
-    <string name="lib5_vault_heading">视频与缩略图加密保存</string>
-    <string name="lib5_vault_sub">只有你可以访问这些内容</string>
-    <string name="lib5_vault_biometric">使用生物识别解锁</string>
-    <string name="lib5_vault_pin">使用 PIN / 密码</string>
-    <string name="lib5_vault_autolock">离开后立即锁定</string>
-    <string name="lib5_vault_autolock_sub">为你的隐私时刻，提供多一重保护</string>
-    <string name="lib5_vault_not_open">此版本尚未开放保险箱。目前没有任何内容被加密或保护，这些按钮不会解锁任何内容。</string>
-    <string name="lib5_vault_back">返回媒体库</string>
 </resources>

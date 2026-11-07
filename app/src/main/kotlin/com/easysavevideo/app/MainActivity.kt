@@ -992,6 +992,7 @@ class MainActivity : ComponentActivity() {
                         onCancelExport = { evaluationExport?.export?.reportChanged() })
                         if (BuildConfig.DEBUG) com.easysavevideo.app.ui.CommonsStageDiagnosticsPanel(discovery)
                         com.easysavevideo.app.save.SaveStopCardPreview()
+                        com.easysavevideo.app.library.VaultLockedPreviewEntry()
                     } },
                     onEvaluateCandidate = if (!BuildConfig.DEBUG) null else { target, candidate, lifecycle ->
                         val sourceCurrent = { isForeground && activeDestination == EsvDestination.DISCOVER && !isDestroyed && !isFinishing &&

@@ -4,4 +4,16 @@
     <string name="developer_tools_hide">收起开发者工具</string>
     <string name="developer_tools_stop_cards">停止卡片预览（PPT 26）</string>
     <string name="developer_tools_stop_cards_note">仅视觉预览：不创建任务、错误或提示。</string>
+    <string name="developer_tools_vault_preview">保险箱锁定画面预览（PPT 19）</string>
+    <string name="developer_tools_vault_preview_note">仅视觉预览。保险箱仍停用；不读取任何媒体，也不会解锁任何内容。</string>
+    <string name="developer_tools_vault_preview_open">打开锁定画面预览</string>
+    <string name="developer_tools_vault_back">关闭预览</string>
+    <string name="developer_tools_vault_title">私密保险箱</string>
+    <string name="developer_tools_vault_free">永久免费</string>
+    <string name="developer_tools_vault_heading">视频与缩略图加密保存</string>
+    <string name="developer_tools_vault_sub">只有你可以访问这些内容</string>
+    <string name="developer_tools_vault_biometric">使用生物识别解锁</string>
+    <string name="developer_tools_vault_pin">使用 PIN / 密码</string>
+    <string name="developer_tools_vault_not_open">保险箱尚未开放，没有加密保护。</string>
+    <string name="developer_tools_vault_autolock">离开后立即锁定</string>
 </resources>
