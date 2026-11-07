@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="ui_settings_discovery">Discovery</string>
-    <string name="settings_discovery_scope">Uses the same preferences as the Discovery filters. Columns adapt to available space. Changing page size or repeat policy keeps the current materialized page and revises subsequent pages; this does not submit a new keyword search.</string>
+    <string name="settings_discovery_scope">Uses the same preferences as the Discovery filters. Columns adapt to available space. Changing page size or repeat policy keeps the results already shown; pages loaded afterwards use the new setting. No new search is made.</string>
     <string name="settings_discovery_wait">Wait for settings to load before editing discovery preferences.</string>
     <string name="settings_discovery_columns">Preferred columns: %1$d (1–6)</string>
     <string name="settings_discovery_columns_less">One fewer column</string>

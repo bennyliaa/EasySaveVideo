@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- V7 B4：发现参数改为分段与下拉控件，取值范围不变 -->
-    <string name="disc7_columns_segment">%1$d 列</string>
+    <plurals name="disc7_columns_segment">
+        <item quantity="other">%1$d 列</item>
+    </plurals>
     <string name="disc7_pagesize_change">更改每页结果数，当前为 %1$d</string>
     <string name="disc7_pagesize_value">每页 %1$d 条</string>
     <string name="disc7_repeat_change">更改重复策略，当前为%1$s</string>

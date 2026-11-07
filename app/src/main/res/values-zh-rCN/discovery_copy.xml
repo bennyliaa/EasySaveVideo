@@ -19,7 +19,7 @@
     <string name="discovery_copy_17">未知日期或时长排后；优先新内容策略先分已展示与未展示。来源顺序不代表统一相关度分数。</string>
     <string name="discovery_copy_18">每页 %1$s；手机 %2$s 列，平板随宽度增加。</string>
     <string name="discovery_copy_19">省电：并发 1</string>
-    <string name="discovery_copy_20">平衡：并发 2</string>
+    <string name="discovery_copy_20">均衡：并发 2</string>
     <string name="discovery_copy_21">积极：并发最多 3</string>
     <string name="discovery_copy_22">来源：%1$s</string>
     <string name="discovery_copy_23">开</string>

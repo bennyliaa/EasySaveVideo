@@ -58,6 +58,15 @@ class ResourceLanguageScanTest {
         assertTrue(found.joinToString(), found.isEmpty())
     }
 
+    @Test fun oneWordPerOptionAndNoInternalPagingJargon() {
+        // V7 B5 (manager): the Balanced intensity is "均衡" everywhere; "materialized" paging jargon is not user copy.
+        val zh = listOf("main", "debug").flatMap { texts(File(app, "$it/res/values-zh-rCN")) }
+        assertTrue(zh.filter { it.second.contains("平衡") || it.second.contains("物化") }.joinToString { it.first }, zh.none { it.second.contains("平衡") || it.second.contains("物化") })
+        assertTrue(zh.single { it.first == "discovery_copy.xml:discovery_copy_20" }.second.startsWith("均衡"))
+        val en = texts(File(app, "main/res/values")).single { it.first == "settings_discovery.xml:settings_discovery_scope" }.second
+        assertFalse(en.contains("materialized")); assertTrue(en.contains("already shown"))
+    }
+
     @Test fun translatedProductTermsDoNotReturnToChineseResources() {
         val banned = Regex("\\b(Vault|Seen|LKG|Direct|Stream|Token|ESV|PPT|M6-[AB])\\b|App(?=[\\u4e00-\\u9fff])|(?<![A-Za-z])v%\\d|(?<![A-Za-z])ID(?![.A-Za-z])")
         val found = listOf("main", "debug").flatMap { texts(File(app, "$it/res/values-zh-rCN")) }

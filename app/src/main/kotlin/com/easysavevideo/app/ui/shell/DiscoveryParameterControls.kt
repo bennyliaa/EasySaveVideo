@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -50,7 +51,7 @@ internal fun DiscoveryColumnsSegmented(columns: Int, enabled: Boolean, onSelect:
     val choices = DISCOVERY_COLUMN_CHOICES.toList()
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         choices.forEachIndexed { index, value ->
-            val description = stringResource(R.string.disc7_columns_segment, value)
+            val description = pluralStringResource(R.plurals.disc7_columns_segment, value, value)
             SegmentedButton(selected = columns == value, onClick = { onSelect(value) }, enabled = enabled,
                 shape = SegmentedButtonDefaults.itemShape(index, choices.size), colors = segmentColors(),
                 icon = {}, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = description }) {

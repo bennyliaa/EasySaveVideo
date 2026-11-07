@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- V7 B4: discovery parameter controls (segmented and dropdown); value ranges unchanged -->
-    <string name="disc7_columns_segment">%1$d columns</string>
+    <plurals name="disc7_columns_segment">
+        <item quantity="one">%1$d column</item>
+        <item quantity="other">%1$d columns</item>
+    </plurals>
     <string name="disc7_pagesize_change">Change results per page, currently %1$d</string>
     <string name="disc7_pagesize_value">%1$d per page</string>
     <string name="disc7_repeat_change">Change repeat policy, currently %1$s</string>
