@@ -2,11 +2,15 @@ package com.easysavevideo.save.network
 
 import com.easysavevideo.save.SaveError
 import com.easysavevideo.save.SaveFailure
+import okhttp3.Authenticator
+import okhttp3.CookieJar
+import okhttp3.Protocol
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.Socket
 import java.net.SocketAddress
 import java.net.URI
@@ -17,170 +21,169 @@ import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLSocketFactory
 
-/** No real DNS/socket calls: this verifies route identity and system-TLS delegation separately. */
+/**
+ * No real DNS/socket calls. Plan A: the factory returns a cookie-isolated OkHttp adapter bound to the
+ * supplied route; DNS, raw sockets and the actual-peer TLS check all go through that same route.
+ */
 class SystemHttpsConnectionFactoryNetworkTest {
     private val uri = URI("https://selected.example.invalid/video")
+    private val host = "selected.example.invalid"
 
-    @Test fun suppliedRouteOpensConnectionResolvesAndCreatesSocketWhileTlsAndHostnameStaySystemOwned() {
+    @Test fun suppliedRouteIsCapturedWithoutOpeningAnyPlatformConnection() {
         val network = Network()
-        val tls = network.connection.sslSocketFactory
-        val verifier = network.connection.hostnameVerifier
-        val connection = SystemHttpsConnectionFactory().open(uri, 1234, network) as HttpsURLConnection
-        assertSame(network.connection, connection)
-        assertSame(verifier, connection.hostnameVerifier)
-        assertNotSame(tls, connection.sslSocketFactory)
-        assertArrayEquals(tls.defaultCipherSuites, connection.sslSocketFactory.defaultCipherSuites)
-        val socket = connection.sslSocketFactory.createSocket("selected.example.invalid", 443)
-        assertSame(network.socket, socket)
-        assertEquals(listOf(uri), network.opens)
-        assertEquals(listOf("selected.example.invalid"), network.lookups)
-        assertEquals(1, network.socketRequests)
-        assertEquals(1234, network.socket.connectTimeout)
-        assertEquals(network.publicPeer, (network.socket.endpoint as InetSocketAddress).address)
-        assertEquals("selected.example.invalid", network.tls.host)
-        assertEquals(1, network.tls.calls)
-        assertEquals(0, network.connection.disconnects)
-    }
-
-    @Test fun disallowedRoutePerformsZeroOpeningDnsOrSocketWork() {
-        val network = Network().also { it.allowed = false }
-        fails(SaveError.WIFI_REQUIRED) { SystemHttpsConnectionFactory().open(uri, 10, network) }
+        val connection = SystemHttpsConnectionFactory().open(uri, 1234, network)
+        assertTrue(connection is OkHttpsURLConnection)
+        assertTrue(connection is CookieIsolatedConnection)
+        assertEquals(uri.toURL(), connection.url)
+        assertFalse(connection.instanceFollowRedirects)
+        assertFalse(connection.useCaches)
+        // Lazy like HttpURLConnection: nothing is opened, resolved or connected by open().
         assertTrue(network.opens.isEmpty())
         assertTrue(network.lookups.isEmpty())
         assertEquals(0, network.socketRequests)
     }
 
-    @Test fun bindingRejectedAfterOpeningIsDisconnectedBeforeReturning() {
-        val network = Network().also { it.afterOpen = { it.allowed = false } }
-        fails(SaveError.WIFI_REQUIRED) { SystemHttpsConnectionFactory().open(uri, 10, network) }
-        assertEquals(1, network.connection.disconnects)
-        assertSame(network.tls, network.connection.sslSocketFactory)
+    @Test fun routeBoundClientHasNoCookiesCacheRedirectsProxyOrAuthentication() {
+        val client = saveTransportClient(Network(), 1234, 5678)
+        assertSame(CookieJar.NO_COOKIES, client.cookieJar)
+        assertNull(client.cache)
+        assertFalse(client.followRedirects)
+        assertFalse(client.followSslRedirects)
+        assertFalse(client.retryOnConnectionFailure)
+        assertEquals(Proxy.NO_PROXY, client.proxy)
+        assertSame(Authenticator.NONE, client.authenticator)
+        assertSame(Authenticator.NONE, client.proxyAuthenticator)
+        assertEquals(listOf(Protocol.HTTP_1_1), client.protocols)
+        assertTrue(client.interceptors.isEmpty())
+        assertTrue(client.networkInterceptors.isEmpty())
+        assertEquals(1234, client.connectTimeoutMillis)
+        assertEquals(5678, client.readTimeoutMillis)
+        assertEquals(0, client.callTimeoutMillis)
+        assertTrue(client.sslSocketFactory is PublicPeerTlsSocketFactory)
+        assertTrue(client.dns is BoundPublicDns)
+        assertTrue(client.socketFactory is BoundSocketFactory)
+        assertEquals(0, client.connectionPool.connectionCount())
     }
 
-    @Test fun failedDisconnectAfterOpeningReturnsRecoveryInsteadOfNetworkWait() {
-        val network = Network().also {
-            it.afterOpen = { it.allowed = false }
-            it.connection.failDisconnect = true
-        }
-        fails(SaveError.RECOVERY_REQUIRED) { SystemHttpsConnectionFactory().open(uri, 10, network) }
+    @Test fun suppliedRouteResolvesAndCreatesSocketsForTheClient() {
+        val network = Network()
+        val client = saveTransportClient(network, 1234, 1234)
+        assertEquals(listOf(network.publicPeer), client.dns.lookup(host))
+        assertSame(network.socket, client.socketFactory.createSocket())
+        assertEquals(listOf(host), network.lookups)
+        assertEquals(1, network.socketRequests)
+        assertTrue(network.opens.isEmpty())
+    }
+
+    @Test fun disallowedRoutePerformsZeroOpeningDnsOrSocketWork() {
+        val network = Network().also { it.allowed = false }
+        fails(SaveError.WIFI_REQUIRED) { SystemHttpsConnectionFactory().open(uri, 10, network) }
+        val client = saveTransportClient(network, 10, 10)
+        fails(SaveError.WIFI_REQUIRED) { client.dns.lookup(host) }
+        fails(SaveError.WIFI_REQUIRED) { client.socketFactory.createSocket() }
+        assertTrue(network.opens.isEmpty())
+        assertTrue(network.lookups.isEmpty())
+        assertEquals(0, network.socketRequests)
+    }
+
+    @Test fun invalidTargetsAreRejectedBeforeAnyRouteWork() {
+        val network = Network()
+        for (target in listOf("http://selected.example.invalid/", "https://127.0.0.1/", "https://localhost/v"))
+            fails(SaveError.POLICY_BLOCKED) { SystemHttpsConnectionFactory().open(URI(target), 10, network) }
+        assertTrue(network.lookups.isEmpty())
     }
 
     @Test fun noDnsFallbackAfterBoundResolverFails() {
         val network = Network().also { it.resolveFailure = IOException("synthetic-private-detail") }
-        val connection = SystemHttpsConnectionFactory().open(uri, 10, network) as HttpsURLConnection
-        try { connection.sslSocketFactory.createSocket("selected.example.invalid", 443); fail() }
-        catch (_: IOException) { }
+        try { BoundPublicDns(network).lookup(host); fail() } catch (_: IOException) { }
         assertEquals(1, network.lookups.size)
         assertEquals(0, network.socketRequests)
-        assertEquals(0, network.tls.calls)
     }
 
     @Test fun policyChangeAfterDnsRejectsBeforeSocketCreation() {
         val network = Network().also { it.afterResolve = { it.allowed = false } }
-        val connection = SystemHttpsConnectionFactory().open(uri, 10, network) as HttpsURLConnection
-        fails(SaveError.WIFI_REQUIRED) { connection.sslSocketFactory.createSocket("selected.example.invalid", 443) }
+        fails(SaveError.WIFI_REQUIRED) { BoundPublicDns(network).lookup(host) }
         assertEquals(0, network.socketRequests)
-        assertEquals(0, network.tls.calls)
+    }
+
+    @Test fun boundPrivateOrEmptyDnsFailsBeforeSocketCreation() {
+        for (answers in listOf(arrayOf(InetAddress.getByAddress(byteArrayOf(10, 0, 0, 1))),
+            arrayOf(network8(), InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))), emptyArray())) {
+            val network = Network().also { it.dnsAddresses = answers }
+            fails(SaveError.POLICY_BLOCKED) { BoundPublicDns(network).lookup(host) }
+            assertEquals(0, network.socketRequests)
+        }
     }
 
     @Test fun policyChangeAfterSocketCreationClosesBeforeTcpConnect() {
         val network = Network().also { it.afterSocket = { it.allowed = false } }
-        val connection = SystemHttpsConnectionFactory().open(uri, 10, network) as HttpsURLConnection
-        fails(SaveError.WIFI_REQUIRED) { connection.sslSocketFactory.createSocket("selected.example.invalid", 443) }
+        fails(SaveError.WIFI_REQUIRED) { BoundSocketFactory(network).createSocket() }
         assertTrue(network.socket.closed)
         assertEquals(0, network.socket.connects)
-        assertEquals(0, network.tls.calls)
     }
 
-    @Test fun policyChangeAfterTcpConnectClosesBeforeTls() {
-        val network = Network().also { it.socket.afterConnect = { it.allowed = false } }
-        val connection = SystemHttpsConnectionFactory().open(uri, 10, network) as HttpsURLConnection
-        fails(SaveError.WIFI_REQUIRED) { connection.sslSocketFactory.createSocket("selected.example.invalid", 443) }
-        assertTrue(network.socket.closed)
-        assertEquals(0, network.tls.calls)
+    @Test fun failedRawSocketCloseIsNeverSuppressedByWifiFailure() {
+        val network = Network().also { it.afterSocket = { it.allowed = false }; it.socket.failClose = true }
+        fails(SaveError.RESOURCE_RELEASE_UNCONFIRMED) { BoundSocketFactory(network).createSocket() }
+    }
+
+    @Test fun preconnectedSocketOverloadsFailClosed() {
+        val factory = BoundSocketFactory(Network())
+        fails(SaveError.POLICY_BLOCKED) { factory.createSocket(host, 443) }
+        fails(SaveError.POLICY_BLOCKED) { factory.createSocket(network8(), 443) }
+    }
+
+    // The actual-peer TLS layer is unchanged; OkHttp calls its layered createSocket(socket, host, ...) form.
+    @Test fun layeredSocketChecksActualPeerAndDelegatesToSystemTlsWithOriginalHost() {
+        val network = Network()
+        val tls = PublicPeerTlsSocketFactory(network.tls, 1234, network)
+        assertSame(network.socket, tls.createSocket(network.socket, host, 443, true))
+        assertEquals(host, network.tls.host)
+        assertEquals(1, network.tls.calls)
+        assertArrayEquals(network.tls.defaultCipherSuites, tls.defaultCipherSuites)
     }
 
     @Test fun boundDnsApprovalStillCannotBypassActualPrivatePeerCheck() {
         val network = Network().also { it.socket.actualPeer = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)) }
-        val connection = SystemHttpsConnectionFactory().open(uri, 10, network) as HttpsURLConnection
-        fails(SaveError.POLICY_BLOCKED) { connection.sslSocketFactory.createSocket("selected.example.invalid", 443) }
+        fails(SaveError.POLICY_BLOCKED) {
+            PublicPeerTlsSocketFactory(network.tls, 10, network).createSocket(network.socket, host, 443, true)
+        }
         assertTrue(network.socket.closed)
         assertEquals(0, network.tls.calls)
-    }
-
-    @Test fun boundPrivateDnsFailsBeforeSocketCreation() {
-        val network = Network().also { it.dnsAddresses = arrayOf(InetAddress.getByAddress(byteArrayOf(10, 0, 0, 1))) }
-        val connection = SystemHttpsConnectionFactory().open(uri, 10, network) as HttpsURLConnection
-        fails(SaveError.POLICY_BLOCKED) { connection.sslSocketFactory.createSocket("selected.example.invalid", 443) }
-        assertEquals(0, network.socketRequests)
     }
 
     @Test fun layeredPlatformSocketIsClosedWhenRouteChangesBeforeTls() {
         val network = Network()
-        val connection = SystemHttpsConnectionFactory().open(uri, 10, network) as HttpsURLConnection
+        val tls = PublicPeerTlsSocketFactory(network.tls, 10, network)
         network.allowed = false
-        fails(SaveError.WIFI_REQUIRED) {
-            connection.sslSocketFactory.createSocket(network.socket, "selected.example.invalid", 443, true)
-        }
+        fails(SaveError.WIFI_REQUIRED) { tls.createSocket(network.socket, host, 443, true) }
         assertTrue(network.socket.closed)
-        assertEquals(0, network.tls.calls)
-    }
-
-    @Test fun failedRawSocketCloseIsNeverSuppressedByWifiFailure() {
-        val network = Network().also {
-            it.afterSocket = { it.allowed = false }
-            it.socket.failClose = true
-        }
-        val connection = SystemHttpsConnectionFactory().open(uri, 10, network) as HttpsURLConnection
-        fails(SaveError.RESOURCE_RELEASE_UNCONFIRMED) { connection.sslSocketFactory.createSocket("selected.example.invalid", 443) }
         assertEquals(0, network.tls.calls)
     }
 
     @Test fun failedLayeredSocketCloseIsNeverSuppressedByWifiFailure() {
         val network = Network().also { it.socket.failClose = true }
-        val connection = SystemHttpsConnectionFactory().open(uri, 10, network) as HttpsURLConnection
+        val tls = PublicPeerTlsSocketFactory(network.tls, 10, network)
         network.allowed = false
-        fails(SaveError.RESOURCE_RELEASE_UNCONFIRMED) {
-            connection.sslSocketFactory.createSocket(network.socket, "selected.example.invalid", 443, true)
-        }
+        fails(SaveError.RESOURCE_RELEASE_UNCONFIRMED) { tls.createSocket(network.socket, host, 443, true) }
     }
 
-    @Test fun sslSetupLinkageFailureClosesOpenedConnectionAndSanitizes() {
-        val network = Network().also { it.connection.failTlsSetup = true }
-        fails(SaveError.UNKNOWN_TECHNICAL_ERROR) { SystemHttpsConnectionFactory().open(uri, 10, network) }
-        assertEquals(1, network.connection.disconnects)
-    }
-
-    @Test fun sslSetupAndDisconnectLinkageFailureRequiresRecovery() {
-        val network = Network().also {
-            it.connection.failTlsSetup = true
-            it.connection.disconnectLinkage = true
+    @Test fun layeredTlsLinkageFailuresCloseOwnedSocket() {
+        val network = Network().also { it.tls.failLinkage = true }
+        fails(SaveError.UNKNOWN_TECHNICAL_ERROR) {
+            PublicPeerTlsSocketFactory(network.tls, 10, network).createSocket(network.socket, host, 443, true)
         }
-        fails(SaveError.RECOVERY_REQUIRED) { SystemHttpsConnectionFactory().open(uri, 10, network) }
-    }
-
-    @Test fun rawAndLayeredTlsLinkageFailuresCloseOwnedSocket() {
-        for (layered in listOf(false, true)) {
-            val network = Network().also { it.tls.failLinkage = true }
-            val connection = SystemHttpsConnectionFactory().open(uri, 10, network) as HttpsURLConnection
-            fails(SaveError.UNKNOWN_TECHNICAL_ERROR) {
-                if (layered) connection.sslSocketFactory.createSocket(network.socket, "selected.example.invalid", 443, true)
-                else connection.sslSocketFactory.createSocket("selected.example.invalid", 443)
-            }
-            assertTrue(network.socket.closed)
-        }
+        assertTrue(network.socket.closed)
     }
 
     @Test fun tlsLinkageWithSocketCloseLinkageAlwaysReportsReleaseUnconfirmed() {
-        for (layered in listOf(false, true)) {
-            val network = Network().also { it.tls.failLinkage = true; it.socket.closeLinkage = true }
-            val connection = SystemHttpsConnectionFactory().open(uri, 10, network) as HttpsURLConnection
-            fails(SaveError.RESOURCE_RELEASE_UNCONFIRMED) {
-                if (layered) connection.sslSocketFactory.createSocket(network.socket, "selected.example.invalid", 443, true)
-                else connection.sslSocketFactory.createSocket("selected.example.invalid", 443)
-            }
+        val network = Network().also { it.tls.failLinkage = true; it.socket.closeLinkage = true }
+        fails(SaveError.RESOURCE_RELEASE_UNCONFIRMED) {
+            PublicPeerTlsSocketFactory(network.tls, 10, network).createSocket(network.socket, host, 443, true)
         }
     }
+
+    private fun network8() = InetAddress.getByAddress(byteArrayOf(8, 8, 8, 8))
 
     private class Network : TransferNetworkBinding {
         val publicPeer = InetAddress.getByAddress(byteArrayOf(8, 8, 8, 8))

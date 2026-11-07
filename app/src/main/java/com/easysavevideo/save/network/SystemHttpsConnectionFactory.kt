@@ -2,7 +2,6 @@ package com.easysavevideo.save.network
 
 import com.easysavevideo.save.SaveError
 import com.easysavevideo.save.SaveFailure
-import java.net.CookieHandler
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -20,7 +19,12 @@ fun interface DirectConnectionFactory {
         open(uri, connectTimeoutMillis)
 }
 
-/** Default system trust/hostname validation are retained. No user certificates or TLS bypass exists here. */
+/**
+ * Default system trust/hostname validation are retained. No user certificates or TLS bypass exists here.
+ * Plan A: every save request runs over a route-bound OkHttp call (saveTransportClient) that has no
+ * CookieJar, cache, redirect follow, proxy or authenticator, so a process-global java.net.CookieHandler
+ * (for example one installed by MediaPlayer's HTTP service) is never read or written.
+ */
 class SystemHttpsConnectionFactory : DirectConnectionFactory {
     override fun open(uri: URI, connectTimeoutMillis: Int): HttpURLConnection =
         open(uri, connectTimeoutMillis, UnrestrictedTransferNetworkBinding)
@@ -28,34 +32,12 @@ class SystemHttpsConnectionFactory : DirectConnectionFactory {
     override fun open(uri: URI, connectTimeoutMillis: Int, network: TransferNetworkBinding): HttpURLConnection {
         network.requireApproved()
         HttpsRequestPolicy.validate(uri)
-        // URLConnection otherwise consults the process-global CookieHandler behind our explicit headers.
-        // Never install, replace or temporarily disable a global handler, which would race other requests.
-        if (CookieHandler.getDefault() != null) throw SaveFailure(SaveError.POLICY_BLOCKED)
         network.requireApproved()
-        val opened = network.openConnection(uri)
-        val connection = opened as? HttpsURLConnection
-        if (connection == null) {
-            if (opened is HttpURLConnection) closeRejected(opened)
-            throw SaveFailure(SaveError.POLICY_BLOCKED)
+        val url = try { uri.toURL() } catch (_: Exception) { throw SaveFailure(SaveError.POLICY_BLOCKED) }
+        // Nothing is resolved or connected until the transfer reads the response; the route is captured now.
+        return OkHttpsURLConnection(url) { connectTimeout, readTimeout ->
+            saveTransportClient(network, connectTimeout.takeIf { it > 0 } ?: connectTimeoutMillis, readTimeout)
         }
-        try {
-            network.requireApproved()
-            connection.sslSocketFactory = PublicPeerTlsSocketFactory(connection.sslSocketFactory, connectTimeoutMillis, network)
-            network.requireApproved()
-            return connection
-        } catch (failure: Exception) {
-            closeRejected(connection)
-            throw failure
-        } catch (_: LinkageError) {
-            closeRejected(connection)
-            throw SaveFailure(SaveError.UNKNOWN_TECHNICAL_ERROR)
-        }
-    }
-
-    private fun closeRejected(connection: HttpURLConnection) {
-        try { connection.disconnect() }
-        catch (_: Exception) { throw SaveFailure(SaveError.RECOVERY_REQUIRED) }
-        catch (_: LinkageError) { throw SaveFailure(SaveError.RECOVERY_REQUIRED) }
     }
 }
 
