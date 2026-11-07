@@ -871,6 +871,22 @@ class LibraryRuntimeTest {
         h.runtime.close()
     }
 
+    @Test fun v51DismissClearsFinishedBatchMoveResultsButNotAnActiveMove() {
+        val h=Harness();val a=media("a");val b=media("b");h.repo.media[a.itemId]=a;h.repo.media[b.itemId]=b
+        h.repo.folderRecords["target"]=LibraryFolder("target",1,null,"target");h.start()
+        assertTrue(h.runtime.startMoveBatch(listOf(a.readRef(),b.readRef())))
+        h.drain()
+        // While choosing a destination the item names belong to the move panel and stay.
+        h.runtime.dismissNotice()
+        assertEquals(listOf("a","b"),h.runtime.state.batchMoveNames)
+        h.runtime.enterFolder("target");h.drain();h.runtime.confirmMove();h.drain()
+        assertEquals(2,h.runtime.state.batchMoveResults.size); assertNotNull(h.runtime.state.notice)
+        h.runtime.dismissNotice()
+        assertNull(h.runtime.state.notice)
+        assertTrue(h.runtime.state.batchMoveResults.isEmpty()); assertTrue(h.runtime.state.batchMoveNames.isEmpty())
+        h.runtime.close()
+    }
+
     @Test fun batchAdmissionRejectsStaleDuplicateLoadingAndBackground() {
         val h=Harness();val a=media("a");h.repo.media[a.itemId]=a
         h.runtime.setForeground(true);assertFalse(h.runtime.startMoveBatch(listOf(a.readRef())));h.drain()

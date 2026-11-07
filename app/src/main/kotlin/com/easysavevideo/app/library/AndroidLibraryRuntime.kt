@@ -492,7 +492,12 @@ class AndroidLibraryRuntime internal constructor(
 
     fun dismissBatchDeleteResults() { ui.requireCurrentThread(); state = state.copy(batchDeleteResults = emptyList(), batchDeleteNames = emptyList()) }
 
-    fun dismissNotice() { ui.requireCurrentThread(); state = state.copy(notice = null) }
+    /** Dismiss also clears the finished batch-move per-item results shown with the summary. */
+    fun dismissNotice() {
+        ui.requireCurrentThread()
+        state = if (state.move == null) state.copy(notice = null, batchMoveResults = emptyList(), batchMoveNames = emptyList())
+            else state.copy(notice = null)
+    }
     fun unavailableVault() { ui.requireCurrentThread(); state = state.copy(notice = text.get(RuntimeMessageCopy.LIBRARY_VAULT_UNAVAILABLE)) }
     fun unavailableExport() { ui.requireCurrentThread(); state = state.copy(notice = text.get(RuntimeMessageCopy.LIBRARY_EXPORT_UNAVAILABLE)) }
 
