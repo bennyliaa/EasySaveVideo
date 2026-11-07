@@ -1,5 +1,7 @@
 package com.easysavevideo.app.ui
 
+import com.easysavevideo.app.ui.shell.EsvWindowLocale
+import androidx.compose.ui.window.Dialog
 import com.easysavevideo.app.ui.shell.BrowserSettingsDetail
 import com.easysavevideo.app.ui.shell.SettingsEdit
 import com.easysavevideo.app.library.destination.AndroidOrdinaryDestinationRuntime
@@ -56,7 +58,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
 import com.easysavevideo.app.browser.NewTabSubmissionGate
 import com.easysavevideo.app.browser.NewTabInputPolicy
 import com.easysavevideo.app.browser.NewTabInputMode
@@ -706,7 +707,8 @@ internal fun EsvAppDialog(
         // Read inside the actual dialog composition: the private host installs its own root here.
         val inputAdmission = LocalPrivateInputAdmission.current
         val admission = { owner.isCurrent() && inputAdmission() }
-        CompositionLocalProvider(LocalPrivateInputAdmission provides admission, content = content)
+        // Both window kinds re-provide the Activity context; re-apply the in-app language (API31/32).
+        CompositionLocalProvider(LocalPrivateInputAdmission provides admission) { EsvWindowLocale(content) }
     }
     val dismiss = { if (owner.isCurrent()) onDismissRequest() }
     if (privateMode) {

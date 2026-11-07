@@ -1,5 +1,6 @@
 package com.easysavevideo.app.recording.ui
 
+import com.easysavevideo.app.ui.shell.EsvDialog
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -20,7 +21,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.easysavevideo.app.theme.*
 import com.easysavevideo.recording.*
@@ -45,7 +45,7 @@ fun RecordingRegionDialog(
         else recordingRegionProblem(bounds, openedSetup)?.let { stringResource(it.resource) }
     val recipe = if (error == null && geometry != null && openedSetup.scopeEvidence != null)
         RegionCaptureRecipe(bounds, geometry, openedSetup.scopeEvidence) else null
-    Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    EsvDialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().systemBarsPadding().padding(v.spacingMedium), contentAlignment = Alignment.Center) {
             Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().background(v.colors.surface, RoundedCornerShape(v.corner))
                 .verticalScroll(rememberScrollState()).padding(v.spacingMedium), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {

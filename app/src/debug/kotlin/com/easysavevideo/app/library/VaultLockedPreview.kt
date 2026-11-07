@@ -1,5 +1,6 @@
 package com.easysavevideo.app.library
 
+import com.easysavevideo.app.ui.shell.EsvDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -18,7 +19,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.easysavevideo.app.R
 import com.easysavevideo.app.theme.*
@@ -38,7 +38,7 @@ internal fun VaultLockedPreviewEntry() {
         EsvText(stringResource(R.string.developer_tools_vault_preview_note), style = v.captionTextStyle, color = v.colors.muted)
         EsvButton(stringResource(R.string.developer_tools_vault_preview_open), { open = true })
     }
-    if (open) Dialog(onDismissRequest = { open = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    if (open) EsvDialog(onDismissRequest = { open = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         EsvBackdrop(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
                 VaultLockedVisual(onBack = { open = false }, modifier = Modifier.widthIn(max = 640.dp))

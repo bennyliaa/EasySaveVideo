@@ -1,5 +1,6 @@
 package com.easysavevideo.app.ui
 
+import com.easysavevideo.app.ui.shell.EsvDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,7 +18,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.easysavevideo.app.discovery.*
 import com.easysavevideo.app.theme.*
 import com.easysavevideo.commons.maintenance.ProviderRepositorySnapshot
@@ -126,7 +126,7 @@ fun ProviderManagementScreen(
             ProviderManagementOperation.ROLLBACK -> view.canRollback
             ProviderManagementOperation.INSPECT -> false
         }
-        Dialog(onDismissRequest = { if (confirmation === prompt) confirmation = null }) {
+        EsvDialog(onDismissRequest = { if (confirmation === prompt) confirmation = null }) {
             Column(Modifier.fillMaxWidth().heightIn(max = 620.dp).background(v.colors.elevated, RoundedCornerShape(v.sheetCorner))
                 .padding(v.spacingLarge).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {

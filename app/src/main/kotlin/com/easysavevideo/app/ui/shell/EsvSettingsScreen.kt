@@ -174,7 +174,8 @@ private fun settingsGroupIcon(group:SettingsGroup):ImageVector=when(group) {
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(v.spacingMedium)) {
                 Icon(settingsGroupIcon(group),null,Modifier.size(v.iconSize),tint=v.colors.accent)
                 Column(Modifier.weight(1f)) {
-                    EsvText(stringResource(settingsGroupTitle(group)),color=if(selected)v.colors.accent else v.colors.text)
+                    EsvText(stringResource(settingsGroupTitle(group)),color=v.colors.text, // V7 B2: accent text on the accent tint is below 4.5:1
+                        style=if(selected)v.bodyTextStyle.copy(fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold) else v.bodyTextStyle)
                     EsvText(stringResource(settingsGroupSubtitle(group)),style=v.captionTextStyle,color=v.colors.muted,maxLines=2)
                 }
                 Icon(EsvGlyphs.chevron,null,Modifier.size(v.iconSize),tint=v.colors.muted)

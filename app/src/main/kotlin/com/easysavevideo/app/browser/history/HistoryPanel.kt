@@ -1,5 +1,6 @@
 package com.easysavevideo.app.browser.history
 
+import com.easysavevideo.app.ui.shell.EsvDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,7 +18,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.easysavevideo.app.R
@@ -131,7 +131,7 @@ internal fun HistoryNoticeRow(notice: HistoryNotice, onDismiss: () -> Unit, modi
 private fun HistoryConfirmationDialog(clearsAll: Boolean, enabled: Boolean,
     onDismiss: () -> Unit, onConfirm: () -> Unit) {
     val v = LocalEsvVisuals.current
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
+    EsvDialog(onDismissRequest = onDismiss, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
         BoxWithConstraints {
             Column(Modifier.fillMaxWidth().heightIn(max = maxHeight.coerceAtMost(600.dp))
                 .background(v.colors.surface, RoundedCornerShape(v.corner)).padding(v.spacingMedium)

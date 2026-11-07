@@ -1,5 +1,6 @@
 package com.easysavevideo.app.ui
 
+import com.easysavevideo.app.ui.shell.EsvDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -33,7 +34,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.easysavevideo.app.R
 import com.easysavevideo.searxng.SearxngResultFormat
 import com.easysavevideo.app.discovery.SearxngConfigurationAction
@@ -134,7 +134,7 @@ fun SearxngSourceSettings(controller: SearxngConfigurationController, modifier: 
             onDismiss = { dismissEdit(claim) })
     }
     deletion?.let { claim ->
-        Dialog(onDismissRequest = { dismissDeletion(claim) }) {
+        EsvDialog(onDismissRequest = { dismissDeletion(claim) }) {
             Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).background(v.colors.surface, RoundedCornerShape(v.corner))
                 .padding(v.spacingLarge).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
                 EsvText(stringResource(R.string.searxng_settings_remove_title), style = v.titleTextStyle)
@@ -147,7 +147,7 @@ fun SearxngSourceSettings(controller: SearxngConfigurationController, modifier: 
         }
     }
     reset?.let { claim ->
-        Dialog(onDismissRequest = { dismissReset(claim) }) {
+        EsvDialog(onDismissRequest = { dismissReset(claim) }) {
             Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).background(v.colors.surface, RoundedCornerShape(v.corner))
                 .padding(v.spacingLarge).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
                 EsvText(stringResource(R.string.searxng_settings_clear_title), style = v.titleTextStyle)
@@ -182,7 +182,7 @@ private fun SearxngEndpointEditor(controller: SearxngConfigurationController, cl
     val endpointDescription = stringResource(R.string.searxng_settings_endpoint_description)
     val needsAcknowledgement = adding || (original != null &&
         SearxngConfigurationPolicy.acknowledgementRequired(original, url, enabled, format))
-    Dialog(onDismissRequest = onDismiss) {
+    EsvDialog(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).background(v.colors.surface, RoundedCornerShape(v.corner))
             .padding(v.spacingLarge).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
             EsvText(if (adding) stringResource(R.string.searxng_settings_add_title)

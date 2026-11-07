@@ -1,5 +1,6 @@
 package com.easysavevideo.app.editor.ui
 
+import com.easysavevideo.app.ui.shell.EsvDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -35,7 +36,6 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.easysavevideo.app.theme.*
 import com.easysavevideo.app.editor.EditorBackPage
@@ -366,7 +366,7 @@ private fun EditorBackDialogContent(request: EditorBackRequest, onDismiss: () ->
     val v = LocalEsvVisuals.current
     val confirming = request is EditorBackRequest.ConfirmStop
     val title = stringResource(if (confirming) R.string.editor_back_title else R.string.editor_back_publication_title)
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    EsvDialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().systemBarsPadding().padding(v.spacingMedium), contentAlignment = Alignment.Center) {
             Column(Modifier.widthIn(max = 600.dp).fillMaxWidth()
                 .background(v.colors.elevated, RoundedCornerShape(v.sheetCorner))
@@ -418,7 +418,7 @@ private fun EditorCropDialog(
     var handle by remember { mutableStateOf(EditorCropHandle.MOVE) }
     val adjustable = enabled && geometry != null
     val cropError = geometry?.let { editorCropError(crop, it) }
-    Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    EsvDialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().systemBarsPadding().padding(v.spacingMedium), contentAlignment = Alignment.Center) {
             Column(Modifier.widthIn(max = 800.dp).fillMaxWidth()
                 .background(v.colors.elevated, RoundedCornerShape(v.sheetCorner))

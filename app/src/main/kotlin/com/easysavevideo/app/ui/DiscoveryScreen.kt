@@ -1,5 +1,6 @@
 package com.easysavevideo.app.ui
 
+import com.easysavevideo.app.ui.shell.EsvDialog
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,7 +32,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.easysavevideo.app.ui.shell.*
 import com.easysavevideo.app.discovery.DiscoveryCardOpenRequest
 import com.easysavevideo.app.discovery.discoveryCardOpenRequest
@@ -746,11 +746,11 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
         else if (paneLayout.split && !newTab) filterSidebar(Modifier.width(paneLayout.sideWidthDp.dp).fillMaxHeight())
         }
     }
-    if (options && !paneLayout.split) Dialog(onDismissRequest = { options = false }) {
+    if (options && !paneLayout.split) EsvDialog(onDismissRequest = { options = false }) {
         optionsPanel(Modifier.heightIn(max = maxHeight.coerceAtMost(680.dp)), DiscoveryFilterPanelPresentation.FLOATING)
     }
 
-    safeDisableConfirm?.let { captured -> Dialog(onDismissRequest = { safeDisableConfirm = null }) {
+    safeDisableConfirm?.let { captured -> EsvDialog(onDismissRequest = { safeDisableConfirm = null }) {
         val valid = currentClaimValid(captured)
         Column(Modifier.background(v.colors.elevated, RoundedCornerShape(v.sheetCorner)).padding(v.spacingLarge),
             verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
@@ -764,7 +764,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             EsvButton(stringResource(R.string.discovery_copy_59), onClick = { safeDisableConfirm = null })
         }
     } }
-    rightsDetails?.let { result -> Dialog(onDismissRequest = { rightsDetails = null }) {
+    rightsDetails?.let { result -> EsvDialog(onDismissRequest = { rightsDetails = null }) {
         Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).background(v.colors.elevated, RoundedCornerShape(v.sheetCorner))
             .padding(v.spacingLarge).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
             EsvText(stringResource(R.string.discovery_copy_60), style = v.titleTextStyle)
@@ -784,7 +784,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             }
         }
     } }
-    localControlPrompt?.let { prompt -> Dialog(onDismissRequest = { localControlActions.cancel(prompt) }) {
+    localControlPrompt?.let { prompt -> EsvDialog(onDismissRequest = { localControlActions.cancel(prompt) }) {
         val request = prompt.request
         val valid = localControlActions.canConfirm(prompt)
         Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).background(v.colors.elevated, RoundedCornerShape(v.sheetCorner))

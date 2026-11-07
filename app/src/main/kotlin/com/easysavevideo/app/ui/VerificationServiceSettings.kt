@@ -1,5 +1,6 @@
 package com.easysavevideo.app.ui
 
+import com.easysavevideo.app.ui.shell.EsvDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -30,7 +31,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.easysavevideo.app.discovery.VerificationConfigurationClaim
 import com.easysavevideo.app.discovery.VerificationConfigurationController
 import com.easysavevideo.app.discovery.VerificationConfigurationPolicy
@@ -87,7 +87,7 @@ private fun VerificationEditor(controller: VerificationConfigurationController, 
     var acknowledged by remember(claim) { mutableStateOf(false) }
     val current = controller.isCurrent(claim)
     val valid = VerificationConfigurationPolicy.endpoint(url) != null
-    Dialog(onDismissRequest = dismiss) {
+    EsvDialog(onDismissRequest = dismiss) {
         Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).background(v.colors.surface, RoundedCornerShape(v.corner))
             .padding(v.spacingLarge).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
             EsvText(stringResource(R.string.ver7_dialog_title), style = v.titleTextStyle)

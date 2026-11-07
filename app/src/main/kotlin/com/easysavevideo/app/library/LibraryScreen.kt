@@ -1,5 +1,6 @@
 package com.easysavevideo.app.library
 
+import com.easysavevideo.app.ui.shell.EsvDialog
 import com.easysavevideo.app.ui.InputClearButton
 import com.easysavevideo.app.BuildConfig
 import com.easysavevideo.app.diagnostics.InitializationDiagnostic
@@ -36,7 +37,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.window.Dialog
 import com.easysavevideo.app.theme.*
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -554,7 +554,7 @@ private fun BatchDeleteDialog(runtime: AndroidLibraryRuntime, confirmation: Libr
 @Composable
 internal fun LibraryDialog(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val v = LocalEsvVisuals.current
-    Dialog(onDismissRequest = onDismiss) {
+    EsvDialog(onDismissRequest = onDismiss) {
         Column(Modifier.widthIn(max = 680.dp).fillMaxWidth().heightIn(max = 720.dp)
             .background(v.colors.elevated, RoundedCornerShape(v.sheetCorner)).verticalScroll(rememberScrollState()).padding(v.spacingLarge),
             verticalArrangement = Arrangement.spacedBy(v.spacingMedium), content = content)

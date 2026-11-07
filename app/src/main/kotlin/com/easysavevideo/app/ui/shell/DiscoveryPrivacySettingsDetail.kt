@@ -9,7 +9,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.easysavevideo.app.R
 import com.easysavevideo.app.discovery.*
 import com.easysavevideo.app.theme.*
@@ -61,7 +60,7 @@ import com.easysavevideo.app.theme.*
             onClick = { actions.begin(DiscoveryLocalAction.RESET_PROVIDER_PROGRESS, provider.providerId) }, enabled = enabled)
     }
     controls.prompt?.let { prompt ->
-        Dialog(onDismissRequest = { actions.cancel(prompt) }) {
+        EsvDialog(onDismissRequest = { actions.cancel(prompt) }) {
             BoxWithConstraints {
                 Column(Modifier.fillMaxWidth().heightIn(max = maxHeight.coerceAtMost(600.dp))
                     .background(v.colors.surface, RoundedCornerShape(v.corner)).padding(v.spacingMedium)

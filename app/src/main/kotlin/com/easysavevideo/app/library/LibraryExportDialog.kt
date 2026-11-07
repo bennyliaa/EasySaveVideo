@@ -1,5 +1,6 @@
 package com.easysavevideo.app.library
 
+import com.easysavevideo.app.ui.shell.EsvDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -9,7 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.easysavevideo.app.R
 import com.easysavevideo.app.theme.*
 import com.easysavevideo.app.ui.EsvGlyphs
@@ -39,7 +39,7 @@ internal fun LibraryExportDialog(
 ) {
     val v = LocalEsvVisuals.current
     var focused by remember(item.itemId, preferred) { mutableStateOf(preferred) }
-    Dialog(onDismissRequest = onDismiss) {
+    EsvDialog(onDismissRequest = onDismiss) {
         Column(Modifier.widthIn(max = 680.dp).fillMaxWidth().heightIn(max = 720.dp)
             .background(v.colors.elevated, RoundedCornerShape(v.sheetCorner))
             .verticalScroll(rememberScrollState()).padding(v.spacingLarge),

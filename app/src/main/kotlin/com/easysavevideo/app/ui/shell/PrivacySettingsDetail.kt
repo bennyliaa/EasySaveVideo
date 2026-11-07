@@ -9,7 +9,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.easysavevideo.app.R
 import com.easysavevideo.app.browser.BrowserCacheClearResult
 import com.easysavevideo.app.browser.history.AndroidHistoryRuntime
@@ -53,7 +52,7 @@ import com.easysavevideo.app.theme.*
     EsvButton(stringResource(R.string.settings_privacy_cache_clear), onClick = actions::beginCache,
         enabled = active && !historyState.busy && prompt == null)
     prompt?.let { pending ->
-        Dialog(onDismissRequest = { actions.cancel(pending) }) {
+        EsvDialog(onDismissRequest = { actions.cancel(pending) }) {
             BoxWithConstraints {
                 Column(Modifier.fillMaxWidth().heightIn(max = maxHeight.coerceAtMost(600.dp))
                     .background(v.colors.surface, RoundedCornerShape(v.corner)).padding(v.spacingMedium)

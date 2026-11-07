@@ -1,5 +1,6 @@
 package com.easysavevideo.app.library
 
+import com.easysavevideo.app.ui.shell.EsvWindowLocale
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -53,7 +54,7 @@ internal fun LibraryHeaderBar(searchOpen: Boolean, onSearch: () -> Unit, selectE
         Box {
             LibraryIconAction(EsvGlyphs.more, stringResource(R.string.lib5_more), { menuOpen = true })
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false },
-                modifier = Modifier.background(v.colors.elevated)) { menu { menuOpen = false } }
+                modifier = Modifier.background(v.colors.elevated)) { EsvWindowLocale { menu { menuOpen = false } } }
         }
     }
 }
@@ -184,7 +185,7 @@ internal fun LibrarySelectionBar(count: Int, interactive: Boolean, transferAvail
             Box {
                 LibraryBarAction(EsvGlyphs.more, stringResource(R.string.lib5_action_more), { menuOpen = true }, true)
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false },
-                    modifier = Modifier.background(v.colors.elevated)) { menu { menuOpen = false } }
+                    modifier = Modifier.background(v.colors.elevated)) { EsvWindowLocale { menu { menuOpen = false } } }
             }
         }
     }

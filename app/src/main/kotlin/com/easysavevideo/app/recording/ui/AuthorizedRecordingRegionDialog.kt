@@ -1,5 +1,6 @@
 package com.easysavevideo.app.recording.ui
 
+import com.easysavevideo.app.ui.shell.EsvDialog
 import android.content.Context
 import android.content.ContextWrapper
 import android.view.ViewTreeObserver
@@ -29,7 +30,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -72,7 +72,7 @@ fun AuthorizedRecordingRegionDialog(
     }
     if (!showing || !enabled) return
 
-    Dialog(onDismissRequest = ::cancel, properties = DialogProperties(
+    EsvDialog(onDismissRequest = ::cancel, properties = DialogProperties(
         usePlatformDefaultWidth = false,
         securePolicy = SecureFlagPolicy.SecureOn,
     )) {

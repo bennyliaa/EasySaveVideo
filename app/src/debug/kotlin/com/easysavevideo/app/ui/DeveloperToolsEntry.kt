@@ -1,5 +1,6 @@
 package com.easysavevideo.app.ui
 
+import com.easysavevideo.app.ui.shell.EsvDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,7 +18,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.easysavevideo.app.R
 import com.easysavevideo.app.theme.*
 
@@ -32,7 +32,7 @@ import com.easysavevideo.app.theme.*
         Text(stringResource(R.string.developer_tools_show),
             style = v.captionTextStyle.copy(color = v.colors.muted), modifier = Modifier.padding(start = v.spacingSmall))
     }
-    if (open) Dialog(onDismissRequest = { open = false }) {
+    if (open) EsvDialog(onDismissRequest = { open = false }) {
         Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).background(v.colors.elevated, RoundedCornerShape(v.sheetCorner))
             .padding(v.spacingLarge).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
             EsvText(stringResource(R.string.developer_tools_title), style = v.sectionTextStyle)
