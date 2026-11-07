@@ -94,10 +94,13 @@ internal object OpusTechnicalValidation {
         val nativeGate = ThumbnailNativeResourceGate()
         val batchOwner = Any()
         var batch: ThumbnailNativeResourceGate.Ownership? = null
+        // B2 release probe (manager 2026-11-07): harness-side stage names, error codes and code locations only;
+        // no message, path or content. Production code is observed through its existing ports, never changed.
+        val probe = ReleaseProbe()
         val admission = SaveExecutionAdmission(maxArtifactBytes = limits.maxArtifactBytes,
-            resourcesUnreleased = storage::normalizationReleaseUnconfirmed,
-            onFirstDirect = { nativeGate.claim(batchOwner).also { if (it) batch = nativeGate.ownership(batchOwner) } },
-            onLastDirectReleased = { nativeGate.released(batchOwner); batch = null })
+            resourcesUnreleased = { storage.normalizationReleaseUnconfirmed().also { probe.unreleased("admission", it) } },
+            onFirstDirect = { nativeGate.claim(batchOwner).also { probe.mark("native_claim_${it}"); if (it) batch = nativeGate.ownership(batchOwner) } },
+            onLastDirectReleased = { probe.mark("native_released"); nativeGate.released(batchOwner); batch = null })
         var claim: SaveExecutionAdmission.Claim? = null
         var retainedBridge: AndroidDirectExecutionBridge? = null
         var retainedComponents: AndroidSaveStorage.ControlledComponents? = null
@@ -105,7 +108,7 @@ internal object OpusTechnicalValidation {
         var captureStarted = false
         var result: SaveRecord? = null
         try {
-            val gate = DirectLocalProcessingGate(clock, storage::normalizationReleaseUnconfirmed)
+            val gate = DirectLocalProcessingGate(clock) { storage.normalizationReleaseUnconfirmed().also { probe.unreleased("gate", it) } }
             val bridge = AndroidDirectExecutionBridge(admission, gate) { batch }.also { retainedBridge = it }
             val components = storage.controlledDirectComponents(gate, bridge, clock, limits).also { retainedComponents = it }
             val transfer = object : DirectTransferPort {
@@ -131,15 +134,15 @@ internal object OpusTechnicalValidation {
                 resourceBudget = ResourceBudget(maxConcurrentWork = 1, maxBytes = limits.maxArtifactBytes))
             val source = SelectedMediaResource("fixture", id, SourceUrl("https://example.invalid/opus-technical/$id"), expectedAudio = true)
             // B2 measurement: harness step markers (fixed names and error codes only) to locate harness failures.
-            row.put("harness_step", "ACQUIRE")
+            row.put("harness_step", "ACQUIRE"); probe.step = "ACQUIRE"
             val acquired = requireNotNull(admission.tryAcquireDirect()); claim = acquired
-            row.put("harness_step", "SUBMIT")
+            row.put("harness_step", "SUBMIT"); probe.step = "SUBMIT"
             val submission = coordinator.submit(SaveRequest(taskId, taskId, source), operation, acquired)
             if (submission is SaveSubmission.Rejected) row.put("submission_rejected", submission.error.name)
             check(submission is SaveSubmission.Accepted)
-            row.put("harness_step", "EXECUTE")
+            row.put("harness_step", "EXECUTE"); probe.step = "EXECUTE"
             result = coordinator.execute(taskId, acquired)
-            row.put("harness_step", "RESULT")
+            row.put("harness_step", "RESULT"); probe.step = "RESULT"
             val actual = result ?: error("MISSING_SAVE_RESULT")
             row.put("terminal_state", actual.task.state.name).put("terminal_error", actual.error?.name ?: "NONE")
             val noProof = actual.directConversion == null && actual.directNormalization == null &&
@@ -148,8 +151,10 @@ internal object OpusTechnicalValidation {
             check(noProof)
         } catch (failure: Throwable) {
             row.put("primary_failure", failure.javaClass.simpleName)
+            row.put("primary_failure_frames", ReleaseProbe.frames(failure))
             row.put("terminal_error", (failure as? SaveFailure)?.code?.name ?: "HARNESS_FAILURE")
         } finally {
+            probe.step = "CLEANUP"
             try {
             if (captureStarted) {
                 val snapshot = OwnedDirectTechnicalDiagnostics.end(operationId)
@@ -182,9 +187,14 @@ internal object OpusTechnicalValidation {
             var closeFailure: String? = null
             // Each existing cleanup is attempted once. A release exception cannot skip the guarded close.
             try { released = claim?.let(admission::release) ?: true }
-            catch (cleanup: Throwable) { releaseFailure = cleanup.javaClass.simpleName }
+            catch (cleanup: Throwable) { releaseFailure = cleanup.javaClass.simpleName
+                row.put("admission_release_frames", ReleaseProbe.frames(cleanup)) }
+            probe.mark("before_close_unreleased_${try { storage.normalizationReleaseUnconfirmed() } catch (_: Throwable) { "THREW" }}")
             try { storage.close(); storageClosed = true }
-            catch (cleanup: Throwable) { closeFailure = cleanup.javaClass.simpleName }
+            catch (cleanup: Throwable) { closeFailure = cleanup.javaClass.simpleName
+                (cleanup as? SaveFailure)?.let { row.put("storage_close_code", it.code.name) }
+                row.put("storage_close_frames", ReleaseProbe.frames(cleanup)) }
+            row.put("release_probe", probe.json())
             if (!released || !storageClosed) {
                 // Retain the entire original graph even when guarded storage close returned normally.
                 unclosedCase = RetainedCase(storage, admission, claim, nativeGate, batchOwner, batchBeforeRelease,
@@ -223,17 +233,23 @@ internal object OpusTechnicalValidation {
                 .put("known_source_frames", meta.getLong("fed_pcm_frames")).put("candidate_expected", true)
             result.put("platform_decode", platformDecode(caseRoot, "synthetic_stereo_2s", bytes, fixture))
             // Head-offset evidence (a): locate the known chirp in the independently decoded output.
+            val fed = meta.getInt("fed_pcm_frames")
             try {
-                val fed = meta.getInt("fed_pcm_frames")
-                val capture = ShortArray(48_000)
-                val decodeFile = File(caseRoot, "chirp-decode.webm").also { it.writeBytes(bytes) }
-                val decoded = OpusPlatformMeasurement.decodeOpus(decodeFile, fed.toLong(), capture)
-                decodeFile.delete()
-                result.put("chirp_offset", OpusPlatformMeasurement.chirpOffset(capture, fed)
-                    .put("output_frames", decoded.optLong("output_frames"))
-                    .put("packets_x960_minus_preskip", decoded.optInt("input_samples") * 960L - decoded.optInt("opushead_pre_skip")))
+                result.put("chirp_offset", chirpMeasure(caseRoot, "chirp-decode.webm", bytes, fed))
             } catch (failure: Throwable) {
                 result.put("chirp_offset_failure", failure.javaClass.simpleName)
+            }
+            // Manager 2026-11-07: identical bytes except OpusHead pre_skip = 312 (the measured encoder delay).
+            // Verified only if the declared value equal to the true delay yields offset 0 (+-1 frame).
+            try {
+                val (declared, patch) = OpusPlatformMeasurement.withPreSkip(bytes, 312)
+                val measured = chirpMeasure(caseRoot, "chirp-preskip312.webm", declared, fed)
+                val offset = measured.getInt("offset_frames")
+                measured.put("patch", patch)
+                    .put("declared_equals_delay_offset_zero", kotlin.math.abs(offset) <= 1 && measured.getDouble("normalised_peak") >= 0.99)
+                result.put("chirp_offset_preskip312", measured)
+            } catch (failure: Throwable) {
+                result.put("chirp_offset_preskip312_failure", failure.javaClass.simpleName)
             }
             // The real pipeline run needs a clean native/storage state; otherwise it is reported as skipped.
             if (unclosedCase != null) { result.put("pipeline", "SKIPPED_UNRELEASED_EARLIER_CASE"); return result }
@@ -245,8 +261,66 @@ internal object OpusTechnicalValidation {
         return result
     }
 
+    /**
+     * Decode [bytes] once with channel-0 capture and locate the known chirp. Tail accounting uses the known
+     * fed frame count: frames after (offset + fed) are padding the decoder did not trim.
+     */
+    private fun chirpMeasure(caseRoot: File, name: String, bytes: ByteArray, fed: Int): JSONObject {
+        val capture = ShortArray(48_000)
+        val file = File(caseRoot, name).also { it.writeBytes(bytes) }
+        try {
+            val decoded = OpusPlatformMeasurement.decodeOpus(file, fed.toLong(), capture)
+            val measured = OpusPlatformMeasurement.chirpOffset(capture, fed)
+            val output = decoded.optLong("output_frames")
+            val offset = measured.getInt("offset_frames")
+            return measured.put("output_frames", output)
+                .put("opushead_pre_skip", decoded.optInt("opushead_pre_skip", -1))
+                .put("csd1_codec_delay_ns", decoded.optLong("csd1_codec_delay_ns", -1))
+                .put("csd2_seek_preroll_ns", decoded.optLong("csd2_seek_preroll_ns", -1))
+                .put("input_samples", decoded.optInt("input_samples"))
+                .put("packets_x960_minus_preskip", decoded.optInt("input_samples") * 960L - decoded.optInt("opushead_pre_skip"))
+                .put("fed_pcm_frames", fed)
+                .put("tail_excess_frames", output - offset - fed)
+        } finally { file.delete() }
+    }
+
     private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
         .joinToString("") { "%02x".format(it.toInt() and 255) }
+}
+
+/**
+ * B2 release probe: bounded harness-side markers. Records fixed stage names, the harness step at which a
+ * release-unconfirmed port first answered true, and code locations (class.method:line of app frames).
+ * Never records a throwable message, path, URL or media content.
+ */
+private class ReleaseProbe {
+    @Volatile var step = "SETUP"
+    private val marks = mutableListOf<String>()
+    private val firstTrue = linkedMapOf<String, String>()
+    private val calls = linkedMapOf<String, Int>()
+    @Synchronized fun mark(name: String) { if (marks.size < 32) marks += "$step:$name" }
+    @Synchronized fun unreleased(port: String, value: Boolean) {
+        calls[port] = (calls[port] ?: 0) + 1
+        if (value && port !in firstTrue) firstTrue[port] = step
+    }
+    @Synchronized fun json(): JSONObject = JSONObject().put("marks", JSONArray(marks))
+        .put("unreleased_first_true_at", JSONObject(firstTrue as Map<*, *>)).put("unreleased_calls", JSONObject(calls as Map<*, *>))
+
+    companion object {
+        /** Up to eight app frames per throwable in the cause chain (max three causes): code locations only. */
+        fun frames(failure: Throwable): JSONArray {
+            val out = JSONArray()
+            var current: Throwable? = failure; var depth = 0
+            while (current != null && depth < 3) {
+                out.put("cause${depth}:${current.javaClass.simpleName}")
+                current.stackTrace.filter { it.className.startsWith("com.easysavevideo") }.take(8).forEach {
+                    out.put("${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}")
+                }
+                current = current.cause.takeIf { it !== current }; depth++
+            }
+            return out
+        }
+    }
 }
 
 /** All touched storage entrypoints stay under one unique root; no fallback to application data. */

@@ -164,6 +164,32 @@ internal object OpusPlatformMeasurement {
             .put("window_frames", JSONArray(listOf(from, to))).put("max_lag", maxLag)
     }
 
+    /**
+     * Manager 2026-11-07: the same owned sample with only the OpusHead pre_skip field (little-endian u16 at
+     * OpusHead+10) rewritten. Every other byte is identical; exactly one "OpusHead" occurrence is required.
+     * Also reports Matroska CodecDelay (0x56AA) / SeekPreRoll (0x56BB) presence before the first Cluster,
+     * without changing them, because the platform extractor may derive csd-1/csd-2 from those elements.
+     */
+    fun withPreSkip(bytes: ByteArray, preSkip: Int): Pair<ByteArray, JSONObject> {
+        require(preSkip in 0..65_535)
+        val magic = "OpusHead".toByteArray(Charsets.US_ASCII)
+        val hits = (0..bytes.size - magic.size).filter { at -> magic.indices.all { bytes[at + it] == magic[it] } }
+        check(hits.size == 1) { "OPUSHEAD_NOT_UNIQUE" }
+        val at = hits.single() + 10
+        check(at + 1 < bytes.size)
+        val original = (bytes[at].toInt() and 255) or ((bytes[at + 1].toInt() and 255) shl 8)
+        val patched = bytes.copyOf()
+        patched[at] = (preSkip and 255).toByte(); patched[at + 1] = ((preSkip shr 8) and 255).toByte()
+        val cluster = (0..bytes.size - 4).firstOrNull { i -> bytes[i] == 0x1F.toByte() && bytes[i + 1] == 0x43.toByte() &&
+            bytes[i + 2] == 0xB6.toByte() && bytes[i + 3] == 0x75.toByte() } ?: bytes.size
+        fun count(a: Int, b: Int) = (0 until cluster - 1).count { bytes[it] == a.toByte() && bytes[it + 1] == b.toByte() }
+        val changed = bytes.indices.count { bytes[it] != patched[it] }
+        val meta = JSONObject().put("opushead_offset", hits.single()).put("pre_skip_before", original).put("pre_skip_after", preSkip)
+            .put("bytes_changed", changed).put("codec_delay_id_count", count(0x56, 0xAA)).put("seek_preroll_id_count", count(0x56, 0xBB))
+            .put("sha256", MessageDigest.getInstance("SHA-256").digest(patched).joinToString("") { "%02x".format(it.toInt() and 255) })
+        return patched to meta
+    }
+
     fun generateStereo(dir: File, seconds: Int = 2): Pair<File, JSONObject> {
         val width = 320; val height = 240; val fps = 30; val channels = 2; val rate = 48_000
         val pcmFrames = seconds * rate
