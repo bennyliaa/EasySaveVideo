@@ -195,7 +195,8 @@ class AndroidEditRuntime internal constructor(context: Context, private val stor
         requireMain()
         if (!recovered || !state.foreground || state.busy || activeCancellation != null || state.phase == EditorPhase.BLOCKED) return
         val request = try { draft.toEditRequest(admission.creationId) }
-        catch (_: Exception) { state = state.copy(notice = editorDraftError(draft, state.displayGeometries) ?: text.get(RuntimeMessageCopy.EDITOR_INVALID_PARAMETERS)); return }
+        catch (_: Exception) { // The specific draft problem is shown next to the submit control in the UI language.
+            state = state.copy(notice = text.get(RuntimeMessageCopy.EDITOR_INVALID_PARAMETERS)); return }
         if (request.segments.any { it.source !in state.displayGeometries }) {
             state = state.copy(notice = text.get(RuntimeMessageCopy.EDITOR_WAIT_SOURCE_CHECK))
             inspectMissingSources(selectionAccepted = true); return

@@ -137,13 +137,13 @@ class MediaTaskActivitySaveLinksTest {
 
     @Test fun unknownVideoIdentityDoesNotClaimDiscoveryVideoWasSaved() {
         val outcome = DiscoveryOriginSaveOutcome(DiscoveryOriginMediaOutcome.COMMITTED, DiscoveryOriginHistoryOutcome.IDENTITY_UNVERIFIED)
-        assertEquals("媒体保存已完成；仅能确认来自此页面，发现视频的保存状态仍未知。", mediaTaskDiscoveryOutcomeLabel(outcome))
+        assertEquals("媒体保存已完成；仅能确认来自此页面，发现视频的保存状态仍未知。", com.easysavevideo.app.ResourceTextFixture.text(saveDiscoveryOutcomeResource(outcome.history)))
         assertEquals(DiscoveryOriginMediaOutcome.COMMITTED, outcome.media)
     }
 
     @Test fun historyFailureLabelKeepsMediaSuccessExplicit() {
         val outcome = DiscoveryOriginSaveOutcome(DiscoveryOriginMediaOutcome.COMMITTED, DiscoveryOriginHistoryOutcome.HISTORY_FAILED)
-        assertEquals("媒体保存已完成；发现历史未记录。", mediaTaskDiscoveryOutcomeLabel(outcome))
+        assertEquals("媒体保存已完成；发现历史未记录。", com.easysavevideo.app.ResourceTextFixture.text(saveDiscoveryOutcomeResource(outcome.history)))
         assertEquals(DiscoveryOriginMediaOutcome.COMMITTED, outcome.media)
     }
 }

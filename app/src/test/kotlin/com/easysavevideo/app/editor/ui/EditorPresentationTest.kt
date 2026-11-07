@@ -12,6 +12,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EditorPresentationTest {
+    private fun editorPhaseText(state: EditorViewState) = com.easysavevideo.app.ResourceTextFixture.text(editorPhaseResource(state.phase, state.completedReference != null))
     private fun item(id: String = "source", durationMillis: Long? = 10_000, bytes: Long = 1_024) =
         MediaItem(id, 3, 5, null, "Local video.mp4", 0, MediaDateKind.SAVED, bytes, durationMillis, 1920, 1080)
 

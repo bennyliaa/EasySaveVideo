@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- V7 editor validation and labels (were hardcoded) -->
+    <string name="edit7_src_unreadable">This source can no longer be read. Choose it again.</string>
+    <string name="edit7_src_too_large">This source is over the M6-A size limit (at most 2 GiB each).</string>
+    <string name="edit7_src_too_long">This source is over the M6-A 30-minute limit.</string>
+    <string name="edit7_src_too_short">This source is shorter than 0.25 seconds.</string>
+    <string name="edit7_seg_start_invalid">Enter a valid start time in seconds, with at most 6 decimal places.</string>
+    <string name="edit7_seg_end_invalid">Enter a valid end time in seconds, with at most 6 decimal places.</string>
+    <string name="edit7_seg_order">The end must be after the start, and a segment lasts at least 0.25 seconds.</string>
+    <string name="edit7_seg_past_end">The end cannot be later than the source duration of %1$s seconds.</string>
+    <string name="edit7_crop_invalid">This crop cannot form a supported even-pixel frame. Enlarge the region or restore the full frame.</string>
+    <string name="edit7_draft_empty">Add at least one ordinary library video first.</string>
+    <string name="edit7_draft_segment">Segment %1$d: %2$s</string>
+    <string name="edit7_draft_too_long">The total effective duration cannot exceed 30 minutes.</string>
+    <string name="edit7_draft_too_big">The different sources selected cannot exceed 4 GiB in total.</string>
+    <string name="edit7_order_title">Segment order (%1$d / %2$d)</string>
+    <string name="edit7_seg_range">%1$s → %2$s s · %3$s</string>
+    <string name="edit7_edit_segment">Edit segment %1$d</string>
+    <string name="edit7_duration">%1$s duration: %2$s s</string>
+    <string name="edit7_orientation">Display orientation: %1$d × %2$d · %3$s</string>
+    <string name="edit7_requested">Segment %1$d: requested %2$s–%3$s s</string>
+    <string name="edit7_executed">Executed after inward alignment: %1$s–%2$s s · %3$d frames</string>
+    <string name="edit7_total">Total after alignment: %1$s s. It is only finished once verified and added to the library.</string>
+    <!-- V7 verified-media preview -->
+    <string name="prev7_title">Verified video preview</string>
+    <string name="prev7_close">Close preview</string>
+    <string name="prev7_scope">Read-only playback of an MP4 published to the app\'s private index. Recording cannot start during preview; leaving the page or putting the app in the background closes the player.</string>
+    <string name="prev7_backgrounded">The app left the foreground, so the preview closed. Play it again manually when you return.</string>
+    <string name="prev7_readonly">Read-only playback never changes the original file. You can play, pause, seek or restart; closing returns to the previous page.</string>
+    <string name="prev7_fenced">Current media resources have not confirmed they closed, so file ownership is kept. Fully exit the app and reopen it.</string>
+    <string name="prev7_waiting">Waiting for thumbnails or the previous preview to actually close, then the read-only preview opens…</string>
+    <string name="prev7_opening">Opening the published video…</string>
+    <string name="prev7_ready">Ready. Play it manually.</string>
+    <string name="prev7_playing">Playing</string>
+    <string name="prev7_paused">Playback paused</string>
+    <string name="prev7_ended">Playback ended</string>
+    <string name="prev7_closed">Preview closed; reopen it from the task</string>
+    <string name="prev7_failed">This video cannot be previewed right now; it may have been moved or deleted. Preview never deletes anything.</string>
+    <string name="prev7_release_unconfirmed">The system player has not confirmed it closed, so file and resource ownership is kept. Fully exit the app and reopen it; no new recording can start until then.</string>
+    <string name="prev7_pause">Pause</string>
+    <string name="prev7_play">Play</string>
+    <string name="prev7_restart">Play from the start</string>
+    <string name="prev7_back15">Back 15 seconds</string>
+    <string name="prev7_forward15">Forward 15 seconds</string>
+</resources>

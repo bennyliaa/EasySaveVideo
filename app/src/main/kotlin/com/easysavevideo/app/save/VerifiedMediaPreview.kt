@@ -1,5 +1,8 @@
 package com.easysavevideo.app.save
 
+import androidx.compose.ui.res.stringResource
+import com.easysavevideo.app.R
+
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.os.Handler
@@ -98,12 +101,12 @@ private fun PublishedMediaPreviewScreen(
         Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 960.dp).fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(v.spacingMedium), verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
-                EsvText("已验证成片预览", style = v.titleTextStyle)
-                EsvButton("关闭预览", onClick = onBack)
-                EsvText("只读播放已发布到应用私有索引的 MP4。预览期间不能开始录制；离开页面或应用进入后台会关闭播放器。", style = v.captionTextStyle, color = v.colors.muted)
+                EsvText(stringResource(R.string.prev7_title), style = v.titleTextStyle)
+                EsvButton(stringResource(R.string.prev7_close), onClick = onBack)
+                EsvText(stringResource(R.string.prev7_scope), style = v.captionTextStyle, color = v.colors.muted)
                 if (isForeground) AwaitPublishedPreviewBody(identity, openPublishedMedia, onReleaseUnconfirmed)
-                else EsvText("应用已离开前台，预览已关闭。返回后需手动播放。", style = v.captionTextStyle)
-                EsvText("只读播放不会更改原文件。可播放、暂停、前后跳转或从头播放；关闭后返回原页面。", style = v.captionTextStyle, color = v.colors.muted)
+                else EsvText(stringResource(R.string.prev7_backgrounded), style = v.captionTextStyle)
+                EsvText(stringResource(R.string.prev7_readonly), style = v.captionTextStyle, color = v.colors.muted)
             }
         }
     }
@@ -121,9 +124,9 @@ private fun AwaitPublishedPreviewBody(identity: Any, openPublishedMedia: () -> F
         admitted = !fenced
     }
     when {
-        fenced -> EsvText("现有媒体资源尚未确认退出，已保留文件所有权。请完全退出应用后重新打开。", color = v.colors.error, style = v.captionTextStyle)
+        fenced -> EsvText(stringResource(R.string.prev7_fenced), color = v.colors.error, style = v.captionTextStyle)
         admitted -> PublishedPreviewBody(identity, openPublishedMedia, onReleaseUnconfirmed)
-        else -> EsvText("正在等待缩略图或上一预览实际退出，随后打开只读预览…", style = v.captionTextStyle, color = v.colors.muted)
+        else -> EsvText(stringResource(R.string.prev7_waiting), style = v.captionTextStyle, color = v.colors.muted)
     }
 }
 
@@ -164,25 +167,25 @@ private fun PublishedPreviewBody(
         }, modifier = Modifier.size(videoWidth, videoWidth / ratio).background(v.colors.surface))
     }
     EsvText(when (playback) {
-        PreviewPlayback.OPENING -> "正在打开已发布成片…"
-        PreviewPlayback.READY -> "已就绪，请手动播放"
-        PreviewPlayback.PLAYING -> "播放中"
-        PreviewPlayback.PAUSED -> "已暂停播放"
-        PreviewPlayback.ENDED -> "播放结束"
-        PreviewPlayback.CLOSED -> "预览已关闭；返回任务后可重新打开"
-        PreviewPlayback.FAILED -> "此成片暂时无法预览，可能已移动或删除；预览不会执行删除操作"
+        PreviewPlayback.OPENING -> stringResource(R.string.prev7_opening)
+        PreviewPlayback.READY -> stringResource(R.string.prev7_ready)
+        PreviewPlayback.PLAYING -> stringResource(R.string.prev7_playing)
+        PreviewPlayback.PAUSED -> stringResource(R.string.prev7_paused)
+        PreviewPlayback.ENDED -> stringResource(R.string.prev7_ended)
+        PreviewPlayback.CLOSED -> stringResource(R.string.prev7_closed)
+        PreviewPlayback.FAILED -> stringResource(R.string.prev7_failed)
     }, style = v.captionTextStyle)
-    if (releaseUnconfirmed) EsvText("系统播放器尚未确认退出，已保留文件与资源所有权。请完全退出应用后重新打开；此时不能开始新的录制。",
+    if (releaseUnconfirmed) EsvText(stringResource(R.string.prev7_release_unconfirmed),
         color = v.colors.error, style = v.captionTextStyle)
-    EsvButton(if (playback == PreviewPlayback.PLAYING) "暂停播放" else "播放",
+    EsvButton(if (playback == PreviewPlayback.PLAYING) stringResource(R.string.prev7_pause) else stringResource(R.string.prev7_play),
         onClick = { if (playback == PreviewPlayback.PLAYING) session.pause() else session.play() },
         enabled = playback in setOf(PreviewPlayback.READY, PreviewPlayback.PLAYING, PreviewPlayback.PAUSED, PreviewPlayback.ENDED))
-    EsvButton("从头播放", onClick = session::restart,
+    EsvButton(stringResource(R.string.prev7_restart), onClick = session::restart,
         enabled = playback in setOf(PreviewPlayback.READY, PreviewPlayback.PLAYING, PreviewPlayback.PAUSED, PreviewPlayback.ENDED))
     Row(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-        EsvButton("后退 15 秒", onClick = { session.seekBy(-15_000) },
+        EsvButton(stringResource(R.string.prev7_back15), onClick = { session.seekBy(-15_000) },
             enabled = playback in setOf(PreviewPlayback.READY, PreviewPlayback.PLAYING, PreviewPlayback.PAUSED, PreviewPlayback.ENDED))
-        EsvButton("前进 15 秒", onClick = { session.seekBy(15_000) },
+        EsvButton(stringResource(R.string.prev7_forward15), onClick = { session.seekBy(15_000) },
             enabled = playback in setOf(PreviewPlayback.READY, PreviewPlayback.PLAYING, PreviewPlayback.PAUSED, PreviewPlayback.ENDED))
     }
 }

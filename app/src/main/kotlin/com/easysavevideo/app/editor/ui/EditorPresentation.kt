@@ -1,5 +1,7 @@
 package com.easysavevideo.app.editor.ui
 
+import com.easysavevideo.app.R
+
 import com.easysavevideo.library.MediaItem
 import com.easysavevideo.library.MediaLifecycle
 import com.easysavevideo.library.MediaReadRef
@@ -172,60 +174,59 @@ fun editorSeconds(microseconds: Long): String {
     return (microseconds / 1_000_000).toString() + if (fraction.isEmpty()) "" else ".$fraction"
 }
 
-fun editorSourceError(item: MediaItem): String? {
+/**
+ * A finite validation message: a string resource, its arguments and an optional nested message
+ * (for "Segment N: <reason>"). Rendered in the UI language by [editorMessageText]; no copy here.
+ */
+class EditorMessage(val resource: Int, val arguments: List<Any> = emptyList(), val inner: EditorMessage? = null) {
+    override fun toString() = "EditorMessage([redacted])"
+}
+
+@androidx.compose.runtime.Composable
+fun editorMessageText(message: EditorMessage): String {
+    val arguments = message.arguments + listOfNotNull(message.inner?.let { editorMessageText(it) })
+    return androidx.compose.ui.res.stringResource(message.resource, *arguments.toTypedArray())
+}
+
+fun editorSourceError(item: MediaItem): EditorMessage? {
     val durationMillis = item.durationMillis
     return when {
-        item.lifecycle != MediaLifecycle.READY -> "此来源已不可读取，请重新选择。"
-        item.sizeBytes !in 1..EditLimits.MAX_SOURCE_BYTES -> "此来源大小超出 M6-A 范围（单个最多 2 GiB）。"
-        durationMillis != null && durationMillis > EditLimits.MAX_SOURCE_DURATION_US / 1_000 -> "此来源超过 M6-A 的 30 分钟上限。"
-        durationMillis != null && durationMillis < EditLimits.MIN_SEGMENT_DURATION_US / 1_000 -> "此来源不足 0.25 秒。"
+        item.lifecycle != MediaLifecycle.READY -> EditorMessage(R.string.edit7_src_unreadable)
+        item.sizeBytes !in 1..EditLimits.MAX_SOURCE_BYTES -> EditorMessage(R.string.edit7_src_too_large)
+        durationMillis != null && durationMillis > EditLimits.MAX_SOURCE_DURATION_US / 1_000 -> EditorMessage(R.string.edit7_src_too_long)
+        durationMillis != null && durationMillis < EditLimits.MIN_SEGMENT_DURATION_US / 1_000 -> EditorMessage(R.string.edit7_src_too_short)
         else -> null
     }
 }
 
-fun editorSegmentError(segment: EditorSegment, geometry: EditorDisplayGeometry? = null): String? {
+fun editorSegmentError(segment: EditorSegment, geometry: EditorDisplayGeometry? = null): EditorMessage? {
     editorSourceError(segment.item)?.let { return it }
-    val start = parseEditorSeconds(segment.startSeconds) ?: return "入点请输入有效秒数，最多 6 位小数。"
-    val end = parseEditorSeconds(segment.endSeconds) ?: return "出点请输入有效秒数，最多 6 位小数。"
-    if (end <= start || end - start < EditLimits.MIN_SEGMENT_DURATION_US) return "出点须晚于入点，片段至少 0.25 秒。"
+    val start = parseEditorSeconds(segment.startSeconds) ?: return EditorMessage(R.string.edit7_seg_start_invalid)
+    val end = parseEditorSeconds(segment.endSeconds) ?: return EditorMessage(R.string.edit7_seg_end_invalid)
+    if (end <= start || end - start < EditLimits.MIN_SEGMENT_DURATION_US) return EditorMessage(R.string.edit7_seg_order)
     val duration = geometry?.durationUs ?: segment.item.durationMillis?.let { it * 1_000 }
-    if (duration != null && end > duration) return "出点不能超过来源时长 ${editorSeconds(duration)} 秒。"
+    if (duration != null && end > duration) return EditorMessage(R.string.edit7_seg_past_end, listOf(editorSeconds(duration)))
     if (geometry != null) editorCropError(segment.crop, geometry)?.let { return it }
     return null
 }
 
-fun editorCropError(crop: NormalizedCrop, geometry: EditorDisplayGeometry): String? = try {
+fun editorCropError(crop: NormalizedCrop, geometry: EditorDisplayGeometry): EditorMessage? = try {
     EditGeometry.displayCrop(crop, geometry.width, geometry.height, 0)
     null
 } catch (_: EditFailure) {
-    "此裁切范围不能形成受支持的偶数像素画面，请扩大选区或恢复完整画面。"
+    EditorMessage(R.string.edit7_crop_invalid)
 }
 
-fun editorDraftError(draft: EditorDraft, geometries: Map<MediaReadRef, EditorDisplayGeometry> = emptyMap()): String? {
-    if (draft.segments.isEmpty()) return "请先添加至少一个普通媒体库视频。"
+fun editorDraftError(draft: EditorDraft, geometries: Map<MediaReadRef, EditorDisplayGeometry> = emptyMap()): EditorMessage? {
+    if (draft.segments.isEmpty()) return EditorMessage(R.string.edit7_draft_empty)
     draft.segments.forEachIndexed { index, segment ->
-        editorSegmentError(segment, geometries[segment.reference])?.let { return "片段 ${index + 1}：$it" }
+        editorSegmentError(segment, geometries[segment.reference])?.let { return EditorMessage(R.string.edit7_draft_segment, listOf(index + 1), it) }
     }
     if (draft.segments.sumOf { requireNotNull(parseEditorSeconds(it.endSeconds)) - requireNotNull(parseEditorSeconds(it.startSeconds)) }
-        > EditLimits.MAX_OUTPUT_DURATION_US) return "总有效时长不能超过 30 分钟。"
+        > EditLimits.MAX_OUTPUT_DURATION_US) return EditorMessage(R.string.edit7_draft_too_long)
     if (draft.segments.distinctBy { it.reference }.sumOf { it.item.sizeBytes } > EditLimits.MAX_TOTAL_SOURCE_BYTES)
-        return "所选不同来源合计不能超过 4 GiB。"
+        return EditorMessage(R.string.edit7_draft_too_big)
     return null
-}
-
-fun editorPhaseText(state: EditorViewState): String = when (state.phase) {
-    EditorPhase.IDLE -> "就绪：编辑参数后创建一个新的普通媒体库视频。"
-    EditorPhase.PROBING -> "正在验证来源格式和显示方向，尚未开始输出…"
-    EditorPhase.PREPARING -> "正在检查来源、权益、空间与资源，尚未完成…"
-    EditorPhase.PROCESSING -> "正在处理视频，进度未知。请保持应用在前台。"
-    EditorPhase.VERIFYING -> "正在验证新视频，尚未入库…"
-    EditorPhase.PUBLISHING -> "正在提交到普通媒体库，尚未确认完成…"
-    EditorPhase.CANCELLING -> "已请求安全停止，正在等待实际退出；原件保留。"
-    EditorPhase.WAITING_NATIVE_RELEASE -> "正在等待原生媒体资源实际退出；仍未完成，不能开始新任务。"
-    EditorPhase.BLOCKED -> "媒体资源退出或结果状态尚未确认，编辑暂不可用。请按下方提示处理。"
-    EditorPhase.SUCCEEDED -> if (state.completedReference != null) "新视频已验证并入库，原件保留。" else "结果尚未确认入库，不能预览为已完成视频。"
-    EditorPhase.FAILED -> "本次编辑未完成，原件保留。"
-    EditorPhase.CANCELLED -> "本次编辑已安全停止，原件保留。"
 }
 
 /** Per-composition click latch. The runtime must also synchronously reject duplicate admission. */

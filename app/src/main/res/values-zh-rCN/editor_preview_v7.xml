@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- V7 编辑校验与标签（原为硬编码） -->
+    <string name="edit7_src_unreadable">此来源已不可读取，请重新选择。</string>
+    <string name="edit7_src_too_large">此来源大小超出 M6-A 范围（单个最多 2 GiB）。</string>
+    <string name="edit7_src_too_long">此来源超过 M6-A 的 30 分钟上限。</string>
+    <string name="edit7_src_too_short">此来源不足 0.25 秒。</string>
+    <string name="edit7_seg_start_invalid">入点请输入有效秒数，最多 6 位小数。</string>
+    <string name="edit7_seg_end_invalid">出点请输入有效秒数，最多 6 位小数。</string>
+    <string name="edit7_seg_order">出点须晚于入点，片段至少 0.25 秒。</string>
+    <string name="edit7_seg_past_end">出点不能超过来源时长 %1$s 秒。</string>
+    <string name="edit7_crop_invalid">此裁切范围不能形成受支持的偶数像素画面，请扩大选区或恢复完整画面。</string>
+    <string name="edit7_draft_empty">请先添加至少一个普通媒体库视频。</string>
+    <string name="edit7_draft_segment">片段 %1$d：%2$s</string>
+    <string name="edit7_draft_too_long">总有效时长不能超过 30 分钟。</string>
+    <string name="edit7_draft_too_big">所选不同来源合计不能超过 4 GiB。</string>
+    <string name="edit7_order_title">片段顺序（%1$d / %2$d）</string>
+    <string name="edit7_seg_range">%1$s → %2$s 秒 · %3$s</string>
+    <string name="edit7_edit_segment">编辑片段 %1$d</string>
+    <string name="edit7_duration">%1$s时长：%2$s 秒</string>
+    <string name="edit7_orientation">显示方向：%1$d × %2$d · %3$s</string>
+    <string name="edit7_requested">片段 %1$d：请求 %2$s–%3$s 秒</string>
+    <string name="edit7_executed">向内对齐后执行 %1$s–%2$s 秒 · %3$d 帧</string>
+    <string name="edit7_total">对齐后总时长 %1$s 秒。只有完成验证并入库才表示已完成。</string>
+    <!-- V7 已验证成片预览 -->
+    <string name="prev7_title">已验证成片预览</string>
+    <string name="prev7_close">关闭预览</string>
+    <string name="prev7_scope">只读播放已发布到应用私有索引的 MP4。预览期间不能开始录制；离开页面或应用进入后台会关闭播放器。</string>
+    <string name="prev7_backgrounded">应用已离开前台，预览已关闭。返回后需手动播放。</string>
+    <string name="prev7_readonly">只读播放不会更改原文件。可播放、暂停、前后跳转或从头播放；关闭后返回原页面。</string>
+    <string name="prev7_fenced">现有媒体资源尚未确认退出，已保留文件所有权。请完全退出应用后重新打开。</string>
+    <string name="prev7_waiting">正在等待缩略图或上一预览实际退出，随后打开只读预览…</string>
+    <string name="prev7_opening">正在打开已发布成片…</string>
+    <string name="prev7_ready">已就绪，请手动播放</string>
+    <string name="prev7_playing">播放中</string>
+    <string name="prev7_paused">已暂停播放</string>
+    <string name="prev7_ended">播放结束</string>
+    <string name="prev7_closed">预览已关闭；返回任务后可重新打开</string>
+    <string name="prev7_failed">此成片暂时无法预览，可能已移动或删除；预览不会执行删除操作</string>
+    <string name="prev7_release_unconfirmed">系统播放器尚未确认退出，已保留文件与资源所有权。请完全退出应用后重新打开；此时不能开始新的录制。</string>
+    <string name="prev7_pause">暂停播放</string>
+    <string name="prev7_play">播放</string>
+    <string name="prev7_restart">从头播放</string>
+    <string name="prev7_back15">后退 15 秒</string>
+    <string name="prev7_forward15">前进 15 秒</string>
+</resources>

@@ -146,7 +146,7 @@ internal fun EditorScreen(
     }
     val sequenceItems: LazyListScope.() -> Unit = {
         item(key = "sequence_header") {
-            EsvText("片段顺序（${draft.segments.size} / ${EditLimits.MAX_SEGMENTS}）", style = v.sectionTextStyle)
+            EsvText(stringResource(R.string.edit7_order_title, draft.segments.size, EditLimits.MAX_SEGMENTS), style = v.sectionTextStyle)
         }
         if (draft.segments.isEmpty()) item(key = "empty") {
             EsvText(stringResource(R.string.final_copy_5), color = v.colors.muted)
@@ -156,7 +156,7 @@ internal fun EditorScreen(
             val selected = draft.selectedSegmentId == segment.id
             EditorCard(selected = selected) {
                 EsvText("${index + 1}. ${segment.item.displayName}", style = v.sectionTextStyle, maxLines = 2)
-                EsvText("${segment.startSeconds} → ${segment.endSeconds.ifEmpty { stringResource(R.string.final_pending_entry) }} 秒 · ${cropSummary(segment.crop)}",
+                EsvText(stringResource(R.string.edit7_seg_range, segment.startSeconds, segment.endSeconds.ifEmpty { stringResource(R.string.final_pending_entry) }, cropSummary(segment.crop)),
                     style = v.captionTextStyle, color = v.colors.muted)
                 EditorResponsivePair(first = { modifier ->
                     EsvButton(if (selected) stringResource(R.string.final_copy_6) else stringResource(R.string.final_copy_7), {
@@ -187,7 +187,7 @@ internal fun EditorScreen(
             val sourceError = editorSourceError(item)
             EditorCard {
                 EsvText(item.displayName, maxLines = 2)
-                sourceError?.let { EsvText(it, style = v.captionTextStyle, color = v.colors.muted) }
+                sourceError?.let { EsvText(editorMessageText(it), style = v.captionTextStyle, color = v.colors.muted) }
                 EsvButton(stringResource(R.string.final_copy_36), { changeDraft(addEditorSegment(draft, item)) },
                     enabled = editable && sourceError == null && draft.segments.size < EditLimits.MAX_SEGMENTS,
                     modifier = Modifier.fillMaxWidth())
@@ -200,7 +200,7 @@ internal fun EditorScreen(
             item(key = "segment_controls:${segment.id}") {
                 val geometry = state.displayGeometries[segment.reference]
                 EditorCard {
-                    EsvText("编辑片段 ${draft.segments.indexOf(segment) + 1}", style = v.sectionTextStyle)
+                    EsvText(stringResource(R.string.edit7_edit_segment, draft.segments.indexOf(segment) + 1), style = v.sectionTextStyle)
                     EsvText(segment.item.displayName, maxLines = 2)
                     EsvButton(stringResource(R.string.final_copy_11), { requestPreview(segment.reference) },
                         enabled = state.foreground && !state.busy && !pendingSubmit && geometry != null, modifier = Modifier.fillMaxWidth())
@@ -216,9 +216,9 @@ internal fun EditorScreen(
                     })
                     val verifiedDuration = geometry?.durationUs
                     val duration = verifiedDuration ?: segment.item.durationMillis?.let { it * 1_000 }
-                    EsvText(if (duration == null) stringResource(R.string.final_copy_15) else "${if (verifiedDuration == null) stringResource(R.string.final_copy_16) else stringResource(R.string.final_copy_17)}时长：${editorSeconds(duration)} 秒",
+                    EsvText(if (duration == null) stringResource(R.string.final_copy_15) else stringResource(R.string.edit7_duration, if (verifiedDuration == null) stringResource(R.string.final_copy_16) else stringResource(R.string.final_copy_17), editorSeconds(duration)),
                         style = v.captionTextStyle, color = v.colors.muted)
-                    editorSegmentError(segment, geometry)?.let { EsvText(it, style = v.captionTextStyle, color = v.colors.error) }
+                    editorSegmentError(segment, geometry)?.let { EsvText(editorMessageText(it), style = v.captionTextStyle, color = v.colors.error) }
                     EsvButton(stringResource(R.string.final_copy_18), {
                         if (duration != null) changeDraft(updateEditorSegment(draft, segment.id) {
                             it.copy(startSeconds = "0", endSeconds = editorSeconds(duration))
@@ -227,7 +227,7 @@ internal fun EditorScreen(
                     if (geometry == null) {
                         EsvText(stringResource(R.string.final_copy_19), style = v.captionTextStyle, color = v.colors.muted)
                     } else {
-                        EsvText("显示方向：${geometry.width} × ${geometry.height} · ${cropSummary(segment.crop)}", style = v.captionTextStyle)
+                        EsvText(stringResource(R.string.edit7_orientation, geometry.width, geometry.height, cropSummary(segment.crop)), style = v.captionTextStyle)
                         CropSchematic(segment.crop, geometry, enabled = false, onChange = {}, modifier = Modifier.fillMaxWidth().height(220.dp))
                         EsvText(stringResource(R.string.final_copy_20), style = v.captionTextStyle, color = v.colors.muted)
                     }
@@ -243,10 +243,10 @@ internal fun EditorScreen(
             EditorCard {
                 EsvText(stringResource(R.string.final_copy_23), style = v.sectionTextStyle)
                 state.executionRanges.forEachIndexed { index, range ->
-                    EsvText("片段 ${index + 1}：请求 ${editorSeconds(range.requestedStartUs)}–${editorSeconds(range.requestedEndUs)} 秒", style = v.captionTextStyle)
-                    EsvText("向内对齐后执行 ${editorSeconds(range.executionStartUs)}–${editorSeconds(range.executionEndUs)} 秒 · ${range.frameCount} 帧", style = v.captionTextStyle)
+                    EsvText(stringResource(R.string.edit7_requested, index + 1, editorSeconds(range.requestedStartUs), editorSeconds(range.requestedEndUs)), style = v.captionTextStyle)
+                    EsvText(stringResource(R.string.edit7_executed, editorSeconds(range.executionStartUs), editorSeconds(range.executionEndUs), range.frameCount), style = v.captionTextStyle)
                 }
-                EsvText("对齐后总时长 ${editorSeconds(state.executionRanges.sumOf { it.durationUs })} 秒。只有完成验证并入库才表示已完成。", style = v.captionTextStyle, color = v.colors.muted)
+                EsvText(stringResource(R.string.edit7_total, editorSeconds(state.executionRanges.sumOf { it.durationUs })), style = v.captionTextStyle, color = v.colors.muted)
             }
         }
         item(key = "compression") {
@@ -266,7 +266,7 @@ internal fun EditorScreen(
         }
         item(key = "submit") {
             EditorCard {
-                error?.let { EsvText(it, color = v.colors.error, style = v.captionTextStyle) }
+                error?.let { EsvText(editorMessageText(it), color = v.colors.error, style = v.captionTextStyle) }
                 EsvButton(if (pendingSubmit || state.busy) stringResource(R.string.final_copy_31) else stringResource(R.string.final_copy_32), {
                     if (guard.trySubmit(state.submissionRevision, editable && error == null)) {
                         pendingSubmissionRevision = state.submissionRevision
@@ -431,7 +431,7 @@ private fun EditorCropDialog(
                     EsvText(stringResource(R.string.final_copy_38), style = v.captionTextStyle, color = v.colors.muted)
                 } else EsvText(stringResource(R.string.advanced_copy_10), color = v.colors.error)
                 EsvText(cropSummary(crop), style = v.captionTextStyle)
-                cropError?.let { EsvText(it, style = v.captionTextStyle, color = v.colors.error) }
+                cropError?.let { EsvText(editorMessageText(it), style = v.captionTextStyle, color = v.colors.error) }
                 EsvText(stringResource(R.string.final_copy_39), style = v.captionTextStyle, color = v.colors.muted)
                 EditorCropHandle.entries.chunked(3).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {

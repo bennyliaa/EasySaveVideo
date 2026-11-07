@@ -43,12 +43,10 @@ class SaveUiPolicyTest {
     }
 
     @Test fun everyMethodHasItsOwnLabelAndRecordingNeverPretendsToDownload() {
-        assertEquals(TaskMethod.entries.size, TaskMethod.entries.map(::saveMethodLabel).toSet().size)
-        assertEquals("③ 录制", saveMethodLabel(TaskMethod.RECORD))
-        assertEquals("录制会话处理中", saveExecutionLabel(TaskMethod.RECORD))
-        assertFalse(saveArtifactProgressLabel(TaskMethod.RECORD, "1 MiB").contains("已传输"))
-        assertTrue(saveArtifactProgressLabel(TaskMethod.RECORD, "1 MiB").contains("尚未保存成功"))
-        assertTrue(saveArtifactProgressLabel(TaskMethod.DIRECT, "1 MiB").contains("已传输"))
+        // V7: the live task center uses resource mappers; the old Chinese helpers were removed.
+        assertEquals(TaskMethod.entries.size, TaskMethod.entries.map(::taskMethodTextResource).toSet().size)
+        assertTrue(com.easysavevideo.app.ResourceTextFixture.text(taskMethodTextResource(TaskMethod.RECORD)).contains("录制"))
+        assertFalse(com.easysavevideo.app.ResourceTextFixture.text(taskMethodTextResource(TaskMethod.RECORD)).contains("下载"))
     }
     @Test fun captureFinishedIsNotPublishedAndEveryCaptureStateHasALabel() {
         RecordingState.entries.forEach { assertTrue(com.easysavevideo.app.ResourceTextFixture.text(recordingStateResource(it)).isNotBlank()) }
