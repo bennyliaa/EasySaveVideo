@@ -69,7 +69,7 @@ internal object OpusTechnicalValidation {
                 }
             }
             // B2 measurement: one owned synthetic stereo sample generated in the app-private run root.
-            if (failures.length() == 0 && unclosedCase == null) report.put("synthetic", syntheticCase(instrumentation, root))
+            report.put("synthetic", syntheticCase(instrumentation, root))
         } catch (failure: Throwable) {
             failures.put("HARNESS_${failure.javaClass.simpleName}")
         }
@@ -222,6 +222,21 @@ internal object OpusTechnicalValidation {
             val fixture = JSONObject().put("id", "synthetic_stereo_2s").put("reference_pcm_sha256", "NONE")
                 .put("known_source_frames", meta.getLong("fed_pcm_frames")).put("candidate_expected", true)
             result.put("platform_decode", platformDecode(caseRoot, "synthetic_stereo_2s", bytes, fixture))
+            // Head-offset evidence (a): locate the known chirp in the independently decoded output.
+            try {
+                val fed = meta.getInt("fed_pcm_frames")
+                val capture = ShortArray(48_000)
+                val decodeFile = File(caseRoot, "chirp-decode.webm").also { it.writeBytes(bytes) }
+                val decoded = OpusPlatformMeasurement.decodeOpus(decodeFile, fed.toLong(), capture)
+                decodeFile.delete()
+                result.put("chirp_offset", OpusPlatformMeasurement.chirpOffset(capture, fed)
+                    .put("output_frames", decoded.optLong("output_frames"))
+                    .put("packets_x960_minus_preskip", decoded.optInt("input_samples") * 960L - decoded.optInt("opushead_pre_skip")))
+            } catch (failure: Throwable) {
+                result.put("chirp_offset_failure", failure.javaClass.simpleName)
+            }
+            // The real pipeline run needs a clean native/storage state; otherwise it is reported as skipped.
+            if (unclosedCase != null) { result.put("pipeline", "SKIPPED_UNRELEASED_EARLIER_CASE"); return result }
             val pipelineRoot = File(caseRoot, "pipeline").also { check(it.mkdir()) }
             result.put("pipeline", runCase(IsolatedOpusContext(instrumentation.targetContext, pipelineRoot), fixture, bytes))
         } catch (failure: Throwable) {

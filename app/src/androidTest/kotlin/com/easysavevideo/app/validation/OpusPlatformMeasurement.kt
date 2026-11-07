@@ -26,7 +26,7 @@ import kotlin.math.sin
 internal object OpusPlatformMeasurement {
     private const val TIMEOUT_US = 10_000L
 
-    fun decodeOpus(file: File, knownFrames: Long = -1): JSONObject {
+    fun decodeOpus(file: File, knownFrames: Long = -1, capture: ShortArray? = null): JSONObject {
         val row = JSONObject()
         val extractor = MediaExtractor()
         try {
@@ -94,6 +94,13 @@ internal object OpusPlatformMeasurement {
                                 prefix.update(bytes, 0, (take * 2 * channels).toInt()); prefixFrames += take
                             }
                             val frames = info.size.toLong() / (2L * channels)
+                            if (capture != null) {
+                                val shorts = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                                for (k in 0 until frames.toInt()) {
+                                    val at = outputFrames + k; if (at >= capture.size) break
+                                    capture[at.toInt()] = shorts.get(k * channels)
+                                }
+                            }
                             if (firstOutputUs == Long.MIN_VALUE) firstOutputUs = info.presentationTimeUs
                             lastOutputUs = info.presentationTimeUs; lastOutputFrames = frames
                             outputFrames += frames
@@ -122,8 +129,41 @@ internal object OpusPlatformMeasurement {
 
     /**
      * Owned synthetic sample: VP8 320x240 at 30 fps with a moving luma ramp, and stereo Opus at 48 kHz
-     * (440 Hz left, 660 Hz right, PCM16). Written with MediaMuxer(WEBM) into [dir] only.
+     * (stereo linear chirp 200->2000 Hz over the whole duration, right channel inverted, PCM16; a chirp has a
+     * single correlation peak, unlike a pure tone). Written with MediaMuxer(WEBM) into [dir] only.
      */
+    /** Left-channel sample [index] of the owned chirp, total [frames] at 48 kHz. */
+    fun chirp(index: Int, frames: Int): Short {
+        val t = index.toDouble() / 48_000; val total = frames.toDouble() / 48_000
+        val phase = 2 * PI * (200 * t + (2000 - 200) * t * t / (2 * total))
+        return (sin(phase) * 8000).roundToInt().toShort()
+    }
+
+    /**
+     * Head-offset evidence (manager option a): cross-correlate decoded channel 0 against the known chirp over
+     * [0.1 s, 0.6 s) for lags in [-maxLag, maxLag]. Positive offset = decoded output is delayed (frames kept
+     * before the true start); negative = frames missing from the head. Also reports the normalised peak.
+     */
+    fun chirpOffset(decoded: ShortArray, frames: Int, maxLag: Int = 2_000): JSONObject {
+        val from = 4_800; val to = 28_800
+        var bestLag = 0; var best = Double.NEGATIVE_INFINITY
+        var refEnergy = 0.0
+        for (i in from until to) { val r = chirp(i, frames).toDouble(); refEnergy += r * r }
+        for (lag in -maxLag..maxLag) {
+            var sum = 0.0
+            for (i in from until to) {
+                val at = i + lag
+                if (at in decoded.indices) sum += decoded[at].toDouble() * chirp(i, frames)
+            }
+            if (sum > best) { best = sum; bestLag = lag }
+        }
+        var decEnergy = 0.0
+        for (i in from until to) { val at = i + bestLag; if (at in decoded.indices) decEnergy += decoded[at].toDouble() * decoded[at] }
+        val normalised = if (refEnergy > 0 && decEnergy > 0) best / kotlin.math.sqrt(refEnergy * decEnergy) else 0.0
+        return JSONObject().put("offset_frames", bestLag).put("normalised_peak", normalised)
+            .put("window_frames", JSONArray(listOf(from, to))).put("max_lag", maxLag)
+    }
+
     fun generateStereo(dir: File, seconds: Int = 2): Pair<File, JSONObject> {
         val width = 320; val height = 240; val fps = 30; val channels = 2; val rate = 48_000
         val pcmFrames = seconds * rate
@@ -131,7 +171,7 @@ internal object OpusPlatformMeasurement {
             .put("video_codec", "video/x-vnd.on2.vp8").put("video_bitrate", 500_000)
             .put("audio_codec", "audio/opus").put("audio_bitrate", 96_000).put("channels", channels)
             .put("sample_rate", rate).put("fed_pcm_frames", pcmFrames).put("duration_s", seconds)
-            .put("tones_hz", JSONArray(listOf(440, 660)))
+            .put("signal", "linear chirp 200-2000 Hz, amplitude 8000, R = -L")
         val video = encodeVideo(width, height, fps, seconds * fps, meta)
         val audio = encodeAudio(channels, rate, pcmFrames, meta)
         val file = File(dir, "synthetic_stereo_${seconds}s.webm")
@@ -190,9 +230,9 @@ internal object OpusPlatformMeasurement {
             val buffer = codec.getInputBuffer(index)!!.order(ByteOrder.LITTLE_ENDIAN)
             buffer.clear()
             for (i in 0 until count) {
-                val t = (start + i).toDouble() / rate
-                buffer.putShort((sin(2 * PI * 440 * t) * 8000).roundToInt().toShort())
-                if (channels == 2) buffer.putShort((sin(2 * PI * 660 * t) * 8000).roundToInt().toShort())
+                val s = chirp(start + i, pcmFrames)
+                buffer.putShort(s)
+                if (channels == 2) buffer.putShort((-s).toShort())
             }
             -(count.toLong()) // negative marks "audio": size in frames, PTS from start
         }
