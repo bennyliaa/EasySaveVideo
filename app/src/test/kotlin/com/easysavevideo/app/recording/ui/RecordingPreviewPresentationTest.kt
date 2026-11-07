@@ -18,12 +18,12 @@ class RecordingPreviewPresentationTest {
 
     @Test fun explicitModesAndDisclosureDoNotClaimOtherAppOrLivePreview() {
         assertEquals(3, RecordingSelectionMode.entries.size)
-        assertTrue(recordingPreviewScopeDisclosure.contains("当前可见的 ESV 浏览器"))
-        assertTrue(recordingPreviewScopeDisclosure.contains("不是实时预览"))
-        assertTrue(recordingPreviewScopeDisclosure.contains("尺寸相同不能证明来源"))
-        assertTrue(recordingPreviewScopeDisclosure.contains("不支持预览任意其他应用"))
-        assertEquals("授权帧选区", recordingSelectionModeLabel(RecordingSelectionMode.AUTHORIZED_FRAME))
-        assertEquals("比例示意录制", recordingSelectionModeLabel(RecordingSelectionMode.PROPORTIONAL))
+        assertTrue(com.easysavevideo.app.ResourceTextFixture.text(com.easysavevideo.app.R.string.rec7_preview_scope).contains("当前可见的 ESV 浏览器"))
+        assertTrue(com.easysavevideo.app.ResourceTextFixture.text(com.easysavevideo.app.R.string.rec7_preview_scope).contains("不是实时预览"))
+        assertTrue(com.easysavevideo.app.ResourceTextFixture.text(com.easysavevideo.app.R.string.rec7_preview_scope).contains("尺寸相同不能证明来源"))
+        assertTrue(com.easysavevideo.app.ResourceTextFixture.text(com.easysavevideo.app.R.string.rec7_preview_scope).contains("不支持预览任意其他应用"))
+        assertEquals("授权帧选区", com.easysavevideo.app.ResourceTextFixture.text(recordingSelectionModeResource(RecordingSelectionMode.AUTHORIZED_FRAME)))
+        assertEquals("比例示意录制", com.easysavevideo.app.ResourceTextFixture.text(recordingSelectionModeResource(RecordingSelectionMode.PROPORTIONAL)))
     }
 
     @Test fun previewUsesOriginalSourcePixelEdgesNotBoundedRasterPixels() {

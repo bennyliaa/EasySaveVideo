@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- V7 录制页文案（原为硬编码） -->
+    <string name="rec7_advanced_limits">开发版本：高级录制会话从开始起最多 2 小时（含暂停），单次暂停最多 10 分钟；当前合成输出有效总时长最多 30 分钟（不含暂停）。私有片段合计最多 2 GiB，单片段最多 2 GiB。最多 32 次真正恢复录入（初始片段加最多 32 个后续片段）。设备与真实权限验收尚未执行。</string>
+    <string name="rec7_switch_silent">改为无声音，重新申请%1$s</string>
+    <string name="rec7_mode_basic">基础录制</string>
+    <string name="rec7_mode_proportional">比例示意录制</string>
+    <string name="rec7_mode_frame">授权帧选区</string>
+    <string name="rec7_preview_scope">授权帧模式仅用于当前可见的 ESV 浏览器：展示本次系统授权流中的一张冻结画面，不是实时预览，也不支持预览任意其他应用。尺寸相同不能证明来源正确，请亲自核对画面。</string>
+    <string name="rec7_canvas">实际编码画布 %1$d × %2$d · %3$d fps 配置</string>
+    <string name="rec7_effective">有效录制时长 %1$s（不含暂停）</string>
+    <string name="rec7_resumes">有效恢复 %1$d / 32 次（按实际录入的恢复关键帧计数）</string>
+    <string name="rec7_resumes_near">接近恢复上限，还可真正恢复 %1$d 次。</string>
+    <string name="rec7_consent_denied">未获得本次系统录制授权，未开始录制。</string>
+    <string name="rec7_consent_handoff">本次授权未能交接，未重新使用授权。请重新开始。</string>
+    <string name="rec7_audio_denied">内部声音权限未允许。请选择无声音重新开始，或取消。</string>
+    <string name="rec7_consent_unavailable">系统授权页面暂时不可用，未开始录制。</string>
+    <!-- 分段卡片 -->
+    <string name="rec7_retained_count">共有 %1$d 组待查看的私有片段。</string>
+    <string name="rec7_next_group">下一组保留片段</string>
+    <string name="rec7_scope_full">请求的系统捕获范围：整个默认显示屏。实际应用 / 内容身份无法仅凭画面尺寸确认。</string>
+    <string name="rec7_seg_effective">有效录制时长 %1$s（仅实际录入，不含暂停）</string>
+    <string name="rec7_seg_resumes">有效恢复 %1$d / %2$d 次（按实际录入确认）</string>
+    <string name="rec7_seg_resume_max">已达到恢复上限，请停止并保存已录片段。</string>
+    <string name="rec7_seg_resume_left">还可真正恢复 %1$d 次。</string>
+    <string name="rec7_seg_closed_title">已关闭片段 · 按录制顺序</string>
+    <string name="rec7_seg_none">尚无已关闭片段。当前录入不代表文件已完成或已保存。</string>
+    <string name="rec7_seg_cleaned">私有原片段已清理</string>
+    <string name="rec7_seg_cleanup_pending">私有原片段仍待确认清理</string>
+    <string name="rec7_seg_verified">私有片段验证通过</string>
+    <string name="rec7_seg_unverified">待独立验证</string>
+    <string name="rec7_seg_row">片段 %1$d · 有效 %2$s 秒 · %3$s</string>
+    <string name="rec7_seg_success_rule">只有合成结果通过独立验证并提交媒体库才算保存成功。零散私有片段不会作为成功成片展示、预览或分享。</string>
+    <string name="rec7_seg_pause">暂停并关闭当前片段</string>
+    <string name="rec7_seg_resume">继续录制下一片段</string>
+    <string name="rec7_seg_pause_entitlement">暂停 / 继续需要分段录制组合权益；停止和放弃仍可使用。</string>
+    <string name="rec7_seg_stop">停止并合成保存</string>
+    <string name="rec7_seg_processing_note">处理期间保留私有片段；失败时可进行恢复检查，不会重新请求或复用录屏授权。</string>
+    <string name="rec7_seg_recovery_note">已关闭且仍受本会话管理的私有片段保留供恢复检查。系统录屏授权不能恢复；重试只处理现有片段，不会自动续录。</string>
+    <string name="rec7_seg_vfr_note">可变帧率或不兼容片段可能不受当前编辑流程支持，重试不保证成功。你可以保留片段，或明确放弃并清理。</string>
+    <string name="rec7_seg_retry">重试验证与合成</string>
+    <string name="rec7_seg_discard_recovery">放弃恢复并清理本会话私有片段</string>
+    <string name="rec7_seg_discard">取消并放弃本次录制，不保存</string>
+    <string name="rec7_seg_discard_note">放弃会撤销保存并在资源确认关闭后清理本会话临时片段；资源状态不明确时等待恢复检查。文件清理不等于安全物理擦除。</string>
+    <string name="rec7_seg_clean_sources">清理已保留的原片段（保留成片）</string>
+    <string name="rec7_seg_clean_sources_note">只清理本会话保留的私有原片段，已发布的媒体库成片保留。文件删除不代表安全物理擦除。</string>
+    <string name="rec7_seg_open_editor">打开已保存视频，二次裁切 / 压缩</string>
+    <string name="rec7_seg_editor_note">编辑只接受支持且验证通过的媒体库输入，原件保留到新结果验证提交。可选原质量或节省空间；不是必须重复转码。</string>
+</resources>

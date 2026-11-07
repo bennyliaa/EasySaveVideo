@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- V7 recording page copy (was hardcoded) -->
+    <string name="rec7_advanced_limits">Development build: an advanced recording session lasts at most 2 hours from its start (pauses included), and a single pause at most 10 minutes. The composed output may have at most 30 minutes of effective recording (pauses excluded). Private segments total at most 2 GiB, and at most 2 GiB each. At most 32 real resumes (the first segment plus up to 32 more). Device and real-permission acceptance has not been performed yet.</string>
+    <string name="rec7_switch_silent">Switch to no audio and request %1$s again</string>
+    <string name="rec7_mode_basic">basic recording</string>
+    <string name="rec7_mode_proportional">proportional region recording</string>
+    <string name="rec7_mode_frame">authorized-frame region</string>
+    <string name="rec7_preview_scope">Authorized-frame mode only works for the currently visible ESV browser. It shows one frozen frame from this system-authorized stream; it is not a live preview and cannot preview any other app. Matching dimensions do not prove the source is right, so check the frame yourself.</string>
+    <string name="rec7_canvas">Actual encoding canvas %1$d × %2$d · %3$d fps configured</string>
+    <string name="rec7_effective">Effective recording time %1$s (pauses excluded)</string>
+    <string name="rec7_resumes">Effective resumes %1$d / 32 (counted by recorded resume keyframes)</string>
+    <string name="rec7_resumes_near">Close to the resume limit: %1$d more real resumes are possible.</string>
+    <string name="rec7_consent_denied">System recording consent was not granted for this recording, so nothing was recorded.</string>
+    <string name="rec7_consent_handoff">This consent could not be handed over and was not reused. Start again.</string>
+    <string name="rec7_audio_denied">Internal audio permission was not granted. Start again with no audio, or cancel.</string>
+    <string name="rec7_consent_unavailable">The system consent page is temporarily unavailable, so nothing was recorded.</string>
+    <!-- Segments card -->
+    <string name="rec7_retained_count">%1$d groups of private segments are waiting to be reviewed.</string>
+    <string name="rec7_next_group">Next retained group</string>
+    <string name="rec7_scope_full">Requested system capture scope: the whole default display. The actual app or content cannot be confirmed from frame size alone.</string>
+    <string name="rec7_seg_effective">Effective recording time %1$s (recorded input only, pauses excluded)</string>
+    <string name="rec7_seg_resumes">Effective resumes %1$d / %2$d (confirmed by recorded input)</string>
+    <string name="rec7_seg_resume_max">The resume limit is reached. Stop and save the recorded segments.</string>
+    <string name="rec7_seg_resume_left">%1$d more real resumes are possible.</string>
+    <string name="rec7_seg_closed_title">Closed segments · in recording order</string>
+    <string name="rec7_seg_none">No closed segments yet. Current input does not mean a file is finished or saved.</string>
+    <string name="rec7_seg_cleaned">private original cleaned up</string>
+    <string name="rec7_seg_cleanup_pending">private original still awaiting confirmed cleanup</string>
+    <string name="rec7_seg_verified">private segment verified</string>
+    <string name="rec7_seg_unverified">awaiting independent verification</string>
+    <string name="rec7_seg_row">Segment %1$d · %2$s s effective · %3$s</string>
+    <string name="rec7_seg_success_rule">A save only succeeds when the composed result passes independent verification and is committed to the library. Loose private segments are never shown, previewed or shared as a finished video.</string>
+    <string name="rec7_seg_pause">Pause and close the current segment</string>
+    <string name="rec7_seg_resume">Resume with the next segment</string>
+    <string name="rec7_seg_pause_entitlement">Pause and resume need the segmented-recording entitlement; Stop and Discard still work.</string>
+    <string name="rec7_seg_stop">Stop, compose and save</string>
+    <string name="rec7_seg_processing_note">Private segments are kept while processing. If it fails you can run a recovery check; screen-recording consent is never requested again or reused.</string>
+    <string name="rec7_seg_recovery_note">Closed private segments still managed by this session are kept for a recovery check. System recording consent cannot be restored; a retry only processes existing segments and never resumes recording.</string>
+    <string name="rec7_seg_vfr_note">Variable-frame-rate or incompatible segments may not be supported by the current editing flow, so a retry is not guaranteed to succeed. You can keep the segments, or explicitly discard and clean them up.</string>
+    <string name="rec7_seg_retry">Retry verification and composition</string>
+    <string name="rec7_seg_discard_recovery">Give up recovery and clean up this session\'s private segments</string>
+    <string name="rec7_seg_discard">Cancel and discard this recording without saving</string>
+    <string name="rec7_seg_discard_note">Discarding withdraws the save and cleans up this session\'s temporary segments once resources confirm they are closed; if resource state is unclear it waits for a recovery check. Cleaning up files is not secure physical erasure.</string>
+    <string name="rec7_seg_clean_sources">Clean up the retained original segments (keep the video)</string>
+    <string name="rec7_seg_clean_sources_note">Only this session\'s retained private original segments are cleaned up; the published library video is kept. Deleting files is not secure physical erasure.</string>
+    <string name="rec7_seg_open_editor">Open the saved video to crop or compress it again</string>
+    <string name="rec7_seg_editor_note">Editing accepts only supported, verified library inputs, and the original is kept until the new result is verified and committed. You can choose original quality or save space; re-encoding is not required.</string>
+</resources>

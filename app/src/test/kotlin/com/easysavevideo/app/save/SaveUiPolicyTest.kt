@@ -51,11 +51,11 @@ class SaveUiPolicyTest {
         assertTrue(saveArtifactProgressLabel(TaskMethod.DIRECT, "1 MiB").contains("已传输"))
     }
     @Test fun captureFinishedIsNotPublishedAndEveryCaptureStateHasALabel() {
-        RecordingState.entries.forEach { assertTrue(recordingStateLabel(it).isNotBlank()) }
-        assertTrue(recordingStateLabel(RecordingState.PREPARING).contains("尚未确认首帧"))
-        assertTrue(recordingStateLabel(RecordingState.CAPTURE_FINISHED).contains("尚未确认保存"))
-        assertTrue(recordingStateLabel(RecordingState.FINALIZING).contains("释放资源"))
-        assertTrue(recordingStateLabel(RecordingState.RESUMING).contains("关键帧"))
+        RecordingState.entries.forEach { assertTrue(com.easysavevideo.app.ResourceTextFixture.text(recordingStateResource(it)).isNotBlank()) }
+        assertTrue(com.easysavevideo.app.ResourceTextFixture.text(recordingStateResource(RecordingState.PREPARING)).contains("尚未确认首帧"))
+        assertTrue(com.easysavevideo.app.ResourceTextFixture.text(recordingStateResource(RecordingState.CAPTURE_FINISHED)).contains("尚未确认保存"))
+        assertTrue(com.easysavevideo.app.ResourceTextFixture.text(recordingStateResource(RecordingState.FINALIZING)).contains("释放资源"))
+        assertTrue(com.easysavevideo.app.ResourceTextFixture.text(recordingStateResource(RecordingState.RESUMING)).contains("关键帧"))
     }
     @Test fun safetyControlsDependOnSessionStateNotEntitlement() {
         listOf(RecordingState.PREPARING, RecordingState.RECORDING, RecordingState.PAUSED, RecordingState.RESUMING)
@@ -66,12 +66,12 @@ class SaveUiPolicyTest {
         assertFalse(recordingCanStop(RecordingState.FINALIZING))
     }
     @Test fun audioLabelsNeverPromiseAudibilityFromPermissionOrPcm() {
-        RecordingAudioStatus.entries.forEach { assertTrue(recordingAudioStatusLabel(it).isNotBlank()) }
-        RecordingAudioOutcome.entries.forEach { assertTrue(recordingAudioOutcomeLabel(it).isNotBlank()) }
-        RecordingStopReason.entries.forEach { assertTrue(recordingStopReasonLabel(it).isNotBlank()) }
-        RecordingError.entries.forEach { assertTrue(recordingErrorLabel(it).isNotBlank()) }
-        assertTrue(recordingAudioStatusLabel(RecordingAudioStatus.PCM_OBSERVED).contains("不保证"))
-        assertTrue(recordingAudioOutcomeLabel(RecordingAudioOutcome.INTERNAL_AUDIO_SILENT_OR_UNKNOWN).contains("未知"))
+        RecordingAudioStatus.entries.forEach { assertTrue(com.easysavevideo.app.ResourceTextFixture.text(recordingAudioStatusResource(it)).isNotBlank()) }
+        RecordingAudioOutcome.entries.forEach { assertTrue(com.easysavevideo.app.ResourceTextFixture.text(recordingAudioOutcomeResource(it)).isNotBlank()) }
+        RecordingStopReason.entries.forEach { assertTrue(com.easysavevideo.app.ResourceTextFixture.text(recordingStopReasonResource(it)).isNotBlank()) }
+        RecordingError.entries.forEach { assertTrue(com.easysavevideo.app.ResourceTextFixture.text(recordingErrorResource(it)).isNotBlank()) }
+        assertTrue(com.easysavevideo.app.ResourceTextFixture.text(recordingAudioStatusResource(RecordingAudioStatus.PCM_OBSERVED)).contains("不保证"))
+        assertTrue(com.easysavevideo.app.ResourceTextFixture.text(recordingAudioOutcomeResource(RecordingAudioOutcome.INTERNAL_AUDIO_SILENT_OR_UNKNOWN)).contains("未知"))
         assertTrue(detailedFailureChinese(SaveError.AUDIO_PERMISSION_DENIED).contains("明确选择"))
         assertFalse(detailedFailureChinese(SaveError.UNSUPPORTED_MEDIA).contains("录制和转码不受支持"))
     }

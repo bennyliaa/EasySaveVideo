@@ -3,6 +3,7 @@ package com.easysavevideo.app.recording
 import android.content.Context
 import com.easysavevideo.app.ui.RuntimeMessageCopy
 import com.easysavevideo.app.ui.RuntimeMessageText
+import com.easysavevideo.app.ui.recordingStopReasonCopy
 import com.easysavevideo.library.destination.OrdinaryDestinationAdmission
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -74,15 +75,15 @@ class AndroidSegmentRecordingRuntime internal constructor(
     }, onDeadline = {
         active?.let { job ->
             if (job.cancellation.cancel() == EditCancelResult.TOO_LATE)
-                setPhase(job, RecordingSegmentsPhase.PROCESSING, "最终入库提交已开始，不能再确认取消。正在核对提交结果，私有片段保留。")
+                setPhase(job, RecordingSegmentsPhase.PROCESSING, runtimeText.get(RuntimeMessageCopy.SEG_COMMIT_STARTED_CANCEL))
             else {
                 job.fence.revoke(job.descriptor.session)
-                setPhase(job, RecordingSegmentsPhase.CANCELLING, "处理达到时间预算，正在等待后台资源实际退出。私有片段保留。")
+                setPhase(job, RecordingSegmentsPhase.CANCELLING, runtimeText.get(RuntimeMessageCopy.SEG_BUDGET_WAIT))
             }
         }
     }, onWaiting = {
         active?.let { job -> setPhase(job, RecordingSegmentsPhase.RECOVERY_REQUIRED,
-            "后台处理或清理尚未确认退出，私有片段状态保留，不能开始新任务。可继续等待或完全退出应用后恢复检查。") }
+            runtimeText.get(RuntimeMessageCopy.SEG_BACKGROUND_UNCONFIRMED)) }
     })
     var ready by mutableStateOf(false); private set
     var retainedSessionCount by mutableStateOf(0); private set
@@ -126,9 +127,9 @@ class AndroidSegmentRecordingRuntime internal constructor(
                 selected = snapshots.firstOrNull()
                 selected?.let { showSnapshot(it, if (it.publishedReference != null) RecordingSegmentsPhase.SUCCEEDED
                     else RecordingSegmentsPhase.RECOVERY_REQUIRED,
-                    "上次私有录制片段仍保留。不会自动恢复录屏授权；可重新尝试处理，或明确放弃片段。") }
+                    runtimeText.get(RuntimeMessageCopy.SEG_PREVIOUS_RETAINED)) }
                 if (outcome.isFailure) presentation = RecordingSegmentsPresentation(RecordingSegmentsPhase.RECOVERY_REQUIRED,
-                    notice = "录制片段恢复检查未完成，暂不能开始高级录制。未验证片段不会自动入库。")
+                    notice = runtimeText.get(RuntimeMessageCopy.SEG_RECOVERY_INCOMPLETE))
                 recoveryActive = false; activityChanged()
             }
         }
@@ -214,7 +215,7 @@ class AndroidSegmentRecordingRuntime internal constructor(
         // browser draw remain mandatory; this click does not permit recording resources.
         previewFrame = null
         job.previewFrameOwner?.close(); job.previewFrameOwner = null
-        setPhase(job, RecordingSegmentsPhase.PREPARING, "选区已确认，正在移除预览并等待当前浏览器画面。尚未开始录制或采集声音。")
+        setPhase(job, RecordingSegmentsPhase.PREPARING, runtimeText.get(RuntimeMessageCopy.SEG_SELECTION_CONFIRMED))
     }
 
     fun previewUiRetired(snapshot: RegionPreviewSnapshot) {
@@ -271,8 +272,8 @@ class AndroidSegmentRecordingRuntime internal constructor(
         if (preview) requestPreviewHost(job, RecordingPreviewHostStage.BEFORE_CONSENT)
         presentation = RecordingSegmentsPresentation(RecordingSegmentsPhase.PREPARING, recipe = recipe,
             audioStatus = if (choice == RecordingAudioChoice.NONE) RecordingAudioStatus.NOT_REQUESTED else RecordingAudioStatus.AWAITING_PERMISSION,
-            notice = if (preview) "等待浏览器画面和本次系统授权；之后只取得内存中的一张画面，明确确认选区前不会录制或采集声音。"
-                else "等待本次系统授权；尚未录制。比例选区将应用于稍后系统授权的完整画面。")
+            notice = if (preview) runtimeText.get(RuntimeMessageCopy.SEG_WAIT_PREVIEW_CONSENT)
+                else runtimeText.get(RuntimeMessageCopy.SEG_WAIT_CONSENT))
         val timeout = Runnable { if (active === job && !job.submitted) deny(id) }
         consentTimeout = timeout; main.postDelayed(timeout, 120_000)
         return id
@@ -305,7 +306,7 @@ class AndroidSegmentRecordingRuntime internal constructor(
         job.fence.discard(job.descriptor.session); job.cancellation.cancel(); ProjectionGrantHandoff.discard(id)
         consentTimeout?.let(main::removeCallbacks); consentTimeout = null
         presentation = RecordingSegmentsPresentation(RecordingSegmentsPhase.CANCELLED, recipe = job.descriptor.regionCaptureRecipe,
-            notice = "本次系统授权未完成，未开始录制。")
+            notice = runtimeText.get(RuntimeMessageCopy.SEG_CONSENT_INCOMPLETE))
         finishOwner(job, false)
     }
     fun pause(id: String) {
@@ -334,7 +335,7 @@ class AndroidSegmentRecordingRuntime internal constructor(
         val job = active?.takeIf { it.descriptor.sessionId == id } ?: return
         if (!job.submitted) { deny(id); return }
         if (job.cancellation.cancel() == EditCancelResult.TOO_LATE) {
-            setPhase(job, RecordingSegmentsPhase.PROCESSING, "最终入库提交已开始，不能再确认放弃。正在核对提交结果，私有片段保留。")
+            setPhase(job, RecordingSegmentsPhase.PROCESSING, runtimeText.get(RuntimeMessageCopy.SEG_COMMIT_STARTED_DISCARD))
             processingWatchdog.stopping(job); return
         }
         job.previewGate?.invalidate(RegionPreviewInvalidation.CANCELLED)
@@ -361,7 +362,7 @@ class AndroidSegmentRecordingRuntime internal constructor(
                 }
                 if (captureRequired) { lease.abandon(); capture?.cancel() }
                 setPhase(job, RecordingSegmentsPhase.RECOVERY_REQUIRED,
-                    "准备操作超过时间预算，已请求停止。等待实际工作线程和资源退出，私有文件仍受本会话管理。")
+                    runtimeText.get(RuntimeMessageCopy.SEG_PREPARE_BUDGET))
             }
         }
         preparationTimeout = timeout
@@ -407,7 +408,7 @@ class AndroidSegmentRecordingRuntime internal constructor(
                     if (active === job) invalidatePreview(job, RegionPreviewInvalidation.HOST_DISAPPEARED)
                 } else {
                     previewFrame = frame
-                    setPhase(job, RecordingSegmentsPhase.PREPARING, "已取得系统授权流中的一张冻结画面。请检查实际内容后框选并明确确认；尚未录制或采集声音。")
+                    setPhase(job, RecordingSegmentsPhase.PREPARING, runtimeText.get(RuntimeMessageCopy.SEG_FROZEN_FRAME))
                 }
             }
             return true
@@ -451,7 +452,7 @@ class AndroidSegmentRecordingRuntime internal constructor(
         val timeout = Runnable {
             if (active === job && !job.fence.isCaptureClosed) {
                 job.fence.revoke(job.descriptor.session); job.cancellation.cancel(); lease.abandon(); capture?.cancel()
-                setPhase(job, RecordingSegmentsPhase.RECOVERY_REQUIRED, "已请求停止，但系统资源尚未确认退出。相关文件和前台状态保留，不能开始新任务。")
+                setPhase(job, RecordingSegmentsPhase.RECOVERY_REQUIRED, runtimeText.get(RuntimeMessageCopy.SEG_STOP_UNCONFIRMED))
             }
         }
         finalizationTimeout = timeout; main.postDelayed(timeout, limits.finalizationTimeoutUs / 1000)
@@ -540,19 +541,19 @@ class AndroidSegmentRecordingRuntime internal constructor(
         val tooSlow = (outcome as? RecordingOutcome.Failed)?.error == RecordingError.DEVICE_TOO_SLOW
         val tooSlowText = if (tooSlow) runtimeText.get(RuntimeMessageCopy.RECORDING_DEVICE_TOO_SLOW) else null
         if (outcome is RecordingOutcome.Failed) job.captureNotice =
-            tooSlowText ?: "录制中断或最后一段未完成，仅尝试保存此前已关闭的有效片段。"
+            tooSlowText ?: runtimeText.get(RuntimeMessageCopy.SEG_INTERRUPTED)
         else job.fence.stopReason?.takeIf { it != RecordingStopReason.USER_STOP }?.let {
-            job.captureNotice = recordingStopReasonLabel(it) + "。成片仅包含安全关闭并通过验证的已录部分。"
+            job.captureNotice = runtimeText.get(RuntimeMessageCopy.SEG_CAPTURE_STOPPED, runtimeText.get(recordingStopReasonCopy(it)))
         }
         if (!confirmed) {
             if (job.journalCreated) runCatching { segmentStorage.fence(session) }
-            main.post { setPhase(job, RecordingSegmentsPhase.RECOVERY_REQUIRED, "系统资源未确认退出，片段保留；请完全退出应用后恢复检查。") }
+            main.post { setPhase(job, RecordingSegmentsPhase.RECOVERY_REQUIRED, runtimeText.get(RuntimeMessageCopy.SEG_RESOURCES_UNCONFIRMED)) }
             return // Retain global owner and active job; no replacement native lane.
         }
         if (!job.journalCreated) {
             main.post {
                 setPhase(job, if (job.fence.isDiscarded) RecordingSegmentsPhase.CANCELLED else RecordingSegmentsPhase.FAILED,
-                    tooSlowText ?: "未形成可处理的录制片段。需要重新选择并申请系统授权。")
+                    tooSlowText ?: runtimeText.get(RuntimeMessageCopy.SEG_NO_SEGMENTS))
                 finishOwner(job, false)
             }; return
         }
@@ -564,8 +565,8 @@ class AndroidSegmentRecordingRuntime internal constructor(
             main.post {
                 selected = retained
                 if (retained != null) showSnapshot(retained, RecordingSegmentsPhase.RECOVERY_REQUIRED,
-                    tooSlowText ?: if (!foreground) "录制已关闭，私有片段保留。回到前台后可尝试处理。" else "录制未完成或被中断。有效私有片段保留，可尝试处理或明确放弃。")
-                else setPhase(job, RecordingSegmentsPhase.RECOVERY_REQUIRED, "片段状态待恢复，未发布成功结果。")
+                    tooSlowText ?: if (!foreground) runtimeText.get(RuntimeMessageCopy.SEG_CLOSED_BACKGROUND) else runtimeText.get(RuntimeMessageCopy.SEG_INCOMPLETE))
+                else setPhase(job, RecordingSegmentsPhase.RECOVERY_REQUIRED, runtimeText.get(RuntimeMessageCopy.SEG_PENDING_RECOVERY))
                 finishOwner(job, bridge.requiresProcessRecovery())
             }; return
         }
@@ -582,8 +583,8 @@ class AndroidSegmentRecordingRuntime internal constructor(
                 main.post {
                     selected = snapshot
                     if (snapshot != null) showSnapshot(snapshot, RecordingSegmentsPhase.RECOVERY_REQUIRED,
-                        "本次处理已停止，私有片段保留，未发布新的成片。")
-                    else setPhase(job, RecordingSegmentsPhase.RECOVERY_REQUIRED, "处理已停止，但片段清单暂不可读取。未确认清理或发布，请重新打开应用恢复检查。")
+                        runtimeText.get(RuntimeMessageCopy.SEG_PROCESSING_STOPPED))
+                    else setPhase(job, RecordingSegmentsPhase.RECOVERY_REQUIRED, runtimeText.get(RuntimeMessageCopy.SEG_STOPPED_UNREADABLE))
                     finishOwner(job, bridge.requiresProcessRecovery())
                 }
             }
@@ -611,17 +612,17 @@ class AndroidSegmentRecordingRuntime internal constructor(
                     // cancel cannot erase an already-published user result as cleanup.
                     completedReference = result.reference
                     if (snapshot != null) showSnapshot(snapshot, RecordingSegmentsPhase.SUCCEEDED,
-                        (job.captureNotice?.plus("\n") ?: "") + "新视频已验证并入库。私有原片段仍保留，可明确清理；成片可继续裁剪或压缩。")
+                        (job.captureNotice?.plus("\n") ?: "") + runtimeText.get(RuntimeMessageCopy.SEG_PUBLISHED))
                     else presentation = RecordingSegmentsPresentation(RecordingSegmentsPhase.SUCCEEDED,
                         recipe = job.descriptor.regionCaptureRecipe, verifiedOutputAvailable = true,
-                        notice = "成片已验证并入库；私有片段清单暂不可读取，未宣称已清理。请稍后恢复检查。")
+                        notice = runtimeText.get(RuntimeMessageCopy.SEG_PUBLISHED_UNREADABLE))
                     published()
                 }
                 is EditRunResult.Stopped -> if (snapshot != null) showSnapshot(snapshot,
                     if (result.requiresRecovery) RecordingSegmentsPhase.RECOVERY_REQUIRED else RecordingSegmentsPhase.FAILED,
                     errorText(EditFailure(result.error), runtimeText))
                 else setPhase(job, RecordingSegmentsPhase.RECOVERY_REQUIRED,
-                    "处理已停止，但片段清单和提交状态暂不可读取。文件保留，请重新打开应用恢复核对。")
+                    runtimeText.get(RuntimeMessageCopy.SEG_STOPPED_STATE_UNREADABLE))
             }
             finishOwner(job, bridge.requiresProcessRecovery())
         }
@@ -639,7 +640,7 @@ class AndroidSegmentRecordingRuntime internal constructor(
         try { worker.execute { runOwnedJob(job) { process(job) } } }
         catch (_: java.util.concurrent.RejectedExecutionException) {
             showSnapshot(selected, RecordingSegmentsPhase.RECOVERY_REQUIRED,
-                "处理队列暂时繁忙，本次重试未开始。私有片段保留，请稍后重试。")
+                runtimeText.get(RuntimeMessageCopy.SEG_RETRY_BUSY))
             finishOwner(job, false)
         }
     }
@@ -657,7 +658,7 @@ class AndroidSegmentRecordingRuntime internal constructor(
                 val next = snapshots[(previousIndex + 1) % snapshots.size]
                 selected = next
                 showSnapshot(next, if (next.publishedReference != null) RecordingSegmentsPhase.SUCCEEDED else RecordingSegmentsPhase.RECOVERY_REQUIRED,
-                    "正在查看另一组已保留私有片段。不会恢复或复用系统录屏授权。")
+                    runtimeText.get(RuntimeMessageCopy.SEG_NEXT_GROUP))
             }
         } } catch (_: java.util.concurrent.RejectedExecutionException) { /* Existing owner remains authoritative. */ }
     }
@@ -675,7 +676,7 @@ class AndroidSegmentRecordingRuntime internal constructor(
         try { worker.execute { runOwnedJob(job) { cleanupDiscard(job) } } }
         catch (_: java.util.concurrent.RejectedExecutionException) {
             showSnapshot(selected, if (selected.publishedReference != null) RecordingSegmentsPhase.SUCCEEDED else RecordingSegmentsPhase.RECOVERY_REQUIRED,
-                "处理队列暂时繁忙，本次清理未开始。私有片段和已发布成片保留，请稍后重试。")
+                runtimeText.get(RuntimeMessageCopy.SEG_CLEANUP_BUSY))
             finishOwner(job, false)
         }
     }
@@ -692,12 +693,12 @@ class AndroidSegmentRecordingRuntime internal constructor(
                 completedReference = finalRef
                 presentation = RecordingSegmentsPresentation(if (finalRef == null) RecordingSegmentsPhase.CANCELLED else RecordingSegmentsPhase.SUCCEEDED,
                     recipe = job.descriptor.regionCaptureRecipe, verifiedOutputAvailable = finalRef != null,
-                    notice = "已清理本次私有片段。文件删除不代表物理安全擦除；已发布成片不会因清理片段被删除。")
+                    notice = runtimeText.get(RuntimeMessageCopy.SEG_CLEANED))
             } else if (snapshot != null) showSnapshot(snapshot,
                 if (snapshot.publishedReference != null) RecordingSegmentsPhase.SUCCEEDED else RecordingSegmentsPhase.RECOVERY_REQUIRED,
-                "仍有私有片段未确认清理。没有宣称已经全部删除；已发布成片保留。请稍后重试或重启恢复检查。")
+                runtimeText.get(RuntimeMessageCopy.SEG_CLEANUP_UNCONFIRMED))
             else setPhase(job, RecordingSegmentsPhase.RECOVERY_REQUIRED,
-                "清理操作已结束，但无法核对剩余片段。没有宣称已经全部删除，请重新打开应用恢复检查。")
+                runtimeText.get(RuntimeMessageCopy.SEG_CLEANUP_UNVERIFIABLE))
             finishOwner(job, bridge.requiresProcessRecovery())
         }
     }
@@ -778,7 +779,7 @@ class AndroidSegmentRecordingRuntime internal constructor(
             if (active === job) {
                 ready = false; processingWatchdog.completed(job)
                 setPhase(job, RecordingSegmentsPhase.RECOVERY_REQUIRED,
-                    "存储或处理发生异常，提交 / 清理结果待核对。相关文件和任务所有权保留，请完全退出应用后恢复检查。")
+                    runtimeText.get(RuntimeMessageCopy.SEG_STORAGE_EXCEPTION))
                 OrdinaryMediaNativeResources.unconfirmed(); activityChanged()
             }
         }

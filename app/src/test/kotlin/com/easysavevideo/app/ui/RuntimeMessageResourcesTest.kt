@@ -108,7 +108,7 @@ class RuntimeMessageResourcesTest {
                     RuntimeMessageCopy.LIBRARY_BATCH_MOVE_SUMMARY -> text.get(key, 1, 2, 3, 4, 5, 6)
                     RuntimeMessageCopy.EXPORT_SHARE_OPENED, RuntimeMessageCopy.EXPORT_CAPACITY,
                     RuntimeMessageCopy.SHARE_COPY_CAPACITY -> text.get(key, 8)
-                    RuntimeMessageCopy.EXPORT_ITEM_LABEL -> text.get(key, "abcd1234")
+                    RuntimeMessageCopy.EXPORT_ITEM_LABEL, RuntimeMessageCopy.SEG_CAPTURE_STOPPED -> text.get(key, "abcd1234")
                     RuntimeMessageCopy.EXPORT_RECORD_LABEL -> text.get(key, "item", "provider", 3)
                     else -> text.get(key)
                 }

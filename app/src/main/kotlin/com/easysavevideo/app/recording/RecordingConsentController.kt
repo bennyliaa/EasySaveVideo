@@ -36,7 +36,8 @@ internal fun canAcceptRecordingConsent(pending: PendingRecordingConsent?, stage:
 private object RecordingConsentMemory {
     var pending by mutableStateOf<PendingRecordingConsent?>(null)
     var audioPermissionDenied by mutableStateOf(false)
-    var notice by mutableStateOf<String?>(null)
+    /** A resource id rendered in the current UI language. */
+    var notice by mutableStateOf<Int?>(null)
 }
 
 internal const val RECORDING_PROJECTION_REQUEST_CODE = 41_320
@@ -137,12 +138,12 @@ class RecordingConsentController(
         val data = result.data
         if (result.resultCode != Activity.RESULT_OK || data == null || !isRequestAllowed(pending.requestId) ||
             pending.defaultDisplayOnly != requiresDefaultDisplay(pending.requestId)) {
-            RecordingConsentMemory.notice = "未获得本次系统录制授权，未开始录制。"
+            RecordingConsentMemory.notice = com.easysavevideo.app.R.string.rec7_consent_denied
             onDenied(pending.requestId)
         } else {
             try { onGrant(pending.requestId, result.resultCode, data) }
             catch (_: RuntimeException) {
-                RecordingConsentMemory.notice = "本次授权未能交接，未重新使用授权。请重新开始。"
+                RecordingConsentMemory.notice = com.easysavevideo.app.R.string.rec7_consent_handoff
                 onDenied(pending.requestId)
             }
         }
@@ -156,7 +157,7 @@ class RecordingConsentController(
         if (!granted) {
             RecordingConsentMemory.pending = null
             RecordingConsentMemory.audioPermissionDenied = true
-            RecordingConsentMemory.notice = "内部声音权限未允许。请选择无声音重新开始，或取消。"
+            RecordingConsentMemory.notice = com.easysavevideo.app.R.string.rec7_audio_denied
             onAudioDenied(pending.requestId)
         } else if (!isRequestAllowed(pending.requestId)) {
             RecordingConsentMemory.pending = null
@@ -178,7 +179,7 @@ class RecordingConsentController(
 
     val requestInFlight: Boolean get() = RecordingConsentMemory.pending != null
     val audioPermissionDenied: Boolean get() = RecordingConsentMemory.audioPermissionDenied
-    val notice: String? get() = RecordingConsentMemory.notice
+    val notice: Int? get() = RecordingConsentMemory.notice
     val waitingForAudio: Boolean get() = RecordingConsentMemory.pending?.let {
         it.stage == RecordingConsentStage.AUDIO && !it.cancelled
     } == true
@@ -227,7 +228,7 @@ class RecordingConsentController(
 
     private fun abandonFailedLaunch(requestId: String) {
         RecordingConsentMemory.pending = null
-        RecordingConsentMemory.notice = "系统授权页面暂时不可用，未开始录制。"
+        RecordingConsentMemory.notice = com.easysavevideo.app.R.string.rec7_consent_unavailable
         onDenied(requestId)
     }
 

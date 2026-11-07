@@ -22,6 +22,8 @@ class HardcodedCopyScanTest {
             "library/export/AndroidExportRuntime.kt", "library/export/AndroidExportPort.kt", "library/share/LibraryShareOwner.kt",
             "library/LibraryScreen.kt", "library/LibraryV5Parts.kt", "library/LibraryExportDialog.kt", "library/LibraryExportStatus.kt",
             "library/AndroidLibraryRuntime.kt", "library/LibraryBatchDelete.kt",
+            "recording/RecordingScreen.kt", "recording/AndroidSegmentRecordingRuntime.kt", "recording/RecordingConsentController.kt",
+            "recording/ui/RecordingSegmentsCard.kt", "recording/ui/RecordingPresentation.kt", "recording/ui/RecordingPreviewPresentation.kt",
         )
         val found = cleaned.flatMap { cjkLiterals(File(root, it)) }
         assertTrue(found.joinToString(), found.isEmpty())

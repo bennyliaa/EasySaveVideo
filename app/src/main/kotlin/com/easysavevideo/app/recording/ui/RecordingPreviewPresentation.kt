@@ -5,14 +5,13 @@ import com.easysavevideo.recording.RegionPreviewSnapshot
 
 enum class RecordingSelectionMode { BASIC, PROPORTIONAL, AUTHORIZED_FRAME }
 
-internal fun recordingSelectionModeLabel(mode: RecordingSelectionMode): String = when (mode) {
-    RecordingSelectionMode.BASIC -> "基础录制"
-    RecordingSelectionMode.PROPORTIONAL -> "比例示意录制"
-    RecordingSelectionMode.AUTHORIZED_FRAME -> "授权帧选区"
+/** Mode names for sentences such as "request %s again"; display copy lives in resources. */
+internal fun recordingSelectionModeResource(mode: RecordingSelectionMode): Int = when (mode) {
+    RecordingSelectionMode.BASIC -> com.easysavevideo.app.R.string.rec7_mode_basic
+    RecordingSelectionMode.PROPORTIONAL -> com.easysavevideo.app.R.string.rec7_mode_proportional
+    RecordingSelectionMode.AUTHORIZED_FRAME -> com.easysavevideo.app.R.string.rec7_mode_frame
 }
 
-internal const val recordingPreviewScopeDisclosure =
-    "授权帧模式仅用于当前可见的 ESV 浏览器：展示本次系统授权流中的一张冻结画面，不是实时预览，也不支持预览任意其他应用。尺寸相同不能证明来源正确，请亲自核对画面。"
 
 internal fun recordingPreviewSelectionError(snapshot: RegionPreviewSnapshot, bounds: RegionNormalizedRect, nowUs: Long): String? =
     recordingPreviewProblem(snapshot, bounds, nowUs)?.chinese

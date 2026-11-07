@@ -140,29 +140,6 @@ fun dragRecordingRegion(bounds: RegionNormalizedRect, handle: RecordingRegionHan
     return RegionNormalizedRect(left, top, right, bottom)
 }
 
-fun recordingRegionSummary(bounds: RegionNormalizedRect): String =
-    String.format(Locale.ROOT, "所选范围：左 %.1f%% · 上 %.1f%% · 右 %.1f%% · 下 %.1f%%", bounds.left * 100, bounds.top * 100, bounds.right * 100, bounds.bottom * 100)
-
-fun recordingEffectiveCropSummary(recipe: RegionCaptureRecipe): String = recipe.pixelCrop.let {
-    "向内偶数像素对齐后：左 ${it.left} · 上 ${it.top} · 右 ${it.right} · 下 ${it.bottom}（右 / 下边界不含）· ${it.width} × ${it.height} 像素"
-}
-
-fun recordingSegmentsPhaseLabel(phase: RecordingSegmentsPhase): String = when (phase) {
-    RecordingSegmentsPhase.PREPARING -> "准备分段录制，尚未确认首帧"
-    RecordingSegmentsPhase.RECORDING -> "分段录制中"
-    RecordingSegmentsPhase.PAUSING -> "正在关闭当前片段"
-    RecordingSegmentsPhase.PAUSED -> "已暂停，暂停时间不进入成片"
-    RecordingSegmentsPhase.RESUMING -> "正在准备下一片段"
-    RecordingSegmentsPhase.STOPPING -> "正在停止并关闭片段"
-    RecordingSegmentsPhase.PROCESSING -> "正在按录制顺序合成视频"
-    RecordingSegmentsPhase.VERIFYING -> "正在验证合成结果，尚未保存成功"
-    RecordingSegmentsPhase.SUCCEEDED -> "已验证并保存到媒体库"
-    RecordingSegmentsPhase.RECOVERY_REQUIRED -> "需要恢复检查，保存状态待核对"
-    RecordingSegmentsPhase.CANCELLING -> "正在放弃，等待资源关闭"
-    RecordingSegmentsPhase.CANCELLED -> "已放弃，不保存成片"
-    RecordingSegmentsPhase.FAILED -> "处理未完成，尚未保存成片"
-}
-
 /** A repeated control/deadline may not hide an already visible uncertain-owner warning. */
 fun recordingPreserveWaitingPhase(current: RecordingSegmentsPhase?, requested: RecordingSegmentsPhase, sameOwner: Boolean = true): RecordingSegmentsPhase =
     if (sameOwner && current == RecordingSegmentsPhase.RECOVERY_REQUIRED && requested !in setOf(

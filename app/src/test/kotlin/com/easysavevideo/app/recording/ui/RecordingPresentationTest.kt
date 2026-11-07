@@ -5,6 +5,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RecordingPresentationTest {
+    /** The on-screen crop summary is the region_pixel_summary resource filled with the recipe's pixel crop. */
+    private fun recordingEffectiveCropSummary(recipe: RegionCaptureRecipe): String = recipe.pixelCrop.let {
+        String.format(java.util.Locale.ROOT, com.easysavevideo.app.ResourceTextFixture.text(com.easysavevideo.app.R.string.region_pixel_summary, "values"),
+            it.left, it.top, it.right, it.bottom, it.width, it.height)
+    }
     private val geometry = CaptureDisplayGeometry(1080, 1920, 0, CaptureInsets(top = 80, bottom = 96))
     private val setup = RecordingRegionSetup(geometry, CaptureScopeEvidence.API34_PLUS_EXPLICIT_DEFAULT_DISPLAY, true)
     private val bounds = RegionNormalizedRect(0.2, 0.2, 0.8, 0.8)
@@ -166,8 +171,8 @@ class RecordingPresentationTest {
         rejects { RecordingSegmentsPresentation(RecordingSegmentsPhase.RECORDING, canRetryProcessing = true) }
         val success = RecordingSegmentsPresentation(RecordingSegmentsPhase.SUCCEEDED, verifiedOutputAvailable = true)
         assertTrue(success.verifiedOutputAvailable); assertFalse(success.active); assertFalse(success.canDiscard)
-        assertTrue(recordingSegmentsPhaseLabel(RecordingSegmentsPhase.VERIFYING).contains("尚未"))
-        assertTrue(recordingSegmentsPhaseLabel(RecordingSegmentsPhase.RECOVERY_REQUIRED).contains("保存状态待核对"))
+        assertTrue(com.easysavevideo.app.ResourceTextFixture.text(com.easysavevideo.app.recording.recordingSegmentsPhaseResource(RecordingSegmentsPhase.VERIFYING, false)).contains("尚未"))
+        assertTrue(com.easysavevideo.app.ResourceTextFixture.text(com.easysavevideo.app.recording.recordingSegmentsPhaseResource(RecordingSegmentsPhase.RECOVERY_REQUIRED, false)).contains("保存状态待核对"))
     }
 
     @Test fun successfulRawCleanupIsSeparateFromDiscardAndRequiresRetainedRows() {
