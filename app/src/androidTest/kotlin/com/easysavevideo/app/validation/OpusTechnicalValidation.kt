@@ -166,6 +166,10 @@ internal object OpusTechnicalValidation {
             if (captureStarted) {
                 val snapshot = OwnedDirectTechnicalDiagnostics.end(operationId)
                 row.put("stages", JSONArray(snapshot.stages.map { it.name }))
+                // B2 release diagnostics: bounded enum/component/class-name events from production observation points.
+                row.put("diagnostic_events", JSONArray(snapshot.events.map { e ->
+                    listOfNotNull(e.event.name, e.role?.name, e.codecName, e.failure, e.detail).joinToString("|") }))
+                    .put("diagnostic_events_dropped", snapshot.droppedEvents)
                 snapshot.observation?.let { observed ->
                     row.put("video_frames", observed.video.displayedFrames)
                     observed.audio?.let { audio ->
@@ -257,9 +261,9 @@ internal object OpusTechnicalValidation {
                     .put("declared_equals_delay_offset_zero", kotlin.math.abs(offset) <= 1 && measured.getDouble("normalised_peak") >= 0.99)
                 result.put("chirp_offset_preskip312", measured)
                 // Manager option A: insert CodecDelay = 6.5 ms (+ SeekPreRoll = 80 ms). Not a two-byte edit.
-                // (i) pre_skip 312 + CodecDelay + SeekPreRoll: the verification case (declared == true delay).
-                // (ii) pre_skip 0 + CodecDelay only: shows which declaration the platform decoder follows.
-                for ((key, base, preroll) in listOf(Triple("chirp_offset_codecdelay_preskip312", declared, 80_000_000L),
+                // (i) pre_skip 312 + CodecDelay only (manager 2026-11-07: both declarations equal, no SeekPreRoll,
+                // no widened size field): the formal verification case. (ii) pre_skip 0 + CodecDelay only.
+                for ((key, base, preroll) in listOf(Triple("chirp_offset_codecdelay_preskip312", declared, null as Long?),
                     Triple("chirp_offset_codecdelay_preskip0", bytes, null))) {
                     try {
                         val (inserted, insertMeta) = OpusPlatformMeasurement.withCodecDelay(base, 6_500_000L, preroll)
