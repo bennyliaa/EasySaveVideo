@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- V7 B4：发现参数改为分段与下拉控件，取值范围不变 -->
+    <string name="disc7_columns_segment">%1$d 列</string>
+    <string name="disc7_pagesize_change">更改每页结果数，当前为 %1$d</string>
+    <string name="disc7_pagesize_value">每页 %1$d 条</string>
+    <string name="disc7_repeat_change">更改重复策略，当前为%1$s</string>
+    <string name="disc7_intensity_power">省电</string>
+    <string name="disc7_intensity_balanced">均衡</string>
+    <string name="disc7_intensity_active">积极</string>
+</resources>

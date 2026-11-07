@@ -1,15 +1,9 @@
 package com.easysavevideo.app.ui.shell
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.RadioButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
 import com.easysavevideo.app.R
 import com.easysavevideo.app.theme.*
 import com.easysavevideo.core.model.*
@@ -31,42 +25,17 @@ internal fun discoveryIntensityLabel(mode: DiscoveryMode): Int = when (mode) {
     val v = LocalEsvVisuals.current
     EsvText(stringResource(R.string.settings_discovery_scope), style = v.captionTextStyle)
     if (!enabled) EsvText(stringResource(R.string.settings_discovery_wait), style = v.captionTextStyle)
+    // V7 B4: segmented and dropdown controls; the explicit edits keep the 1..6 and 1..100 ranges.
     EsvText(stringResource(R.string.settings_discovery_columns, settings.columns))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-        EsvButton(stringResource(R.string.settings_discovery_columns_less), { onEdit(SettingsEdit.DiscoveryColumns(-1)) }, enabled = enabled && settings.columns > 1)
-        EsvButton(stringResource(R.string.settings_discovery_columns_more), { onEdit(SettingsEdit.DiscoveryColumns(1)) }, enabled = enabled && settings.columns < 6)
-    }
+    DiscoveryColumnsSegmented(settings.columns, enabled) { onEdit(SettingsEdit.DiscoveryColumnsSet(it)) }
     EsvText(stringResource(R.string.settings_discovery_pagesize, settings.pageSize))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-        EsvButton(stringResource(R.string.settings_discovery_pagesize_less), { onEdit(SettingsEdit.DiscoveryPageSize(-1)) }, enabled = enabled && settings.pageSize > 1)
-        EsvButton(stringResource(R.string.settings_discovery_pagesize_more), { onEdit(SettingsEdit.DiscoveryPageSize(1)) }, enabled = enabled && settings.pageSize < 100)
-    }
+    DiscoveryPageSizeDropdown(settings.pageSize, DISCOVERY_PAGE_SIZE_CHOICES.toList(), enabled) { onEdit(SettingsEdit.DiscoveryPageSizeSet(it)) }
     EsvText(stringResource(R.string.settings_discovery_repeat), style = v.sectionTextStyle)
-    Column(Modifier.selectableGroup()) {
-        RepeatPolicy.entries.forEach { policy ->
-            DiscoveryPreferenceOption(stringResource(discoveryRepeatLabel(policy)), settings.repeatPolicy == policy, enabled) {
-                onEdit(SettingsEdit.DiscoveryRepeat(policy))
-            }
-        }
-    }
+    DiscoveryRepeatDropdown(settings.repeatPolicy, enabled) { onEdit(SettingsEdit.DiscoveryRepeat(it)) }
     EsvText(stringResource(R.string.settings_discovery_intensity), style = v.sectionTextStyle)
-    Column(Modifier.selectableGroup()) {
-        DiscoveryMode.entries.forEach { mode ->
-            DiscoveryPreferenceOption(stringResource(discoveryIntensityLabel(mode)), settings.mode == mode, enabled) {
-                onEdit(SettingsEdit.DiscoveryIntensity(mode))
-            }
-        }
-    }
+    DiscoveryIntensitySegmented(settings.mode, enabled) { onEdit(SettingsEdit.DiscoveryIntensity(it)) }
     EsvText(stringResource(R.string.settings_discovery_intensity_scope), style = v.captionTextStyle)
     EsvButton(stringResource(R.string.settings_discovery_defaults), { onEdit(SettingsEdit.DiscoveryDefaults) },
         enabled = enabled && settings != DiscoverySettings())
     EsvText(stringResource(R.string.settings_discovery_defaults_scope), style = v.captionTextStyle)
-}
-
-@Composable private fun DiscoveryPreferenceOption(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = selected, enabled = enabled,
-        role = Role.RadioButton, onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
-        RadioButton(selected = selected, onClick = null, enabled = enabled)
-        EsvText(label, modifier = Modifier.weight(1f))
-    }
 }

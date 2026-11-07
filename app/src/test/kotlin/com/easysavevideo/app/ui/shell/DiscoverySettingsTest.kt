@@ -151,11 +151,43 @@ class DiscoverySettingsTest {
         for (key in listOf("discovery_columns", "discovery_page_size", "discovery_repeat", "discovery_mode"))
             assertTrue("Existing store reads and writes $key", Regex("\"$key\"").findAll(store).count() >= 2)
     }
-    @Test fun pageHasRadioSemanticsBoundedControlsAndNoIndependentStateOrScroll() {
+    @Test fun pageUsesSegmentedAndDropdownControlsWithUnchangedRangesAndNoIndependentState() {
+        // V7 B4: the ±1 buttons became segmented (columns, intensity) and dropdown (page size, repeat) controls.
         val source = read("src/main/kotlin/com/easysavevideo/app/ui/shell/DiscoverySettingsDetail.kt")
-        assertTrue(source.contains("role = Role.RadioButton")); assertTrue(source.contains("Modifier.selectableGroup()"))
-        assertTrue(source.contains("heightIn(min = 48.dp)")); assertTrue(source.contains("FlowRow("))
+        for (required in listOf("DiscoveryColumnsSegmented(settings.columns, enabled) { onEdit(SettingsEdit.DiscoveryColumnsSet(it)) }",
+            "DiscoveryPageSizeDropdown(settings.pageSize, DISCOVERY_PAGE_SIZE_CHOICES.toList(), enabled) { onEdit(SettingsEdit.DiscoveryPageSizeSet(it)) }",
+            "DiscoveryRepeatDropdown(settings.repeatPolicy, enabled) { onEdit(SettingsEdit.DiscoveryRepeat(it)) }",
+            "DiscoveryIntensitySegmented(settings.mode, enabled) { onEdit(SettingsEdit.DiscoveryIntensity(it)) }")) assertTrue(required, source.contains(required))
         for (forbidden in listOf("remember", "verticalScroll(", "SharedPreferences", "ViewModel", "clearHistory", "requestMore")) assertFalse(source.contains(forbidden))
-        for (bound in listOf("settings.columns > 1", "settings.columns < 6", "settings.pageSize > 1", "settings.pageSize < 100")) assertTrue(source.contains(bound))
+        val controls = read("src/main/kotlin/com/easysavevideo/app/ui/shell/DiscoveryParameterControls.kt")
+        assertTrue(controls.contains("SingleChoiceSegmentedButtonRow")); assertTrue(controls.contains("EsvWindowLocale {"))
+        assertEquals(4, Regex("""heightIn\(min = 48\.dp\)""").findAll(controls).count())
+        for (forbidden in listOf("SharedPreferences", "ViewModel", "clearHistory", "requestMore", "LaunchedEffect")) assertFalse(controls.contains(forbidden))
+        assertEquals(1..6, DISCOVERY_COLUMN_CHOICES); assertEquals(1..100, DISCOVERY_PAGE_SIZE_CHOICES)
+    }
+    @Test fun explicitValueEditsAcceptExactlyTheOldRangesAndTouchOnlyTheirField() {
+        for (value in 1..6) {
+            val next = SettingsEdit.DiscoveryColumnsSet(value).applyTo(original)
+            assertEquals(original.discovery.copy(columns = value), next.discovery); untouched(next)
+        }
+        for (value in 1..100) {
+            val next = SettingsEdit.DiscoveryPageSizeSet(value).applyTo(original)
+            assertEquals(original.discovery.copy(pageSize = value), next.discovery); untouched(next)
+        }
+        for (bad in listOf(Int.MIN_VALUE, -1, 0, 7, Int.MAX_VALUE)) assertThrows(IllegalArgumentException::class.java) { SettingsEdit.DiscoveryColumnsSet(bad) }
+        for (bad in listOf(Int.MIN_VALUE, -1, 0, 101, Int.MAX_VALUE)) assertThrows(IllegalArgumentException::class.java) { SettingsEdit.DiscoveryPageSizeSet(bad) }
+        assertNotNull(applyDiscoverySettingsEdit(original, SettingsEdit.DiscoveryPageSizeSet(50), true, true, true, EsvDestination.SETTINGS, EsvDestination.SETTINGS))
+        assertNull(applyDiscoverySettingsEdit(original, SettingsEdit.DiscoveryColumnsSet(3), true, false, true, EsvDestination.SETTINGS, EsvDestination.SETTINGS))
+    }
+    @Test fun filterPanelPageChoicesKeepTheTenItemStepsPlusTheCurrentValue() {
+        assertEquals((10..100 step 10).toList(), discoveryPanelPageSizeChoices(20))
+        assertEquals(listOf(10, 20, 30, 37, 40, 50, 60, 70, 80, 90, 100), discoveryPanelPageSizeChoices(37))
+        assertEquals(listOf(3, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100), discoveryPanelPageSizeChoices(3))
+        assertTrue(discoveryPanelPageSizeChoices(5).all { it in 1..100 })
+    }
+    @Test fun launcherLabelFollowsTheLocalizedAppName() {
+        val manifest = read("src/main/AndroidManifest.xml")
+        assertEquals(2, Regex("android:label=\"@string/ui_app_name\"").findAll(manifest).count())
+        assertFalse(manifest.contains("android:label=\"EasySaveVideo\""))
     }
 }

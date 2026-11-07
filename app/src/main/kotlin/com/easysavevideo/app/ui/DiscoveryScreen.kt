@@ -264,20 +264,15 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             EsvText(stringResource(R.string.discovery_copy_17), style = v.captionTextStyle)
             }
             EsvText(stringResource(R.string.flow_discoveryscreen_25), style = v.captionTextStyle)
-            RepeatPolicy.entries.forEach { policy -> EsvButton((if (settings.repeatPolicy == policy) "✓ " else "") + policyText(policy), onClick = { onSettings(SettingsEdit.DiscoveryRepeat(policy)) }, enabled = settingsEditable) }
+            // V7 B4: dropdown/segmented controls; the panel keeps its 10..100 page steps and the 1..6 columns.
+            DiscoveryRepeatDropdown(settings.repeatPolicy, settingsEditable) { onSettings(SettingsEdit.DiscoveryRepeat(it)) }
             EsvText(stringResource(R.string.discovery_copy_18, settings.pageSize, settings.columns), style = v.captionTextStyle)
-            Row(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                EsvButton(stringResource(R.string.flow_discoveryscreen_27), onClick = { onSettings(SettingsEdit.DiscoveryPagePresetStep(-10)) }, enabled = settingsEditable && settings.pageSize > 10)
-                EsvButton(stringResource(R.string.flow_discoveryscreen_28), onClick = { onSettings(SettingsEdit.DiscoveryPagePresetStep(10)) }, enabled = settingsEditable && settings.pageSize < 100)
+            DiscoveryPageSizeDropdown(settings.pageSize, discoveryPanelPageSizeChoices(settings.pageSize), settingsEditable) {
+                onSettings(SettingsEdit.DiscoveryPageSizeSet(it))
             }
             if (advancedOptions) {
-            Row(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                EsvButton(stringResource(R.string.flow_discoveryscreen_29), onClick = { onSettings(SettingsEdit.DiscoveryColumns(-1)) }, enabled = settingsEditable && settings.columns > 1)
-                EsvButton(stringResource(R.string.flow_discoveryscreen_30), onClick = { onSettings(SettingsEdit.DiscoveryColumns(1)) }, enabled = settingsEditable && settings.columns < 6)
-            }
-            DiscoveryMode.entries.forEach { mode -> EsvButton((if (settings.mode == mode) "✓ " else "") + when(mode) {
-                DiscoveryMode.POWER_SAVING -> stringResource(R.string.discovery_copy_19); DiscoveryMode.BALANCED -> stringResource(R.string.discovery_copy_20); DiscoveryMode.AGGRESSIVE -> stringResource(R.string.discovery_copy_21)
-            }, onClick = { onSettings(SettingsEdit.DiscoveryIntensity(mode)) }, enabled = settingsEditable) }
+            DiscoveryColumnsSegmented(settings.columns, settingsEditable) { onSettings(SettingsEdit.DiscoveryColumnsSet(it)) }
+            DiscoveryIntensitySegmented(settings.mode, settingsEditable) { onSettings(SettingsEdit.DiscoveryIntensity(it)) }
             DiscoveryPowerControls(state, controller)
             EsvText(stringResource(R.string.flow_discoveryscreen_31), style = v.titleTextStyle)
             if (appliedReadable) {
@@ -455,17 +450,9 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                     onClick = { search() }, enabled = canSearch, modifier = Modifier.fillMaxWidth())
             }
             DiscoverySidebarSection(stringResource(R.string.discovery_visual_page_size, settings.pageSize)) {
-                // Compact stepper: labelled icon buttons keep one line at any text scale.
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                    OutlinedIconButton(onClick = { onSettings(SettingsEdit.DiscoveryPagePresetStep(-10)) }, enabled = settingsEditable && settings.pageSize > 10,
-                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
-                        Icon(EsvGlyphs.minus, contentDescription = stringResource(R.string.flow_discoveryscreen_27))
-                    }
-                    EsvText("${settings.pageSize}", style = v.bodyTextStyle)
-                    OutlinedIconButton(onClick = { onSettings(SettingsEdit.DiscoveryPagePresetStep(10)) }, enabled = settingsEditable && settings.pageSize < 100,
-                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
-                        Icon(EsvGlyphs.plus, contentDescription = stringResource(R.string.flow_discoveryscreen_28))
-                    }
+                // V7 B4: a dropdown of the panel's existing ten-item steps (10..100), plus the current value.
+                DiscoveryPageSizeDropdown(settings.pageSize, discoveryPanelPageSizeChoices(settings.pageSize), settingsEditable) {
+                    onSettings(SettingsEdit.DiscoveryPageSizeSet(it))
                 }
             }
             OutlinedButton(onClick = { options = true }, shape = RoundedCornerShape(v.buttonCorner),

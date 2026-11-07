@@ -85,6 +85,16 @@ sealed interface SettingsEdit {
         override fun applyTo(current: AppSettings) = current.copy(discovery = current.discovery.copy(
             pageSize = (current.discovery.pageSize + delta).coerceIn(1, 100)))
     }
+    /** V7 B4: segmented/dropdown choice of an explicit value; the legal range is unchanged (1..6). */
+    data class DiscoveryColumnsSet(val columns: Int) : DiscoveryEdit {
+        init { require(columns in 1..6) }
+        override fun applyTo(current: AppSettings) = current.copy(discovery = current.discovery.copy(columns = columns))
+    }
+    /** V7 B4: dropdown choice of an explicit value; the legal range is unchanged (1..100). */
+    data class DiscoveryPageSizeSet(val pageSize: Int) : DiscoveryEdit {
+        init { require(pageSize in 1..100) }
+        override fun applyTo(current: AppSettings) = current.copy(discovery = current.discovery.copy(pageSize = pageSize))
+    }
     /** Preserves the existing filter panel's ten-item adjustment without carrying a stale snapshot. */
     data class DiscoveryPagePresetStep(val delta: Int) : DiscoveryEdit {
         init { require(delta == -10 || delta == 10) }
