@@ -213,7 +213,7 @@ internal class AndroidEditStorage(
         }
         transaction { db ->
             val representation = UUID.nameUUIDFromBytes(("ordinary-edit-v1:" + row.mediaId).toByteArray(Charsets.UTF_8)).toString()
-            val name = uniqueName(db, row.mediaId)
+            val name = uniqueName(db, row.mediaId, editOutputNamePrefix(row.request))
             db.insertOrThrow("library_item", null, ContentValues().apply {
                 put("item_id", row.mediaId); putNull("origin_commit_id"); put("origin_edit_id", output.operationId)
                 put("revision", 1L); put("lifecycle", "READY"); put("privacy_class", "ORDINARY"); putNull("folder_id")
@@ -349,9 +349,9 @@ internal class AndroidEditStorage(
             }
         }
     }
-    private fun uniqueName(db: SQLiteDatabase, id: String): String {
+    private fun uniqueName(db: SQLiteDatabase, id: String, prefix: String): String {
         repeat(32) { attempt ->
-            val name = "Edit ${if (attempt == 0) id else UUID.randomUUID()}"; val key = LibraryNames.key(name)
+            val name = "$prefix ${if (attempt == 0) id else UUID.randomUUID()}"; val key = LibraryNames.key(name)
             val occupied = db.rawQuery("""SELECT 1 FROM library_folder WHERE parent_id IS NULL AND name_key=?
                 UNION ALL SELECT 1 FROM library_item WHERE folder_id IS NULL AND name_key=? AND lifecycle='READY' LIMIT 1""", arrayOf(key, key)).use { it.moveToFirst() }
             if (!occupied) return name
@@ -377,3 +377,10 @@ internal class AndroidEditStorage(
         const val RECOVERY_SQL = "SELECT operation_id FROM edit_job WHERE phase NOT IN ('SUCCEEDED','FAILED','CANCELLED','INTERRUPTED') ORDER BY operation_id LIMIT ?"
     }
 }
+
+/**
+ * A composition of only recorded segments is the recording's own output, so it is named like a
+ * basic recording ("Video <id>", the Save publication name). Catalog edits keep "Edit <id>".
+ */
+internal fun editOutputNamePrefix(request: EditRequest): String =
+    if (request.segments.isNotEmpty() && request.segments.all { it.source is RecordedSegmentReadRef }) "Video" else "Edit"

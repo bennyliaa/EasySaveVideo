@@ -16,4 +16,5 @@
     <string name="rec_v42_failed_title">录制未能保存</string>
     <string name="rec_v42_failed_caption">请在保存任务中查看失败原因。</string>
     <string name="rec_v42_cancelled_caption">此次录制已取消，没有加入媒体库。</string>
+    <string name="rec_v5_new_recording">开始新的录制</string>
 </resources>

@@ -16,4 +16,5 @@
     <string name="rec_v42_failed_title">Recording could not be saved</string>
     <string name="rec_v42_failed_caption">Check the save task for its failure reason.</string>
     <string name="rec_v42_cancelled_caption">This recording was cancelled; nothing was added to the library.</string>
+    <string name="rec_v5_new_recording">Start a new recording</string>
 </resources>

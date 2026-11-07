@@ -6,6 +6,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.easysavevideo.library.*
+import com.easysavevideo.app.ui.RuntimeMessageCopy
+import com.easysavevideo.app.ui.RuntimeMessageText
 import com.easysavevideo.app.library.destination.DirectoryPickerLifecycle
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -31,6 +33,10 @@ data class LibraryViewState(
     val batchMoveResults: List<BatchMoveItemResult> = emptyList(),
     val batchMoveNames: List<String> = emptyList(),
     val deletion: LibraryDeleteSelection? = null,
+    /** V5 multi-select delete: the exact confirmed page snapshot, then one result per item. */
+    val batchDeletion: LibraryBatchDeleteSelection? = null,
+    val batchDeleteResults: List<BatchDeleteItemResult> = emptyList(),
+    val batchDeleteNames: List<String> = emptyList(),
     val pendingDeletes: Set<String> = emptySet(),
     val pendingDeleteCount: Int = 0,
     val notice: String? = null,
@@ -54,6 +60,9 @@ sealed interface LibrarySelection {
 
 data class LibraryNameEditor(val target: LibrarySelection?, val parentId: String?, val name: String)
 data class LibraryMoveSelection(val target: LibrarySelection, val originFolderId: String?, val batchRefs: List<MediaReadRef> = emptyList())
+data class LibraryBatchDeleteSelection(val refs: List<MediaReadRef>, val names: List<String>) {
+    override fun toString() = "LibraryBatchDeleteSelection(count=${refs.size})"
+}
 data class LibraryDeleteSelection(val target: LibrarySelection) {
     /** Identity and exact revision are part of consent, including the representation generation. */
     fun matches(selection: LibrarySelection?): Boolean = target == selection
@@ -69,8 +78,11 @@ class AndroidLibraryRuntime internal constructor(
     private val repository: LibraryRepository,
     private val ui: LibraryUiDispatcher,
     private val work: LibraryWorkLane,
+    /** Notices are rendered from finite keys in the app language; no free-form copy lives here. */
+    private val text: RuntimeMessageText,
 ) : AutoCloseable {
-    constructor(repository: LibraryRepository) : this(repository, AndroidLibraryUiDispatcher(), BoundedLibraryWorkLane())
+    internal constructor(repository: LibraryRepository, text: RuntimeMessageText) :
+        this(repository, AndroidLibraryUiDispatcher(), BoundedLibraryWorkLane(), text)
 
     var state by mutableStateOf(LibraryViewState()); private set
     private var disposed = false
@@ -130,7 +142,7 @@ class AndroidLibraryRuntime internal constructor(
         if (state.foreground != value) {
             if (!value) batchMoveCancellation?.set(true)
             invalidateRead()
-            state = state.copy(foreground = value, loading = false, selected = null, editor = null, deletion = null, move = null)
+            state = state.copy(foreground = value, loading = false, selected = null, editor = null, deletion = null, batchDeletion = null, move = null)
         }
         if (!value) { cancelDeletePoll(); return }
         if (lease != null) {
@@ -160,7 +172,7 @@ class AndroidLibraryRuntime internal constructor(
         invalidateRead()
         val bounded = boundedLibraryText(text, LibraryLimits.MAX_SEARCH_UTF8_BYTES)
         val query = try { state.query.copy(text = bounded, cursor = null) } catch (_: LibraryFailure) {
-            state = state.copy(notice = "搜索内容包含不支持的字符。", loading = false); return
+            state = state.copy(notice = this.text.get(RuntimeMessageCopy.LIBRARY_SEARCH_UNSUPPORTED), loading = false); return
         }
         state = state.copy(query = query, selected = null, deletion = null, editor = null, items = emptyList(), nextCursor = null, loading = true)
         val expected = generation
@@ -288,12 +300,12 @@ class AndroidLibraryRuntime internal constructor(
         ui.requireCurrentThread()
         if (!available() || state.busy) return
         val editor = state.editor ?: return
-        libraryNameError(editor.name)?.let { state = state.copy(notice = it); return }
+        libraryNameError(editor.name)?.let { state = state.copy(notice = text.get(it)); return }
         val validName = LibraryNames.validate(editor.name)
         val target = editor.target
         if (target != null && target != state.selected) { staleSelection(); return }
         val operationId = UUID.randomUUID().toString()
-        mutate("名称已保存。") {
+        mutate(text.get(RuntimeMessageCopy.LIBRARY_NAME_SAVED)) {
             when (target) {
                 null -> repository.createFolder(validName, editor.parentId, operationId)
                 is LibrarySelection.Media -> repository.renameItem(target.id, target.revision, validName, operationId)
@@ -349,11 +361,11 @@ class AndroidLibraryRuntime internal constructor(
             return
         }
         if (move.target is LibrarySelection.Folder && move.target.id == destination) {
-            state = state.copy(notice = "不能将文件夹移动到其自身。")
+            state = state.copy(notice = text.get(RuntimeMessageCopy.LIBRARY_FOLDER_INTO_SELF))
             return
         }
         val operationId = UUID.randomUUID().toString()
-        mutate("已移动到所选文件夹。") {
+        mutate(text.get(RuntimeMessageCopy.LIBRARY_MOVED)) {
             when (val target = move.target) {
                 is LibrarySelection.Media -> repository.moveItem(target.id, target.revision, destination, operationId)
                 is LibrarySelection.Folder -> repository.moveFolder(target.id, target.revision, destination, operationId)
@@ -366,20 +378,20 @@ class AndroidLibraryRuntime internal constructor(
         invalidateRead(); cancelDeletePoll()
         val cancellation = AtomicBoolean(false)
         batchMoveCancellation = cancellation
-        state = state.copy(busy = true, loading = false, notice = "正在逐项移动，尚未确认完成。")
+        state = state.copy(busy = true, loading = false, notice = text.get(RuntimeMessageCopy.LIBRARY_BATCH_MOVING))
         val job = Runnable {
             val results = batch.execute(repository) { cancellation.get() }
             ui.post {
                 if (disposed) return@post
                 batchMoveCancellation = null
                 state = state.copy(busy = false, move = null, batchMoveResults = results,
-                    notice = libraryBatchMoveSummary(results))
+                    notice = libraryBatchMoveSummary(results, text))
                 if (state.foreground) load(state.query.copy(cursor = null))
             }
         }
         if (!work.submit(job)) {
             batchMoveCancellation = null
-            state = state.copy(busy = false, notice = libraryErrorText(LibraryError.BUSY))
+            state = state.copy(busy = false, notice = text.get(libraryErrorCopy(LibraryError.BUSY)))
         }
     }
 
@@ -388,11 +400,11 @@ class AndroidLibraryRuntime internal constructor(
         if (!available() || state.busy) return
         val selected = currentActionSelection() ?: return
         if (state.pendingDeletes.size >= LibraryLimits.MAX_DELETE_BATCH) {
-            state = state.copy(notice = "已有较多删除等待清理，请等待完成后再删除其他项目。")
+            state = state.copy(notice = text.get(RuntimeMessageCopy.LIBRARY_DELETE_QUEUE_FULL))
             return
         }
         if (selected is LibrarySelection.Folder && (selected.folder.itemCount != 0 || selected.folder.childFolderCount != 0)) {
-            state = state.copy(notice = "此文件夹仍有 ${selected.folder.itemCount} 个视频、${selected.folder.childFolderCount} 个子文件夹。请先逐项移动内容；本版本只删除空文件夹。")
+            state = state.copy(notice = text.get(RuntimeMessageCopy.LIBRARY_FOLDER_HAS_CONTENT, selected.folder.itemCount, selected.folder.childFolderCount))
             return
         }
         state = state.copy(deletion = LibraryDeleteSelection(selected), editor = null)
@@ -408,7 +420,7 @@ class AndroidLibraryRuntime internal constructor(
         if (!available() || state.busy) return
         if (state.deletion != confirmation || !confirmation.matches(state.selected)) { staleSelection(); return }
         val operationId = UUID.randomUUID().toString()
-        mutate("已删除。") {
+        mutate(text.get(RuntimeMessageCopy.LIBRARY_DELETED)) {
             when (val target = confirmation.target) {
                 is LibrarySelection.Media -> {
                     val outcome = repository.requestDelete(ConfirmedDeleteRequest(target.item.readRef(), operationId, confirmed = true))
@@ -422,9 +434,67 @@ class AndroidLibraryRuntime internal constructor(
         }
     }
 
+    /** Admit only the exact current foreground page snapshot for one explicit delete confirmation. */
+    fun requestDeleteBatch(refs: List<MediaReadRef>): Boolean {
+        ui.requireCurrentThread()
+        if (!available() || state.busy || state.loading || !state.ready || state.selected != null ||
+            state.editor != null || state.deletion != null || state.move != null || state.batchDeletion != null ||
+            refs.size !in 1..LibraryLimits.MAX_PAGE_SIZE || refs.map { it.itemId }.distinct().size != refs.size) return false
+        if (state.pendingDeletes.size + refs.size > LibraryLimits.MAX_DELETE_BATCH) {
+            state = state.copy(notice = text.get(RuntimeMessageCopy.LIBRARY_DELETE_QUEUE_FULL))
+            return false
+        }
+        val items = refs.map { ref ->
+            state.items.singleOrNull { it.itemId == ref.itemId }?.takeIf {
+                it.lifecycle == MediaLifecycle.READY && it.readRef() == ref
+            } ?: return false
+        }
+        userIntent()
+        state = state.copy(batchDeletion = LibraryBatchDeleteSelection(refs.toList(), items.map { it.displayName }),
+            batchDeleteResults = emptyList(), batchDeleteNames = emptyList())
+        return true
+    }
+
+    fun cancelDeleteBatch() {
+        ui.requireCurrentThread()
+        if (!state.busy) state = state.copy(batchDeletion = null)
+    }
+
+    fun confirmDeleteBatch(confirmation: LibraryBatchDeleteSelection) {
+        ui.requireCurrentThread()
+        if (!available() || state.busy || state.loading || !state.ready) return
+        if (state.batchDeletion !== confirmation) return
+        // Revalidate the exact snapshot against the current page before any write.
+        if (confirmation.refs.any { ref -> state.items.none { it.lifecycle == MediaLifecycle.READY && it.readRef() == ref } }) {
+            state = state.copy(batchDeletion = null); staleSelection(); return
+        }
+        val batch = LibraryBatchDelete(confirmation.refs)
+        invalidateRead(); cancelDeletePoll()
+        val cancellation = AtomicBoolean(false)
+        batchMoveCancellation = cancellation
+        state = state.copy(busy = true, loading = false, batchDeletion = null, notice = null)
+        val job = Runnable {
+            val results = batch.execute(repository) { cancellation.get() }
+            ui.post {
+                if (disposed) return@post
+                batchMoveCancellation = null
+                val pending = results.filter { it.status == BatchDeleteStatus.DELETE_PENDING }.map { it.ref.itemId }
+                state = state.copy(busy = false, batchDeleteResults = results, batchDeleteNames = confirmation.names,
+                    pendingDeletes = state.pendingDeletes + pending, pendingDeleteCount = state.pendingDeleteCount + pending.size)
+                if (state.foreground) load(state.query.copy(cursor = null))
+            }
+        }
+        if (!work.submit(job)) {
+            batchMoveCancellation = null
+            state = state.copy(busy = false, notice = text.get(libraryErrorCopy(LibraryError.BUSY)))
+        }
+    }
+
+    fun dismissBatchDeleteResults() { ui.requireCurrentThread(); state = state.copy(batchDeleteResults = emptyList(), batchDeleteNames = emptyList()) }
+
     fun dismissNotice() { ui.requireCurrentThread(); state = state.copy(notice = null) }
-    fun unavailableVault() { ui.requireCurrentThread(); state = state.copy(notice = "Vault 将保持免费。此开发阶段尚未提供加密存储或解锁，当前普通媒体库不具有 Vault 保护。") }
-    fun unavailableExport() { ui.requireCurrentThread(); state = state.copy(notice = "导出服务尚未就绪。原视频仍在应用普通媒体库中。") }
+    fun unavailableVault() { ui.requireCurrentThread(); state = state.copy(notice = text.get(RuntimeMessageCopy.LIBRARY_VAULT_UNAVAILABLE)) }
+    fun unavailableExport() { ui.requireCurrentThread(); state = state.copy(notice = text.get(RuntimeMessageCopy.LIBRARY_EXPORT_UNAVAILABLE)) }
 
     private data class Loaded(val page: LibraryPage, val folder: LibraryFolder?, val folders: List<LibraryFolder>, val pending: Set<String>, val deleteReport: PendingDeleteReport?, val deleteUnknown: Boolean)
     private data class MutationResult(val pendingDeleteId: String? = null)
@@ -437,7 +507,7 @@ class AndroidLibraryRuntime internal constructor(
         val pending = state.pendingDeletes
         val sameQuery = query == state.query
         val sameFolder = query.folderId == state.query.folderId
-        state = state.copy(query = query, loading = true, ready = sameQuery && state.ready, selected = state.selected.takeIf { preserveSelection && sameQuery }, editor = null, deletion = null,
+        state = state.copy(query = query, loading = true, ready = sameQuery && state.ready, selected = state.selected.takeIf { preserveSelection && sameQuery }, editor = null, deletion = null, batchDeletion = null,
             items = if (sameQuery) state.items else emptyList(), nextCursor = if (sameQuery) state.nextCursor else null,
             folders = if (sameFolder) state.folders else emptyList(), folder = if (sameFolder) state.folder else null,
             folderPage = if (sameFolder) state.folderPage else 0)
@@ -470,11 +540,11 @@ class AndroidLibraryRuntime internal constructor(
                         pendingDeletes = result.pending,
                         pendingDeleteCount = result.deleteReport?.pending?.coerceAtLeast(result.pending.size) ?: state.pendingDeleteCount.coerceAtLeast(result.pending.size),
                         notice = when {
-                            result.deleteUnknown -> "部分已确认删除的项目状态暂不可核实，未确认完成。请刷新重试。"
-                            (result.deleteReport?.failed ?: 0) > 0 -> "部分已确认删除仍待清理，尚未完成。可稍后刷新重试。"
+                            result.deleteUnknown -> text.get(RuntimeMessageCopy.LIBRARY_DELETE_UNVERIFIABLE)
+                            (result.deleteReport?.failed ?: 0) > 0 -> text.get(RuntimeMessageCopy.LIBRARY_DELETE_FAILED_PENDING)
                             (pending.isNotEmpty() && result.pending.isEmpty()) ||
-                                (state.pendingDeleteCount > 0 && result.deleteReport?.pending == 0 && result.pending.isEmpty()) -> "已确认的删除已完成。"
-                            (result.deleteReport?.pending ?: 0) > 0 -> "已确认的删除仍在等待清理，尚未完成。"
+                                (state.pendingDeleteCount > 0 && result.deleteReport?.pending == 0 && result.pending.isEmpty()) -> text.get(RuntimeMessageCopy.LIBRARY_DELETE_DONE)
+                            (result.deleteReport?.pending ?: 0) > 0 -> text.get(RuntimeMessageCopy.LIBRARY_DELETE_WAITING)
                             else -> state.notice
                         })
                     pickerPageReturn?.let { lease ->
@@ -485,7 +555,7 @@ class AndroidLibraryRuntime internal constructor(
                 }, onFailure = { throwable ->
                     val failure = throwable as LibraryFailure
                     state = state.copy(loading = false, ready = false, items = emptyList(), folders = emptyList(), nextCursor = null,
-                        notice = libraryErrorText(failure.code))
+                        notice = text.get(libraryErrorCopy(failure.code)))
                     pickerPageReturn?.let { retirePickerReturn(it, stale = true) }
                     // The obsolete page is never appended or presented as a current snapshot.
                     if (failure.code == LibraryError.STALE_PAGE && query.cursor != null) load(query.copy(cursor = null))
@@ -497,7 +567,7 @@ class AndroidLibraryRuntime internal constructor(
         queuedRead = job
         if (!work.submit(job)) {
             queuedRead = null
-            state = state.copy(loading = false, ready = false, items = emptyList(), folders = emptyList(), nextCursor = null, notice = libraryErrorText(LibraryError.BUSY))
+            state = state.copy(loading = false, ready = false, items = emptyList(), folders = emptyList(), nextCursor = null, notice = text.get(libraryErrorCopy(LibraryError.BUSY)))
             pickerPageReturn?.let { retirePickerReturn(it, stale = true) }
         }
     }
@@ -505,7 +575,7 @@ class AndroidLibraryRuntime internal constructor(
     private fun mutate(successText: String, operation: () -> MutationResult) {
         invalidateRead()
         cancelDeletePoll()
-        state = state.copy(busy = true, loading = false, editor = null, deletion = null, selected = null, notice = "正在处理操作，尚未确认完成。")
+        state = state.copy(busy = true, loading = false, editor = null, deletion = null, selected = null, notice = text.get(RuntimeMessageCopy.LIBRARY_PROCESSING))
         val job = Runnable {
             // Once accepted on the UI thread, a mutation finishes/reconciles its durable intent even
             // after backgrounding. It cannot be duplicated by a second tap or a recreated dialog.
@@ -519,14 +589,14 @@ class AndroidLibraryRuntime internal constructor(
                     state = state.copy(busy = false, move = null,
                         pendingDeletes = if (pending == null) state.pendingDeletes else state.pendingDeletes + pending,
                         pendingDeleteCount = if (pending == null) state.pendingDeleteCount else state.pendingDeleteCount + 1,
-                        notice = if (pending == null) successText else "已从媒体库移除，文件仍待现有读取退出并完成清理。删除尚未完成。")
+                        notice = if (pending == null) successText else text.get(RuntimeMessageCopy.LIBRARY_DELETE_PENDING_CLEANUP))
                 }, onFailure = { throwable ->
-                    state = state.copy(busy = false, move = null, notice = libraryErrorText((throwable as LibraryFailure).code))
+                    state = state.copy(busy = false, move = null, notice = text.get(libraryErrorCopy((throwable as LibraryFailure).code)))
                 })
                 if (state.foreground) load(state.query.copy(cursor = null))
             }
         }
-        if (!work.submit(job)) state = state.copy(busy = false, notice = libraryErrorText(LibraryError.BUSY))
+        if (!work.submit(job)) state = state.copy(busy = false, notice = text.get(libraryErrorCopy(LibraryError.BUSY)))
     }
 
     private fun scheduleDeletePoll() {
@@ -535,7 +605,7 @@ class AndroidLibraryRuntime internal constructor(
         val poll = Runnable {
             deletePoll = null
             if (available() && !state.busy && state.pendingDeleteCount > 0) {
-                if (state.selected != null || state.editor != null || state.deletion != null || state.move != null || state.loading) scheduleDeletePoll()
+                if (state.selected != null || state.editor != null || state.deletion != null || state.batchDeletion != null || state.move != null || state.loading) scheduleDeletePoll()
                 else load(state.query, retryPending = true)
             }
         }
@@ -550,7 +620,7 @@ class AndroidLibraryRuntime internal constructor(
         if (libraryCurrentDetail(selected, state.items, state.folders) != selected) { staleSelection(); return null }
         return selected
     }
-    private fun staleSelection() { state = state.copy(selected = null, editor = null, deletion = null, notice = "所选项目已变化，请重新打开并确认。") }
+    private fun staleSelection() { state = state.copy(selected = null, editor = null, deletion = null, notice = text.get(RuntimeMessageCopy.LIBRARY_SELECTION_CHANGED)) }
     private fun available() = !disposed && state.foreground
     private fun invalidateRead() {
         generation++
@@ -565,7 +635,7 @@ class AndroidLibraryRuntime internal constructor(
         batchMoveCancellation?.set(true)
         disposed = true
         invalidateRead(); cancelDeletePoll()
-        state = state.copy(foreground = false, loading = false, selected = null, editor = null, deletion = null, move = null)
+        state = state.copy(foreground = false, loading = false, selected = null, editor = null, deletion = null, batchDeletion = null, move = null)
         work.close()
     }
 
@@ -597,11 +667,11 @@ private class BoundedLibraryWorkLane : LibraryWorkLane {
     override fun close() { executor.shutdown() }
 }
 
-internal fun libraryBatchMoveSummary(results: List<BatchMoveItemResult>): String {
+internal fun libraryBatchMoveSummary(results: List<BatchMoveItemResult>, text: RuntimeMessageText): String {
     fun count(status: BatchMoveStatus) = results.count { it.status == status }
-    return "逐项移动结果：已移动 ${count(BatchMoveStatus.MOVED)}；原已在目标 ${count(BatchMoveStatus.ALREADY_AT_TARGET)}；" +
-        "失效 ${count(BatchMoveStatus.STALE)}；不可用 ${count(BatchMoveStatus.UNAVAILABLE)}；" +
-        "未确认 ${count(BatchMoveStatus.FAILED_UNCONFIRMED)}；取消后未开始 ${count(BatchMoveStatus.CANCELLED_BEFORE_START)}。"
+    return text.get(RuntimeMessageCopy.LIBRARY_BATCH_MOVE_SUMMARY, count(BatchMoveStatus.MOVED), count(BatchMoveStatus.ALREADY_AT_TARGET),
+        count(BatchMoveStatus.STALE), count(BatchMoveStatus.UNAVAILABLE), count(BatchMoveStatus.FAILED_UNCONFIRMED),
+        count(BatchMoveStatus.CANCELLED_BEFORE_START))
 }
 
 internal fun boundedLibraryText(value: String, maxUtf8Bytes: Int): String {
@@ -618,24 +688,25 @@ internal fun boundedLibraryText(value: String, maxUtf8Bytes: Int): String {
     return value.substring(0, end)
 }
 
-internal fun libraryNameError(value: String): String? = try {
+/** Finite display key for an invalid name, or null when the name is acceptable. */
+internal fun libraryNameError(value: String): RuntimeMessageCopy? = try {
     LibraryNames.validate(value); null
-} catch (_: LibraryFailure) { "名称不能为空，不能包含路径分隔符、控制字符、无效 Unicode 或 . / ..，且 UTF-8 最多 255 字节。" }
+} catch (_: LibraryFailure) { RuntimeMessageCopy.LIBRARY_NAME_RULES }
 
-internal fun libraryErrorText(error: LibraryError): String = when (error) {
-    LibraryError.INVALID_ID, LibraryError.INVALID_QUERY -> "项目或搜索无效，请刷新后重试。"
-    LibraryError.INVALID_NAME -> "名称无效，请检查字符与长度。"
-    LibraryError.NOT_FOUND -> "项目已不存在或不再可用，已保留其他媒体。"
-    LibraryError.STALE_REVISION, LibraryError.STALE_PAGE -> "媒体库已变化，请查看刷新后的内容并重新操作。"
-    LibraryError.ALREADY_EXISTS -> "此位置已有同名项目，请换一个名称。"
-    LibraryError.FOLDER_NOT_EMPTY -> "文件夹仍有内容。请先移动其中的视频和子文件夹；不会递归删除。"
-    LibraryError.FOLDER_CYCLE -> "不能移入自身或自己的子文件夹。"
-    LibraryError.DEPTH_LIMIT -> "超过支持的文件夹深度，请选择较上层的位置。"
-    LibraryError.FOLDER_LIMIT -> "已达到本版本的文件夹数量上限。"
-    LibraryError.CONFIRMATION_REQUIRED -> "请重新核对当前项目并确认删除。"
-    LibraryError.BUSY -> "媒体正在被读取或操作队列已满，请关闭预览并稍后重试。"
-    LibraryError.STORAGE_FAILURE -> "本地存储暂不可用，操作未确认完成。可刷新核对。"
-    LibraryError.RESOURCE_RELEASE_UNCONFIRMED -> "现有媒体读取尚未确认退出，文件保留等待清理。"
-    LibraryError.IDEMPOTENCY_CONFLICT -> "此操作与已有记录不一致，请刷新核对。"
-    LibraryError.RECOVERY_REQUIRED -> "媒体库需要恢复检查；文件已保留，不会假报完成。"
+internal fun libraryErrorCopy(error: LibraryError): RuntimeMessageCopy = when (error) {
+    LibraryError.INVALID_ID, LibraryError.INVALID_QUERY -> RuntimeMessageCopy.LIBRARY_ERROR_INVALID
+    LibraryError.INVALID_NAME -> RuntimeMessageCopy.LIBRARY_ERROR_INVALID_NAME
+    LibraryError.NOT_FOUND -> RuntimeMessageCopy.LIBRARY_ERROR_NOT_FOUND
+    LibraryError.STALE_REVISION, LibraryError.STALE_PAGE -> RuntimeMessageCopy.LIBRARY_ERROR_STALE
+    LibraryError.ALREADY_EXISTS -> RuntimeMessageCopy.LIBRARY_ERROR_EXISTS
+    LibraryError.FOLDER_NOT_EMPTY -> RuntimeMessageCopy.LIBRARY_ERROR_FOLDER_NOT_EMPTY
+    LibraryError.FOLDER_CYCLE -> RuntimeMessageCopy.LIBRARY_ERROR_FOLDER_CYCLE
+    LibraryError.DEPTH_LIMIT -> RuntimeMessageCopy.LIBRARY_ERROR_DEPTH
+    LibraryError.FOLDER_LIMIT -> RuntimeMessageCopy.LIBRARY_ERROR_FOLDER_LIMIT
+    LibraryError.CONFIRMATION_REQUIRED -> RuntimeMessageCopy.LIBRARY_ERROR_CONFIRMATION
+    LibraryError.BUSY -> RuntimeMessageCopy.LIBRARY_ERROR_BUSY
+    LibraryError.STORAGE_FAILURE -> RuntimeMessageCopy.LIBRARY_ERROR_STORAGE
+    LibraryError.RESOURCE_RELEASE_UNCONFIRMED -> RuntimeMessageCopy.LIBRARY_ERROR_RELEASE
+    LibraryError.IDEMPOTENCY_CONFLICT -> RuntimeMessageCopy.LIBRARY_ERROR_IDEMPOTENCY
+    LibraryError.RECOVERY_REQUIRED -> RuntimeMessageCopy.LIBRARY_ERROR_RECOVERY
 }

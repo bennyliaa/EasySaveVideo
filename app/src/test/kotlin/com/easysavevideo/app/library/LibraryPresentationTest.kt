@@ -44,11 +44,15 @@ class LibraryPresentationTest {
     }
 
     @Test fun allDomainErrorsHaveUserFacingCopyWithoutExceptionDetails() {
-        LibraryError.entries.forEach { error ->
-            val text = libraryErrorText(error)
-            assertTrue(text.isNotBlank())
-            assertFalse(text.contains("Exception"))
-            assertFalse(text.contains("/data/"))
+        for (folder in listOf("values", "values-zh-rCN")) {
+            val copy = com.easysavevideo.app.ui.runtimeMessageFixture(folder)
+            LibraryError.entries.forEach { error ->
+                val text = copy.get(libraryErrorCopy(error))
+                assertTrue(text.isNotBlank())
+                assertFalse(text.contains("Exception"))
+                assertFalse(text.contains("/data/"))
+                if (folder == "values") assertFalse(error.name, text.any { it in '一'..'鿿' })
+            }
         }
     }
 }

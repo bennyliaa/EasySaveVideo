@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- V5 library (PPT 18–20) -->
+    <string name="lib5_tab_videos">Videos</string>
+    <string name="lib5_tab_folders">Folders</string>
+    <string name="lib5_search_open">Search library</string>
+    <string name="lib5_search_close">Close search</string>
+    <string name="lib5_more">More options</string>
+    <string name="lib5_select">Select</string>
+    <string name="lib5_vault">Private vault</string>
+    <string name="lib5_location_root">Library root</string>
+    <string name="lib5_location_folder">Folder: %1$s</string>
+    <string name="lib5_location_loading">Loading folder…</string>
+    <plurals name="lib5_video_count">
+        <item quantity="one">%1$d video</item>
+        <item quantity="other">%1$d videos</item>
+    </plurals>
+    <plurals name="lib5_subfolder_count">
+        <item quantity="one">%1$d subfolder</item>
+        <item quantity="other">%1$d subfolders</item>
+    </plurals>
+    <string name="lib5_folder_summary">%1$s · %2$s</string>
+    <string name="lib5_folders_heading">Folders (%1$d)</string>
+    <string name="lib5_videos_heading">Videos</string>
+    <string name="lib5_search_results">Search results in this folder</string>
+    <string name="lib5_empty_folder">No saved videos in this folder yet.</string>
+    <string name="lib5_no_folders">No folders here yet. Create one to organise videos.</string>
+    <string name="lib5_page">Page %1$d · up to %2$d videos per page</string>
+    <string name="lib5_pending_delete">%1$d confirmed deletions are still waiting for cleanup; not finished yet.</string>
+    <string name="lib5_media_meta">MP4 · %1$s · %2$s</string>
+    <string name="lib5_thumbnails_load">Load thumbnails</string>
+    <string name="lib5_thumbnails_stop">Stop thumbnails</string>
+    <string name="lib5_selected">%1$d selected</string>
+    <string name="lib5_action_move">Move</string>
+    <string name="lib5_action_share">Share</string>
+    <string name="lib5_action_export">Export</string>
+    <string name="lib5_action_delete">Delete</string>
+    <string name="lib5_action_more">More</string>
+    <string name="lib5_moving_one">Moving: %1$s</string>
+    <!-- Batch delete -->
+    <plurals name="lib5_batch_delete_title">
+        <item quantity="one">Permanently delete %1$d video?</item>
+        <item quantity="other">Permanently delete %1$d videos?</item>
+    </plurals>
+    <string name="lib5_batch_delete_body">Each selected video and its local original are removed from the library, one item at a time. There is no recycle bin. Copies you exported elsewhere are not affected.</string>
+    <string name="lib5_batch_delete_confirm">Delete selected videos</string>
+    <string name="lib5_batch_delete_results">Delete results</string>
+    <string name="lib5_bd_deleted">Deleted</string>
+    <string name="lib5_bd_pending">Removed from the library; file cleanup still pending</string>
+    <string name="lib5_bd_stale">Changed since selection; not deleted</string>
+    <string name="lib5_bd_unavailable">No longer available</string>
+    <string name="lib5_bd_unknown">Result could not be confirmed</string>
+    <string name="lib5_bd_cancelled">Not started</string>
+    <!-- Detail -->
+    <string name="lib5_detail_verified">Verified local MP4 · %1$s</string>
+    <string name="lib5_detail_meta">%1$s · %2$s</string>
+    <string name="lib5_detail_manage">Manage</string>
+    <string name="lib5_detail_vault_off">Move to private space (not available yet)</string>
+    <string name="lib5_detail_play">Play</string>
+    <string name="lib5_detail_edit">Edit video</string>
+    <string name="lib5_export_heading">Export and share</string>
+    <string name="lib5_export_gallery">Export to Photos</string>
+    <string name="lib5_export_files">Save to Files</string>
+    <string name="lib5_export_share">System share</string>
+    <string name="lib5_export_copy_note">Exporting creates a separate ordinary copy. The original stays in the library, unchanged.</string>
+    <string name="lib5_delete_media">Delete local video…</string>
+    <string name="lib5_delete_folder">Delete empty folder…</string>
+    <string name="lib5_name_new_folder">New folder</string>
+    <string name="lib5_name_rename">Rename</string>
+    <string name="lib5_name_label">Name</string>
+    <string name="lib5_delete_media_title">Permanently delete this local video?</string>
+    <string name="lib5_delete_folder_title">Delete this empty folder?</string>
+    <string name="lib5_delete_identity">Item %1$s · revision %2$d</string>
+    <!-- Export confirmation -->
+    <string name="lib5_export_title">Export a copy</string>
+    <string name="lib5_export_meta">%1$s · MP4</string>
+    <string name="lib5_export_scope">Each export makes a new ordinary copy and keeps the library original. The export is confirmed only after the copy is fully written and checked.</string>
+    <string name="lib5_export_gallery_note">After it is published, the Photos copy can be read by other apps with media permission.</string>
+    <string name="lib5_export_files_note">You choose the location in the system picker. That service may sync to the cloud. If you cancel, lose access, or the service cannot be checked, a partial file may remain there to check or clean up.</string>
+    <string name="lib5_export_share_note">Sharing supports one video up to %1$s. The app keeps at most %2$d temporary copies totalling %3$s. Each copy is read-only, expires after 10 minutes and opens at most %4$d times. Opening the share sheet does not mean it was delivered; expiry or revocation blocks further reads, but content a recipient has already read cannot be recalled.</string>
+    <string name="lib5_export_share_too_large">This video is over the temporary share size limit. Export it to Photos or Files instead.</string>
+    <string name="lib5_export_confirm">Confirm export</string>
+    <string name="lib5_export_other">Choose another way</string>
+    <string name="lib5_export_cancel">Cancel</string>
+    <!-- Export status and copy cleanup -->
+    <string name="lib5_xs_busy">Processing the export or share copy; not confirmed finished yet.</string>
+    <string name="lib5_xs_recoverable">%1$d export operations still need checking or cleanup. Exporting never deletes the original; the outside location may already hold a copy or a partial file.</string>
+    <string name="lib5_xs_unverified">%1$d file export records need checking, including copies that are unverified or not yet confirmed cleaned up.</string>
+    <string name="lib5_xs_view_unverified">Review file copies to check</string>
+    <string name="lib5_xs_cancel">Cancel this export or share preparation</string>
+    <string name="lib5_xs_revoke">Revoke temporary share access and clean up copies</string>
+    <string name="lib5_xs_revoke_note">Revoking cannot recall content other apps have already read or saved. Some systems or receiving apps may not support temporary read-only sharing; export a file instead if that happens.</string>
+    <string name="lib5_xs_cleanup_title">Delete this outside export copy?</string>
+    <string name="lib5_xs_cleanup_operation">Export operation: %1$s</string>
+    <string name="lib5_xs_cleanup_source">Source item: %1$s · revision %2$d</string>
+    <string name="lib5_xs_cleanup_body">This tries to delete the file copy for the export record above. It never touches the original in the app. The chosen service may delete that copy permanently; if cleanup is not supported, an explicit pending result is kept.</string>
+    <string name="lib5_xs_cleanup_confirm">Delete this export copy</string>
+    <string name="lib5_xs_cleanup_keep">Keep the copy and cancel</string>
+    <string name="lib5_xs_list_title">File copies to check</string>
+    <string name="lib5_xs_list_note">These records are kept separately from the latest export result. File access is not regained automatically after a restart; check copies without access in the location you chose.</string>
+    <string name="lib5_xs_list_empty">There are no file copies to check right now.</string>
+    <string name="lib5_xs_list_clean">Clean up this copy…</string>
+    <string name="lib5_xs_list_page">Page %1$d of %2$d · %3$d records</string>
+    <string name="lib5_xs_list_previous">Previous records</string>
+    <string name="lib5_xs_list_next">Next records</string>
+    <string name="lib5_xs_list_close">Close list</string>
+    <!-- Vault lock visual (Vault stays disabled) -->
+    <string name="lib5_vault_title">Private vault</string>
+    <string name="lib5_vault_free">Always free</string>
+    <string name="lib5_vault_heading">Encrypted storage for videos and thumbnails</string>
+    <string name="lib5_vault_sub">Only you can open this content.</string>
+    <string name="lib5_vault_biometric">Unlock with biometrics</string>
+    <string name="lib5_vault_pin">Use PIN or password</string>
+    <string name="lib5_vault_autolock">Locks as soon as you leave</string>
+    <string name="lib5_vault_autolock_sub">An extra layer of protection for your private moments.</string>
+    <string name="lib5_vault_not_open">The vault is not open in this version. Nothing is encrypted or protected yet, and these buttons do not unlock anything.</string>
+    <string name="lib5_vault_back">Back to library</string>
+</resources>

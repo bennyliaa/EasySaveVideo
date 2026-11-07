@@ -1244,6 +1244,55 @@ class LibraryRuntimeTest {
     }
 
     /** Real query/cursor policy with repository scheduling controlled by the existing runtime harness. */
+    @Test fun v5BatchDeleteNeedsOneExplicitConfirmationAndDeletesEachExactItemOnce() {
+        val h = Harness()
+        val a = media("alpha"); val b = media("beta"); val c = media("gamma")
+        listOf(a, b, c).forEach { h.repo.media[it.itemId] = it }
+        h.start()
+        assertTrue(h.runtime.requestDeleteBatch(listOf(a.readRef(), b.readRef())))
+        val confirmation = h.runtime.state.batchDeletion!!
+        assertEquals(listOf("alpha", "beta"), confirmation.names)
+        h.drain()
+        assertEquals("No write before explicit confirmation", 0, h.repo.deleteCalls)
+        h.runtime.confirmDeleteBatch(confirmation)
+        h.runtime.confirmDeleteBatch(confirmation)
+        assertTrue(h.runtime.state.busy)
+        h.drain()
+        assertEquals(2, h.repo.deleteCalls)
+        assertEquals(listOf(BatchDeleteStatus.DELETE_PENDING, BatchDeleteStatus.DELETE_PENDING), h.runtime.state.batchDeleteResults.map { it.status })
+        assertEquals(setOf(a.itemId, b.itemId), h.runtime.state.pendingDeletes)
+        assertEquals(2, h.runtime.state.pendingDeleteCount)
+        assertEquals(MediaLifecycle.READY, h.repo.media.getValue(c.itemId).lifecycle)
+        assertEquals(listOf(c.itemId), h.runtime.state.items.map { it.itemId })
+        h.runtime.dismissBatchDeleteResults()
+        assertTrue(h.runtime.state.batchDeleteResults.isEmpty())
+        h.runtime.close()
+    }
+
+    @Test fun v5BatchDeleteCancelBackgroundAndStaleSnapshotNeverWrite() {
+        val h = Harness()
+        val a = media("alpha"); val b = media("beta")
+        listOf(a, b).forEach { h.repo.media[it.itemId] = it }
+        h.start()
+        assertTrue(h.runtime.requestDeleteBatch(listOf(a.readRef(), b.readRef())))
+        h.runtime.cancelDeleteBatch()
+        assertNull(h.runtime.state.batchDeletion)
+        assertTrue(h.runtime.requestDeleteBatch(listOf(a.readRef())))
+        val stale = h.runtime.state.batchDeletion!!
+        h.runtime.setForeground(false)
+        assertNull(h.runtime.state.batchDeletion)
+        h.runtime.confirmDeleteBatch(stale); h.drain()
+        h.runtime.setForeground(true); h.drain()
+        h.runtime.confirmDeleteBatch(stale); h.drain()
+        assertEquals(0, h.repo.deleteCalls)
+        // A reference not on the current page, or a duplicate, is never admitted.
+        assertFalse(h.runtime.requestDeleteBatch(listOf(a.readRef().copy(revision = 9))))
+        assertFalse(h.runtime.requestDeleteBatch(listOf(a.readRef(), a.readRef())))
+        assertFalse(h.runtime.requestDeleteBatch(emptyList()))
+        assertEquals(0, h.repo.deleteCalls)
+        h.runtime.close()
+    }
+
     private fun readingPageHarness(): Harness = Harness().also { h ->
         h.repo.folderRecords["folder"] = LibraryFolder("folder", 1, null, "Folder")
         repeat(55) { index ->
@@ -1296,7 +1345,7 @@ class LibraryRuntimeTest {
         val ui = FakeUi()
         val work = FakeWork()
         val repo = FakeRepository { assertTrue("Repository access must run on worker lane", work.running) }
-        val runtime = AndroidLibraryRuntime(repo, ui, work)
+        val runtime = AndroidLibraryRuntime(repo, ui, work, com.easysavevideo.app.ui.runtimeMessageFixture("values-zh-rCN"))
         fun start() { runtime.setForeground(true); drain() }
         fun drain() {
             var passes = 0

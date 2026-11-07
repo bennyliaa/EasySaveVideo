@@ -46,7 +46,7 @@ internal fun LibraryExportStatus(exports: AndroidExportRuntime, foreground: Bool
         else if (cleanupConfirmation?.let { it !in state.unverified } == true) cleanupConfirmation = null
     }
     Column(verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-        if (state.busy) EsvText("正在处理导出 / 分享副本，尚未确认完成。", style = v.captionTextStyle)
+        if (state.busy) EsvText(stringResource(R.string.lib5_xs_busy), style = v.captionTextStyle)
         state.notice?.let { EsvText(it, style = v.captionTextStyle) }
         initializationDiagnosticText(BuildConfig.DEBUG, state.initializationDiagnostic)?.let {
             EsvText(it, style = v.captionTextStyle, color = v.colors.muted)
@@ -86,7 +86,7 @@ internal fun LibraryExportStatus(exports: AndroidExportRuntime, foreground: Bool
         }
         if(state.batchCleanupPending)EsvText(stringResource(R.string.library_batch_cleanup_pending),color=v.colors.error,style=v.captionTextStyle)
         if (state.recoverable > 0) {
-            EsvText("${state.recoverable} 个导出操作仍待核对或清理。导出不会删除原件；外部位置可能已有副本或部分文件。", style = v.captionTextStyle, color = v.colors.error)
+            EsvText(stringResource(R.string.lib5_xs_recoverable, state.recoverable), style = v.captionTextStyle, color = v.colors.error)
         }
         val recovery = state.recoveryCheck
         EsvText(stringResource(when (recovery.status) {
@@ -106,50 +106,50 @@ internal fun LibraryExportStatus(exports: AndroidExportRuntime, foreground: Bool
                 modifier = Modifier.fillMaxWidth())
         }
         if (state.unverifiedCount > 0) {
-            EsvText("有 ${state.unverifiedCount} 条文件导出记录需要核对，包含未校验或尚未确认清理的副本。", style = v.captionTextStyle, color = v.colors.muted)
-            EsvButton("查看待核对的文件副本", { showingUnverified = true }, enabled = foreground && !state.busy, modifier = Modifier.fillMaxWidth())
+            EsvText(stringResource(R.string.lib5_xs_unverified, state.unverifiedCount), style = v.captionTextStyle, color = v.colors.muted)
+            EsvButton(stringResource(R.string.lib5_xs_view_unverified), { showingUnverified = true }, enabled = foreground && !state.busy, modifier = Modifier.fillMaxWidth())
         }
-        if (state.canCancel) EsvButton("取消本次导出 / 准备分享", exports::cancel, enabled = foreground, modifier = Modifier.fillMaxWidth())
-        EsvButton("撤销临时分享读取并清理副本", exports::revokeShares, enabled = foreground && !state.busy, modifier = Modifier.fillMaxWidth())
-        EsvText("撤销不会收回其他应用已经读到或保存的内容。部分系统或接收应用可能不支持临时只读分享；遇到兼容问题可改用导出文件。", style = v.captionTextStyle, color = v.colors.muted)
+        if (state.canCancel) EsvButton(stringResource(R.string.lib5_xs_cancel), exports::cancel, enabled = foreground, modifier = Modifier.fillMaxWidth())
+        EsvButton(stringResource(R.string.lib5_xs_revoke), exports::revokeShares, enabled = foreground && !state.busy, modifier = Modifier.fillMaxWidth())
+        EsvText(stringResource(R.string.lib5_xs_revoke_note), style = v.captionTextStyle, color = v.colors.muted)
     }
     val confirmation = cleanupConfirmation
     if (confirmation != null && foreground && confirmation in state.unverified) {
         LibraryDialog(onDismiss = { cleanupConfirmation = null }) {
-            EsvText("删除这个外部导出副本？", style = v.titleTextStyle)
+            EsvText(stringResource(R.string.lib5_xs_cleanup_title), style = v.titleTextStyle)
             EsvText(confirmation.label)
-            EsvText("导出操作：${confirmation.operationId}", style = v.captionTextStyle, color = v.colors.muted)
-            EsvText("来源项目：${confirmation.source.itemId} · 版本 ${confirmation.source.revision}", style = v.captionTextStyle, color = v.colors.muted)
-            EsvText("这会尝试删除上面这条导出记录对应的文件副本，此清理不会操作应用内原件。所选服务可能永久删除该副本；不支持清理时会保留明确的待处理结果。")
-            EsvButton("确认删除这个导出副本", {
+            EsvText(stringResource(R.string.lib5_xs_cleanup_operation, confirmation.operationId), style = v.captionTextStyle, color = v.colors.muted)
+            EsvText(stringResource(R.string.lib5_xs_cleanup_source, confirmation.source.itemId, confirmation.source.revision), style = v.captionTextStyle, color = v.colors.muted)
+            EsvText(stringResource(R.string.lib5_xs_cleanup_body))
+            EsvButton(stringResource(R.string.lib5_xs_cleanup_confirm), {
                 if (unverifiedCleanupStillCurrent(confirmation, state.unverified, foreground, state.busy)) {
                     cleanupConfirmation = null
                     exports.cleanupUnverified(confirmation.operationId)
                 }
             }, enabled = unverifiedCleanupStillCurrent(confirmation, state.unverified, foreground, state.busy), modifier = Modifier.fillMaxWidth())
-            EsvButton("保留副本，取消", { cleanupConfirmation = null }, modifier = Modifier.fillMaxWidth())
+            EsvButton(stringResource(R.string.lib5_xs_cleanup_keep), { cleanupConfirmation = null }, modifier = Modifier.fillMaxWidth())
         }
     } else if (showingUnverified && foreground) {
         LibraryDialog(onDismiss = { showingUnverified = false }) {
-            EsvText("待核对的文件副本", style = v.titleTextStyle)
-            EsvText("以下记录与最近一次导出结果分别保存。重启后不会自动重新取得文件授权；没有可用授权的副本需要到原来选择的文件位置手动核对。", style = v.captionTextStyle, color = v.colors.muted)
-            if (state.unverified.isEmpty()) EsvText("当前没有待核对的文件副本记录。", style = v.captionTextStyle)
+            EsvText(stringResource(R.string.lib5_xs_list_title), style = v.titleTextStyle)
+            EsvText(stringResource(R.string.lib5_xs_list_note), style = v.captionTextStyle, color = v.colors.muted)
+            if (state.unverified.isEmpty()) EsvText(stringResource(R.string.lib5_xs_list_empty), style = v.captionTextStyle)
             state.unverified.forEach { entry ->
                 Column(verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
                     EsvText(entry.label, maxLines = 3)
                     EsvText(entry.status, style = v.captionTextStyle, color = v.colors.muted)
-                    EsvButton("清理这个副本…", { cleanupConfirmation = entry },
+                    EsvButton(stringResource(R.string.lib5_xs_list_clean), { cleanupConfirmation = entry },
                         enabled = entry.canAttemptCleanup && !state.busy, modifier = Modifier.fillMaxWidth())
                 }
             }
             if (state.unverifiedPages > 0) {
-                EsvText("第 ${state.unverifiedPage + 1} / ${state.unverifiedPages} 页 · ${state.unverifiedCount} 条记录", style = v.captionTextStyle)
+                EsvText(stringResource(R.string.lib5_xs_list_page, state.unverifiedPage + 1, state.unverifiedPages, state.unverifiedCount), style = v.captionTextStyle)
                 Row(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                    EsvButton("上一页记录", { exports.unverifiedPage(state.unverifiedPage - 1) }, enabled = !state.busy && state.unverifiedPage > 0)
-                    EsvButton("下一页记录", { exports.unverifiedPage(state.unverifiedPage + 1) }, enabled = !state.busy && state.unverifiedPage + 1 < state.unverifiedPages)
+                    EsvButton(stringResource(R.string.lib5_xs_list_previous), { exports.unverifiedPage(state.unverifiedPage - 1) }, enabled = !state.busy && state.unverifiedPage > 0)
+                    EsvButton(stringResource(R.string.lib5_xs_list_next), { exports.unverifiedPage(state.unverifiedPage + 1) }, enabled = !state.busy && state.unverifiedPage + 1 < state.unverifiedPages)
                 }
             }
-            EsvButton("关闭列表", { showingUnverified = false }, modifier = Modifier.fillMaxWidth())
+            EsvButton(stringResource(R.string.lib5_xs_list_close), { showingUnverified = false }, modifier = Modifier.fillMaxWidth())
         }
     }
 }

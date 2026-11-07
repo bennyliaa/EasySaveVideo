@@ -102,7 +102,12 @@ class RuntimeMessageResourcesTest {
         for (folder in listOf("values", "values-zh-rCN")) {
             val text = runtimeMessageFixture(folder)
             for (key in RuntimeMessageCopy.entries) {
-                val rendered = if (key == RuntimeMessageCopy.EDITOR_INTERRUPTED_RECOVERY) text.get(key, 23) else text.get(key)
+                val rendered = when (key) {
+                    RuntimeMessageCopy.EDITOR_INTERRUPTED_RECOVERY -> text.get(key, 23)
+                    RuntimeMessageCopy.LIBRARY_FOLDER_HAS_CONTENT -> text.get(key, 2, 3)
+                    RuntimeMessageCopy.LIBRARY_BATCH_MOVE_SUMMARY -> text.get(key, 1, 2, 3, 4, 5, 6)
+                    else -> text.get(key)
+                }
                 assertTrue(key.name, rendered.isNotBlank())
                 assertFalse(key.name, rendered.contains('%'))
             }

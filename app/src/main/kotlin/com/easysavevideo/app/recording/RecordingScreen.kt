@@ -66,6 +66,10 @@ fun RecordingScreen(
         RecordingSelectionMode.AUTHORIZED_FRAME -> regionSetup?.canStart == true && onStartAuthorizedPreview != null
     }
     val showingAdvanced = advancedMode || segments?.active == true
+    // V5: a finished session keeps its verified outcome on screen first; setup returns only on an explicit tap.
+    val finishedOutcome = !active && recordingOutcomeIsFinal(segments?.phase, if (segments == null) snapshot?.state else null, sessionTaskState)
+    var outcomeAcknowledged by remember(segments?.phase, snapshot?.state, sessionTaskState) { mutableStateOf(false) }
+    val showOutcomeFirst = finishedOutcome && !outcomeAcknowledged && !consent.requestInFlight
     fun selectMode(next: RecordingSelectionMode) { onCreationSelectionChanged(); mode = next; onSelectionModeChange(next) }
     fun leave() { if (consent.requestInFlight || consent.audioPermissionDenied) consent.cancel(); onBack() }
     fun begin(choice: RecordingAudioChoice) {
@@ -117,7 +121,7 @@ fun RecordingScreen(
                     if (showingAdvanced) EsvText(stringResource(R.string.final_copy_74), style = v.captionTextStyle, color = v.colors.muted)
                     }
                 }
-                if (!active && !consent.requestInFlight) {
+                if (!active && !consent.requestInFlight && !showOutcomeFirst) {
                     if (regionSetup != null) {
                         EsvText(stringResource(R.string.advanced_copy_14), style = v.sectionTextStyle)
                         // PPT 15: modes as selectable chips (selection state is announced by the chip).
@@ -212,6 +216,8 @@ fun RecordingScreen(
                             recordingSessionOutcomeCaption(sessionTaskState) ?: R.string.advanced_copy_26), style = v.captionTextStyle)
                     }
                 }
+                if (showOutcomeFirst) EsvButton(stringResource(R.string.rec_v5_new_recording), onClick = { outcomeAcknowledged = true },
+                    modifier = Modifier.fillMaxWidth())
             }
         }
     }
@@ -224,6 +230,15 @@ fun RecordingScreen(
                 editingSetup = null
             }, onCancel = { editingSetup = null })
     }
+}
+
+/** A verified save, or a capture whose owning task reached a terminal state, is the page's final state. */
+internal fun recordingOutcomeIsFinal(segmentsPhase: com.easysavevideo.app.recording.ui.RecordingSegmentsPhase?, basicState: RecordingState?,
+    task: com.easysavevideo.core.model.TaskState?): Boolean = when {
+    segmentsPhase != null -> segmentsPhase == com.easysavevideo.app.recording.ui.RecordingSegmentsPhase.SUCCEEDED
+    basicState == RecordingState.CAPTURE_FINISHED -> task in setOf(com.easysavevideo.core.model.TaskState.SUCCEEDED,
+        com.easysavevideo.core.model.TaskState.FAILED, com.easysavevideo.core.model.TaskState.CANCELLED)
+    else -> false
 }
 
 internal fun recordingHasActiveSession(state: RecordingState): Boolean = state in setOf(

@@ -241,6 +241,7 @@ class MainActivity : ComponentActivity() {
             privateRouteIdentity = Any(); libraryPreviewState = value
         }
     private var libraryExportReference by mutableStateOf<MediaReadRef?>(null)
+    private var libraryExportPreferred by mutableStateOf<LibraryExportDestination?>(null)
     private var libraryBatchExportSelection by mutableStateOf<LibraryBatchSelection?>(null)
     private var pendingLibraryDocumentResult: Pair<Int, Intent?>? = null
     private var pendingEditorCheckpoint by mutableStateOf<String?>(null)
@@ -568,7 +569,7 @@ class MainActivity : ComponentActivity() {
                     onDispose { window.insetsController?.show(WindowInsets.Type.systemBars()); window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
                 }
                 val repository = saves.libraryRepository
-                val library = remember(repository) { repository?.let(::AndroidLibraryRuntime) }
+                val library = remember(repository) { repository?.let { AndroidLibraryRuntime(it, runtimeText) } }
                 val exports = saves.libraryExports
                 val editor = saves.editor
                 LaunchedEffect(editor, pendingEditorCheckpoint) {
@@ -762,7 +763,7 @@ class MainActivity : ComponentActivity() {
                         onEdit = if (editor == null || !settingsReady) null else { item ->
                             editor.open(item, library.state.items, settings.editor); navigate(EsvDestination.EDITOR); libraryExportReference = null
                         },
-                        onExport = if (exports == null) null else { ref -> libraryExportReference = ref },
+                        onExport = if (exports == null) null else { ref, preferred -> libraryExportReference = ref; libraryExportPreferred = preferred },
                         onBatchExport = if(exports==null)null else { selection -> libraryBatchExportSelection=selection },
                         exports = exports, thumbnails = thumbnails, editorInitialization = saves.editorInitializationStatus,
                         exportRecoveryIsCurrent = { expected ->
@@ -813,7 +814,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }
-                            }, onDismiss = { libraryExportReference = null })
+                            }, onDismiss = { libraryExportReference = null }, preferred = libraryExportPreferred)
                     }
                 }
                 else if (route == EsvDestination.LIBRARY) LibraryUnavailableScreen(onBack = { backTo() })

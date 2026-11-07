@@ -50,6 +50,20 @@ internal object EsvGlyphs {
     val search = glyph("esv_search", circle(10.5f, 10.5f, 6.5f), "M15.5,15.5l5,5")
     val filter = glyph("esv_filter", "M4,5h16l-6,7.5v5.5l-4,2v-7.5z")
     val clear = glyph("esv_clear", "M4,7h16", "M9,7v-2h6v2", "M6.5,7l1,13h9l1,-13")
+    // V5 library and vault glyphs (original outlines).
+    val check = glyph("esv_check", "M5,12.5l4.5,4.5l9.5,-10", stroke = 2.4f)
+    val share = glyph("esv_share", "M12,3.5v11", "M8,7.5l4,-4l4,4", "M6,11h-1v9h14v-9h-1")
+    val moveTo = glyph("esv_move_to", "M3,7a1,1 0 0,1 1,-1h5l2,2h9a1,1 0 0,1 1,1v9a1,1 0 0,1 -1,1h-16a1,1 0 0,1 -1,-1z", "M9,13.5h6", "M12.5,11l2.5,2.5l-2.5,2.5")
+    val lock = glyph("esv_lock", "M6,11h12a1,1 0 0,1 1,1v8a1,1 0 0,1 -1,1h-12a1,1 0 0,1 -1,-1v-8a1,1 0 0,1 1,-1z", "M8,11v-3a4,4 0 0,1 8,0v3", "M12,15v2")
+    val fingerprint = glyph("esv_fingerprint", "M7,8.5a6,6 0 0,1 10,0", "M5.5,13a6.5,6.5 0 0,1 13,0v1", "M9,19.5a10,10 0 0,0 1.5,-6.5a1.5,1.5 0 0,1 3,0a13,13 0 0,1 -1,6", "M15.5,18.5a16,16 0 0,0 0.5,-4")
+    val edit = glyph("esv_edit", "M4,20h4l10.5,-10.5l-4,-4l-10.5,10.5z", "M13,7l4,4")
+    val play = glyph("esv_play", "M8.5,6v12l9.5,-6z")
+    val image = glyph("esv_image", "M4,5h16a1,1 0 0,1 1,1v12a1,1 0 0,1 -1,1h-16a1,1 0 0,1 -1,-1v-12a1,1 0 0,1 1,-1z", "M3.5,16l5,-5l4,4l2.5,-2.5l5.5,5.5", circle(15.5f, 9f, 1.4f))
+    val file = glyph("esv_file", "M6,3h8l4,4v13a1,1 0 0,1 -1,1h-11a1,1 0 0,1 -1,-1v-16a1,1 0 0,1 1,-1z", "M14,3v4h4")
+    val grid = glyph("esv_grid", "M4,4h7v7h-7z", "M13,4h7v7h-7z", "M4,13h7v7h-7z", "M13,13h7v7h-7z")
+    val list = glyph("esv_list", "M8,6h12", "M8,12h12", "M8,18h12", circle(4.5f, 6f, 0.5f), circle(4.5f, 12f, 0.5f), circle(4.5f, 18f, 0.5f))
+    val select = glyph("esv_select", "M5,4h14a1,1 0 0,1 1,1v14a1,1 0 0,1 -1,1h-14a1,1 0 0,1 -1,-1v-14a1,1 0 0,1 1,-1z", "M8,12l3,3l5,-6")
+    val trash = glyph("esv_trash", "M4,7h16", "M9,7v-2h6v2", "M6.5,7l1,13h9l1,-13", "M10,11v5", "M14,11v5")
     val tools = glyph("esv_tools", circle(12f, 12f, 3f), "M12,2.5v3", "M12,18.5v3", "M2.5,12h3", "M18.5,12h3",
         "M5.3,5.3l2.1,2.1", "M16.6,16.6l2.1,2.1", "M5.3,18.7l2.1,-2.1", "M16.6,7.4l2.1,-2.1")
 }

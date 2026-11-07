@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- V5 媒体库（PPT 18–20） -->
+    <string name="lib5_tab_videos">视频</string>
+    <string name="lib5_tab_folders">文件夹</string>
+    <string name="lib5_search_open">搜索媒体库</string>
+    <string name="lib5_search_close">关闭搜索</string>
+    <string name="lib5_more">更多选项</string>
+    <string name="lib5_select">选择</string>
+    <string name="lib5_vault">私密保险箱</string>
+    <string name="lib5_location_root">媒体库根目录</string>
+    <string name="lib5_location_folder">文件夹：%1$s</string>
+    <string name="lib5_location_loading">正在读取文件夹…</string>
+    <plurals name="lib5_video_count">
+        <item quantity="other">%1$d 个视频</item>
+    </plurals>
+    <plurals name="lib5_subfolder_count">
+        <item quantity="other">%1$d 个子文件夹</item>
+    </plurals>
+    <string name="lib5_folder_summary">%1$s · %2$s</string>
+    <string name="lib5_folders_heading">文件夹（%1$d）</string>
+    <string name="lib5_videos_heading">视频</string>
+    <string name="lib5_search_results">当前文件夹搜索结果</string>
+    <string name="lib5_empty_folder">此文件夹暂无已入库视频。</string>
+    <string name="lib5_no_folders">这里还没有文件夹。新建一个来整理视频。</string>
+    <string name="lib5_page">第 %1$d 页 · 每页最多 %2$d 个视频</string>
+    <string name="lib5_pending_delete">%1$d 个已确认删除的项目仍待清理；尚未完成。</string>
+    <string name="lib5_media_meta">MP4 · %1$s · %2$s</string>
+    <string name="lib5_thumbnails_load">加载缩略图</string>
+    <string name="lib5_thumbnails_stop">停止加载缩略图</string>
+    <string name="lib5_selected">已选择 %1$d 个视频</string>
+    <string name="lib5_action_move">移动</string>
+    <string name="lib5_action_share">分享</string>
+    <string name="lib5_action_export">导出</string>
+    <string name="lib5_action_delete">删除</string>
+    <string name="lib5_action_more">更多</string>
+    <string name="lib5_moving_one">移动：%1$s</string>
+    <!-- 批量删除 -->
+    <plurals name="lib5_batch_delete_title">
+        <item quantity="other">永久删除 %1$d 个视频？</item>
+    </plurals>
+    <string name="lib5_batch_delete_body">所选视频及其本地原件会逐项从媒体库删除，没有回收站。你已导出到其他位置的副本不受影响。</string>
+    <string name="lib5_batch_delete_confirm">删除所选视频</string>
+    <string name="lib5_batch_delete_results">删除结果</string>
+    <string name="lib5_bd_deleted">已删除</string>
+    <string name="lib5_bd_pending">已从媒体库移除，文件仍待清理</string>
+    <string name="lib5_bd_stale">选择后已变化，未删除</string>
+    <string name="lib5_bd_unavailable">已不可用</string>
+    <string name="lib5_bd_unknown">结果无法确认</string>
+    <string name="lib5_bd_cancelled">未开始</string>
+    <!-- 详情 -->
+    <string name="lib5_detail_verified">已验证的本地 MP4 · %1$s</string>
+    <string name="lib5_detail_meta">%1$s · %2$s</string>
+    <string name="lib5_detail_manage">管理</string>
+    <string name="lib5_detail_vault_off">移入私密空间（暂未开放）</string>
+    <string name="lib5_detail_play">播放</string>
+    <string name="lib5_detail_edit">编辑视频</string>
+    <string name="lib5_export_heading">导出与分享</string>
+    <string name="lib5_export_gallery">导出到相册</string>
+    <string name="lib5_export_files">保存到文件</string>
+    <string name="lib5_export_share">系统分享</string>
+    <string name="lib5_export_copy_note">导出会另建一份普通副本，原视频保留在媒体库中，不会被改动。</string>
+    <string name="lib5_delete_media">删除本地视频…</string>
+    <string name="lib5_delete_folder">删除空文件夹…</string>
+    <string name="lib5_name_new_folder">新建文件夹</string>
+    <string name="lib5_name_rename">重命名</string>
+    <string name="lib5_name_label">名称</string>
+    <string name="lib5_delete_media_title">永久删除这个本地视频？</string>
+    <string name="lib5_delete_folder_title">删除这个空文件夹？</string>
+    <string name="lib5_delete_identity">项目 %1$s · 版本 %2$d</string>
+    <!-- 导出确认 -->
+    <string name="lib5_export_title">导出副本</string>
+    <string name="lib5_export_meta">%1$s · MP4</string>
+    <string name="lib5_export_scope">每次导出都会另建普通视频副本，保留媒体库原件。只有完整写入并核对后才确认导出完成。</string>
+    <string name="lib5_export_gallery_note">相册副本发布后，可由其他有媒体权限的应用读取。</string>
+    <string name="lib5_export_files_note">文件位置由你在系统中选择，所选服务可能同步到云端。取消、权限丢失或服务不支持核对时，可能留下部分文件，需要在该位置检查或清理。</string>
+    <string name="lib5_export_share_note">分享支持单个不超过 %1$s 的视频。应用内最多保留 %2$d 份临时副本，总计不超过 %3$s。副本只读、有效期 10 分钟，最多打开 %4$d 次。打开系统面板不代表已送达；到期或撤销会阻止后续读取，但接收方已读到的内容无法收回。</string>
+    <string name="lib5_export_share_too_large">此视频超过临时分享大小上限，请导出到相册或文件。</string>
+    <string name="lib5_export_confirm">确认导出</string>
+    <string name="lib5_export_other">选择其他方式</string>
+    <string name="lib5_export_cancel">取消</string>
+    <!-- 导出状态与副本清理 -->
+    <string name="lib5_xs_busy">正在处理导出 / 分享副本，尚未确认完成。</string>
+    <string name="lib5_xs_recoverable">%1$d 个导出操作仍待核对或清理。导出不会删除原件；外部位置可能已有副本或部分文件。</string>
+    <string name="lib5_xs_unverified">有 %1$d 条文件导出记录需要核对，包含未校验或尚未确认清理的副本。</string>
+    <string name="lib5_xs_view_unverified">查看待核对的文件副本</string>
+    <string name="lib5_xs_cancel">取消本次导出 / 准备分享</string>
+    <string name="lib5_xs_revoke">撤销临时分享读取并清理副本</string>
+    <string name="lib5_xs_revoke_note">撤销不会收回其他应用已经读到或保存的内容。部分系统或接收应用可能不支持临时只读分享；遇到兼容问题可改用导出文件。</string>
+    <string name="lib5_xs_cleanup_title">删除这个外部导出副本？</string>
+    <string name="lib5_xs_cleanup_operation">导出操作：%1$s</string>
+    <string name="lib5_xs_cleanup_source">来源项目：%1$s · 版本 %2$d</string>
+    <string name="lib5_xs_cleanup_body">这会尝试删除上面这条导出记录对应的文件副本，此清理不会操作应用内原件。所选服务可能永久删除该副本；不支持清理时会保留明确的待处理结果。</string>
+    <string name="lib5_xs_cleanup_confirm">确认删除这个导出副本</string>
+    <string name="lib5_xs_cleanup_keep">保留副本，取消</string>
+    <string name="lib5_xs_list_title">待核对的文件副本</string>
+    <string name="lib5_xs_list_note">以下记录与最近一次导出结果分别保存。重启后不会自动重新取得文件授权；没有可用授权的副本需要到原来选择的文件位置手动核对。</string>
+    <string name="lib5_xs_list_empty">当前没有待核对的文件副本记录。</string>
+    <string name="lib5_xs_list_clean">清理这个副本…</string>
+    <string name="lib5_xs_list_page">第 %1$d / %2$d 页 · %3$d 条记录</string>
+    <string name="lib5_xs_list_previous">上一页记录</string>
+    <string name="lib5_xs_list_next">下一页记录</string>
+    <string name="lib5_xs_list_close">关闭列表</string>
+    <!-- 保险箱锁定画面（Vault 仍停用） -->
+    <string name="lib5_vault_title">私密保险箱</string>
+    <string name="lib5_vault_free">永久免费</string>
+    <string name="lib5_vault_heading">视频与缩略图加密保存</string>
+    <string name="lib5_vault_sub">只有你可以访问这些内容</string>
+    <string name="lib5_vault_biometric">使用生物识别解锁</string>
+    <string name="lib5_vault_pin">使用 PIN / 密码</string>
+    <string name="lib5_vault_autolock">离开后立即锁定</string>
+    <string name="lib5_vault_autolock_sub">为你的隐私时刻，提供多一重保护</string>
+    <string name="lib5_vault_not_open">此版本尚未开放保险箱。目前没有任何内容被加密或保护，这些按钮不会解锁任何内容。</string>
+    <string name="lib5_vault_back">返回媒体库</string>
+</resources>
