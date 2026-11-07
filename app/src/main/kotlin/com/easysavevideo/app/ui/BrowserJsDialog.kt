@@ -52,7 +52,7 @@ internal fun BrowserJsDialog(request: BrowserJsDialogRequest,
                     Column(
                         verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
                         EsvText(stringResource(R.string.browser_js_origin, request.origin), style = v.captionTextStyle)
-                        EsvText(stringResource(R.string.browser_js_untrusted), style = v.captionTextStyle)
+                        EsvText(stringResource(R.string.browser_js_untrusted, stringResource(R.string.ui_app_name)), style = v.captionTextStyle)
                         EsvText(request.message)
                         if (request.kind == BrowserJsDialogKind.PROMPT) {
                             EsvText(inputDescription, style = v.captionTextStyle)

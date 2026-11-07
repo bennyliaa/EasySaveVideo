@@ -72,11 +72,13 @@ class ShellNavigationLayoutTest {
     @Test fun bothStandardContainersAlwaysExposeWrappingVisibleText() {
         val text = source()
         assertEquals(2, Regex("""alwaysShowLabel = true""").findAll(text).count())
-        assertEquals(2, Regex("""label = \{ Text\(label, textAlign = TextAlign.Center, softWrap = true\) \}""").findAll(text).count())
+        // V7 B3: both containers use EsvNavigationLabel, which still wraps; above 1.5x it caps the label scale.
+        assertEquals(2, Regex("""label = \{ EsvNavigationLabel\(label\) \}""").findAll(text).count())
+        assertTrue(text.contains("Text(label, style = capped, textAlign = TextAlign.Center, softWrap = true)"))
         assertFalse(text.contains("showNavigationLabels"))
         assertFalse(text.contains("maxLines ="))
         assertFalse(text.contains("TextOverflow.Ellipsis"))
-        assertFalse(text.contains("fontSize ="))
+        assertEquals(1, Regex("""fontSize = """).findAll(text).count()) // only the 1.5x cap in EsvNavigationLabel
     }
     @Test fun standardSelectionDisabledAndClickSemanticsRemainWithDecorativeIcons() {
         val text = source()

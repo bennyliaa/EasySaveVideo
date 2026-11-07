@@ -165,10 +165,13 @@ internal fun DiscoveryPagerRow(pageIndex: Int, materializedPages: Int, enabled: 
 
 /** Filter chips under the phone search row (PPT 7); both open the existing options surface. */
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 internal fun DiscoveryFilterChipRow(sourceSummary: String, policy: String, onOpen: () -> Unit, trailing: @Composable () -> Unit = {}) {
     val v = LocalEsvVisuals.current
-    // Chips keep their full text and scroll sideways instead of truncating (UI V1 acceptance).
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+    // Chips keep their full text (UI V1 acceptance) and wrap instead of scrolling sideways: in a sideways
+    // scroll the trailing status toggle sat half off-screen ("状态详情" read as "状态"), and 2x font hid more (V7 B3).
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
+        verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
         androidx.compose.material3.AssistChip(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp),
             label = { Text(stringResource(R.string.discovery_visual_source_chip, sourceSummary), maxLines = 1) },
             leadingIcon = { Icon(EsvGlyphs.filter, contentDescription = null, Modifier.size(v.iconSize)) })

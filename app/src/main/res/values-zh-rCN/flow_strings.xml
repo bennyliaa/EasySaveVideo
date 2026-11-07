@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="flow_browserscreen_0">EasySaveVideo</string>
+    <string name="flow_browserscreen_0">无忧录视频</string>
     <string name="flow_browserscreen_1">发现</string>
     <string name="flow_browserscreen_2">设置</string>
     <string name="flow_browserscreen_3">关闭</string>

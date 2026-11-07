@@ -59,9 +59,9 @@
     <string name="final_copy_75">Selected: </string>
     <string name="final_copy_76">Basic recording (system-selected scope)</string>
     <string name="final_copy_77">Advanced: proportional region (no frame preview)</string>
-    <string name="final_copy_78">Advanced: authorized-frame region (current ESV browser)</string>
+    <string name="final_copy_78">Advanced: authorized-frame region (current in-app browser)</string>
     <string name="final_copy_79">Advanced recording requires basic and regional entitlements. Pause/resume also requires segmented-recording entitlement. Stop and Discard remain available.</string>
-    <string name="final_copy_80">Next, return to the current ESV browser and request system consent. One frozen authorized frame is shown to check the source and region; recording has not started. Cancel if the frame is black, incorrect or unwanted. No proportional-diagram fallback is used.</string>
+    <string name="final_copy_80">Next, return to the current in-app browser and request system consent. One frozen authorized frame is shown to check the source and region; recording has not started. Cancel if the frame is black, incorrect or unwanted. No proportional-diagram fallback is used.</string>
     <string name="final_copy_81">Adjust confirmed proportional region</string>
     <string name="final_copy_82">Select or reselect proportional region</string>
     <string name="final_copy_83">Display geometry changed. Select the region again.</string>

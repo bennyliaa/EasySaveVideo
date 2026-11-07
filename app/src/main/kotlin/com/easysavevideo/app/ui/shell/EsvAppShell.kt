@@ -82,7 +82,7 @@ fun EsvAppShell(controller: NavHostController, initial: EsvDestination,
                         modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                         alwaysShowLabel = true,
                         icon = { Icon(icons.getValue(root), contentDescription = null) },
-                        label = { Text(label, textAlign = TextAlign.Center, softWrap = true) })
+                        label = { EsvNavigationLabel(label) })
                 }
             }
         }) { padding ->
@@ -104,7 +104,7 @@ fun EsvAppShell(controller: NavHostController, initial: EsvDestination,
                             modifier = Modifier.fillMaxWidth().sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                             alwaysShowLabel = true,
                             icon = { Icon(icons.getValue(root), contentDescription = null) },
-                            label = { Text(label, textAlign = TextAlign.Center, softWrap = true) })
+                            label = { EsvNavigationLabel(label) })
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -132,3 +132,19 @@ val LocalEsvPageSettingsEntry = compositionLocalOf<EsvPageSettingsEntry?> { null
 
 /** Narrow-window destinations that host Settings themselves instead of spending a top-bar row (PPT 6/9). */
 internal val PAGE_HOSTED_SETTINGS = setOf(EsvDestination.DISCOVER, EsvDestination.BROWSER)
+
+/**
+ * V7 B3: at 2x font a four-item bar split "Discover" mid-word. Labels still wrap and are never truncated; above 1.5x
+ * their effective scale is capped at 1.5x (still enlarged) so whole words fit; TalkBack reads the full label.
+ */
+@Composable
+internal fun EsvNavigationLabel(label: String) {
+    val fontScale = LocalDensity.current.fontScale
+    val style = androidx.compose.material3.MaterialTheme.typography.labelMedium
+    val capped = if (fontScale > NAVIGATION_LABEL_MAX_SCALE && style.fontSize.isSp)
+        style.copy(fontSize = style.fontSize * (NAVIGATION_LABEL_MAX_SCALE / fontScale),
+            lineHeight = if (style.lineHeight.isSp) style.lineHeight * (NAVIGATION_LABEL_MAX_SCALE / fontScale) else style.lineHeight) else style
+    Text(label, style = capped, textAlign = TextAlign.Center, softWrap = true)
+}
+
+internal const val NAVIGATION_LABEL_MAX_SCALE = 1.5f

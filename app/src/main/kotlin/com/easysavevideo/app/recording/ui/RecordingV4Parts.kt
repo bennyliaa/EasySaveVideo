@@ -46,7 +46,7 @@ internal fun RecordingConsentExplanation() {
             EsvText(stringResource(R.string.rec_v4_consent_title), style = v.sectionTextStyle)
         }
         listOf(R.string.rec_v4_consent_1, R.string.rec_v4_consent_2, R.string.rec_v4_consent_3).forEach {
-            EsvText("• " + stringResource(it), style = v.captionTextStyle)
+            EsvText("• " + stringResource(it, stringResource(R.string.ui_app_name)), style = v.captionTextStyle)
         }
     }
 }

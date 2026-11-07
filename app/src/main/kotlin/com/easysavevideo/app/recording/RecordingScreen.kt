@@ -99,9 +99,9 @@ fun RecordingScreen(
                     EsvText(stringResource(R.string.advanced_copy_13), style = v.sectionTextStyle)
                     if (showingAdvanced) EsvText(stringResource(R.string.final_copy_65))
                     EsvText(if (showingAdvanced) stringResource(R.string.final_copy_66)
-                        else stringResource(R.string.private_record_disclosure), style = v.captionTextStyle, color = v.colors.muted)
+                        else stringResource(R.string.private_record_disclosure, stringResource(R.string.ui_app_name)), style = v.captionTextStyle, color = v.colors.muted)
                     if (!showingAdvanced && android.os.Build.VERSION.SDK_INT <= 32)
-                        EsvText(stringResource(R.string.private_record_legacy_recents), style = v.captionTextStyle)
+                        EsvText(stringResource(R.string.private_record_legacy_recents, stringResource(R.string.ui_app_name)), style = v.captionTextStyle)
                     if (showingAdvanced) {
                         EsvText(stringResource(R.string.final_copy_68), style = v.captionTextStyle)
                         EsvText(if (previewMode) stringResource(R.string.rec7_preview_scope) else stringResource(R.string.final_copy_69), style = v.captionTextStyle)
@@ -155,7 +155,7 @@ fun RecordingScreen(
                         com.easysavevideo.app.ui.DiscoveryRadioRow(stringResource(R.string.final_copy_88), audioChoice == RecordingAudioChoice.NONE, true) {
                             onCreationSelectionChanged(); audioChoice = RecordingAudioChoice.NONE }
                     }
-                    EsvText(stringResource(R.string.rec_v4_mic), style = v.captionTextStyle, color = v.colors.muted)
+                    EsvText(stringResource(R.string.rec_v4_mic, stringResource(R.string.ui_app_name)), style = v.captionTextStyle, color = v.colors.muted)
                     // PPT 15: explain the Android consent dialog in the app before the start button raises it.
                     if (!previewMode) RecordingConsentExplanation()
                     if (!(if (advancedMode) regionSetup?.canStart == true else canStart)) EsvText(stringResource(R.string.advanced_copy_16), style = v.captionTextStyle, color = v.colors.muted)

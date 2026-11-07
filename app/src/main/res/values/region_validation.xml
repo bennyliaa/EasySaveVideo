@@ -7,5 +7,5 @@
     <string name="region_problem_4">This authorized frame expired. Cancel and request again; neither the old frame nor the old region will be reused.</string>
     <string name="region_summary">Region: left %1$.1f%% · top %2$.1f%% · right %3$.1f%% · bottom %4$.1f%%</string>
     <string name="region_pixel_summary">Inward even-pixel region: left %1$d · top %2$d · right %3$d · bottom %4$d (right/bottom exclusive) · %5$d × %6$d pixels</string>
-    <string name="region_preview_scope">Authorized-frame mode is for the currently visible ESV browser only. It shows one frozen frame from this system consent flow, not a live preview or a preview of arbitrary other apps. Matching dimensions do not prove the correct source; check the image yourself.</string>
+    <string name="region_preview_scope">Authorized-frame mode is for the currently visible in-app browser only. It shows one frozen frame from this system consent flow, not a live preview or a preview of arbitrary other apps. Matching dimensions do not prove the correct source; check the image yourself.</string>
 </resources>

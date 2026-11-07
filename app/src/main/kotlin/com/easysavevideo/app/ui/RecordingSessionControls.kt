@@ -56,12 +56,12 @@ fun RecordingSessionControls(presentation: PrivateRecordingPresentationUi, modif
             PrivateRecordingStage.CANCELLED -> R.string.private_record_cancelled
             PrivateRecordingStage.BLOCKED -> if (ui.recoveryBlocked) R.string.private_record_recovery_required
                 else R.string.private_record_unavailable
-        }), style = v.captionTextStyle)
+        }, stringResource(R.string.ui_app_name)), style = v.captionTextStyle)
         if (ui.stage == PrivateRecordingStage.CONFIGURE || ui.stage == PrivateRecordingStage.CONTINUE) {
             if (ui.stage == PrivateRecordingStage.CONTINUE)
-                EsvText(stringResource(R.string.private_record_disclosure), style = v.captionTextStyle)
+                EsvText(stringResource(R.string.private_record_disclosure, stringResource(R.string.ui_app_name)), style = v.captionTextStyle)
             if (Build.VERSION.SDK_INT <= 32)
-                EsvText(stringResource(R.string.private_record_legacy_recents), style = v.captionTextStyle)
+                EsvText(stringResource(R.string.private_record_legacy_recents, stringResource(R.string.ui_app_name)), style = v.captionTextStyle)
             EsvText(stringResource(R.string.private_record_limits), style = v.captionTextStyle)
             EsvText(stringResource(R.string.private_record_audio_help), style = v.captionTextStyle)
         }

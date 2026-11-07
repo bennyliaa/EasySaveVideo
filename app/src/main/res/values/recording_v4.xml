@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="rec_v4_consent_title">Before Android asks</string>
-    <string name="rec_v4_consent_1">Next, Android shows its own screen-recording dialog. ESV never starts recording without it.</string>
+    <string name="rec_v4_consent_1">Next, Android shows its own screen-recording dialog. %1$s never starts recording without it.</string>
     <string name="rec_v4_consent_2">In that dialog you can choose the whole screen or one app. Recording captures what is visible, not hidden tabs.</string>
     <string name="rec_v4_consent_3">Every recording asks again; an earlier permission is never reused.</string>
-    <string name="rec_v4_mic">Microphone: off. ESV never substitutes the microphone for internal audio.</string>
+    <string name="rec_v4_mic">Microphone: off. %1$s never substitutes the microphone for internal audio.</string>
     <string name="rec_v4_details_show">Recording details and limits</string>
     <string name="rec_v4_details_hide">Hide details</string>
     <string name="rec_v4_effective_caption">Effective recording time (pauses not counted)</string>

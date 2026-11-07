@@ -6,7 +6,7 @@
     <string name="rec7_mode_basic">basic recording</string>
     <string name="rec7_mode_proportional">proportional region recording</string>
     <string name="rec7_mode_frame">authorized-frame region</string>
-    <string name="rec7_preview_scope">Authorized-frame mode only works for the currently visible ESV browser. It shows one frozen frame from this system-authorized stream; it is not a live preview and cannot preview any other app. Matching dimensions do not prove the source is right, so check the frame yourself.</string>
+    <string name="rec7_preview_scope">Authorized-frame mode only works for the currently visible in-app browser. It shows one frozen frame from this system-authorized stream; it is not a live preview and cannot preview any other app. Matching dimensions do not prove the source is right, so check the frame yourself.</string>
     <string name="rec7_canvas">Actual encoding canvas %1$d × %2$d · %3$d fps configured</string>
     <string name="rec7_effective">Effective recording time %1$s (pauses excluded)</string>
     <string name="rec7_resumes">Effective resumes %1$d / 32 (counted by recorded resume keyframes)</string>

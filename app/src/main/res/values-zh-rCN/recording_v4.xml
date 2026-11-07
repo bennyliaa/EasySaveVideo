@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="rec_v4_consent_title">系统授权前请了解</string>
-    <string name="rec_v4_consent_1">接下来 Android 会弹出系统自己的录屏授权框；没有你的允许，EasySaveVideo 不会开始录制。</string>
+    <string name="rec_v4_consent_1">接下来 Android 会弹出系统自己的录屏授权框；没有你的允许，%1$s不会开始录制。</string>
     <string name="rec_v4_consent_2">可在系统框中选择整个屏幕或单个应用；录制只捕获可见内容，不会单独捕获隐藏的标签页。</string>
     <string name="rec_v4_consent_3">每次录制都会重新询问，不会复用之前的授权。</string>
-    <string name="rec_v4_mic">麦克风：关闭。EasySaveVideo 不会用麦克风代替内部音频。</string>
+    <string name="rec_v4_mic">麦克风：关闭。%1$s不会用麦克风代替内部音频。</string>
     <string name="rec_v4_details_show">录制说明与限制</string>
     <string name="rec_v4_details_hide">收起说明</string>
     <string name="rec_v4_effective_caption">有效录制时长（暂停不计入）</string>
