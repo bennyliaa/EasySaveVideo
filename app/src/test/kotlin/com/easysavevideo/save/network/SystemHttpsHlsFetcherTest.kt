@@ -472,6 +472,44 @@ class SystemHttpsHlsFetcherTest {
         } finally { CookieHandler.setDefault(old) }
     }
 
+    // Plan A: MediaPlayer's global handler must not block cookie-isolated manifest and segment fetches.
+    @Test fun isolatedManifestAndSegmentFetchWhileAGlobalCookieHandlerExistsAndNeverTouchIt() = RecordingGlobalCookies.installed { global ->
+        val manifestReply = IsolatedReply(bytes = manifest, headers = headers(manifest.size.toLong(), "application/vnd.apple.mpegurl").toList())
+        val segmentReply = IsolatedReply(bytes = ByteArray(188), headers = headers(188, "video/mp2t").toList())
+        val manifests = IsolatedFactory(manifestReply)
+        assertArrayEquals(manifest, SystemHttpsHlsFetcher(connections = manifests)
+            .fetchManifest(resource(), url, context(), limits(), 1024, Progress()).bytes)
+        val segments = IsolatedFactory(segmentReply)
+        val sink = Sink()
+        SystemHttpsHlsFetcher(connections = segments).fetchSegment(resource(), segment, sink, context(), limits(), 64L * 1024, Progress())
+        assertEquals(188L, sink.size)
+        assertTrue((manifests.requests + segments.requests).all { it.header("Cookie") == null })
+        assertEquals(0, global.reads.get() + global.writes.get())
+        assertEquals(listOf("preset"), global.cookieStore.cookies.map { it.name })
+        assertTrue("bodies released after finish", manifestReply.closed && segmentReply.closed)
+    }
+
+    @Test fun mislabelledHlsFactoryReturningAPlatformConnectionStillFailsClosed() = RecordingGlobalCookies.installed {
+        val factory = Factory(ts())
+        fails(SaveError.POLICY_BLOCKED) {
+            SystemHttpsHlsFetcher(connections = MislabelledFactory(factory))
+                .fetchSegment(resource(), segment, Sink(), context(), limits(), 1024, Progress())
+        }
+        Unit
+    }
+
+    @Test fun isolatedHlsBodiesAreReleasedAfterFailures() {
+        for (reply in listOf(IsolatedReply(500), IsolatedReply(200, ByteArray(10), headers(188, "video/mp2t").toList()),
+            IsolatedReply(200, ByteArray(4), headers(4, "text/html").toList()))) {
+            try {
+                SystemHttpsHlsFetcher(connections = IsolatedFactory(reply))
+                    .fetchSegment(resource(), segment, Sink(), context(), limits(), 1024, Progress())
+                fail("Expected a failure")
+            } catch (_: SaveFailure) { }
+            assertTrue("body released for ${reply.code}", reply.closed)
+        }
+    }
+
     @Test fun cookieHandlerInstalledDuringOpenStillBlocksBeforeResponse() {
         val old = CookieHandler.getDefault()
         val response = ts()

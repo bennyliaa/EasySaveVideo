@@ -60,9 +60,10 @@ class SystemHttpsDirectTransfer(
                 sourceAuthority?.check()
                 HttpsRequestPolicy.validate(target)
                 if (!visited.add(HttpsRequestPolicy.canonical(target))) throw SaveFailure(SaveError.POLICY_BLOCKED)
-                // Both checks precede responseCode: never let a process-global cookie handler read or
-                // store another origin's cookies. The app does not install a global CookieHandler.
-                if (CookieHandler.getDefault() != null) throw SaveFailure(SaveError.POLICY_BLOCKED)
+                // Plan A: the release factory yields cookie-isolated OkHttp connections, so a process-global
+                // CookieHandler (e.g. installed by MediaPlayer) is irrelevant to them. Any other factory or
+                // connection type still fails closed before and after opening while such a handler exists.
+                if (CookieHandler.getDefault() != null && connections !is CookieIsolatingConnectionFactory) throw SaveFailure(SaveError.POLICY_BLOCKED)
                 val timeout = boundedTimeout(limits.connectTimeoutMillis, context)
                 val network = try {
                     sourceAuthority?.check()
@@ -106,7 +107,7 @@ class SystemHttpsDirectTransfer(
                         connection.setRequestProperty("If-Range", resume.strongEtag)
                     }
                     guard.check()
-                    if (CookieHandler.getDefault() != null) throw SaveFailure(SaveError.POLICY_BLOCKED)
+                    if (CookieHandler.getDefault() != null && connection !is CookieIsolatedConnection) throw SaveFailure(SaveError.POLICY_BLOCKED)
                     val status = connection.responseCode
                     guard.check()
                     if (status in REDIRECTS) {

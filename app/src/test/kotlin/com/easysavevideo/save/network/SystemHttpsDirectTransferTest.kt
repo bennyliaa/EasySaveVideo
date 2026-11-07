@@ -360,6 +360,45 @@ class SystemHttpsDirectTransferTest {
         } finally { CookieHandler.setDefault(original) }
     }
 
+    // Plan A: the global handler (e.g. MediaPlayer's) no longer blocks cookie-isolated transfers.
+    @Test fun isolatedConnectionsSaveWhileAGlobalCookieHandlerExistsAndNeverTouchIt() = RecordingGlobalCookies.installed { global ->
+        val reply = IsolatedReply(bytes = ByteArray(10) { it.toByte() }, headers = headers(10).toList())
+        val factory = IsolatedFactory(reply)
+        val result = SystemHttpsDirectTransfer(CountingStaging(), connections = factory)
+            .transfer(resource(), artifact, null, operation(), limits(), Progress())
+        assertEquals(10L, result.bytesOnDisk)
+        assertNull(factory.requests.single().header("Cookie"))
+        assertEquals(0, global.reads.get() + global.writes.get())
+        assertEquals(listOf("preset"), global.cookieStore.cookies.map { it.name })
+        assertTrue("body released after finish", reply.closed)
+    }
+
+    @Test fun mislabelledFactoryReturningAPlatformConnectionStillFailsClosedBeforeResponse() = RecordingGlobalCookies.installed {
+        val response = ScriptedResponse()
+        fails(SaveError.POLICY_BLOCKED) {
+            SystemHttpsDirectTransfer(CountingStaging(), connections = MislabelledFactory(ScriptedFactory(response)))
+                .transfer(resource(), artifact, null, operation(), limits(), Progress())
+        }
+        assertTrue(response.closed)
+    }
+
+    @Test fun isolatedResponseBodyIsReleasedAfterFailuresAndRedirects() {
+        for (reply in listOf(IsolatedReply(500), IsolatedReply(200, ByteArray(3), headers(10).toList()),
+            IsolatedReply(200, ByteArray(4), headers(4, "Content-Type" to "text/html").toList()))) {
+            try {
+                SystemHttpsDirectTransfer(CountingStaging(), connections = IsolatedFactory(reply))
+                    .transfer(resource(), artifact, null, operation(), limits(), Progress())
+                fail("Expected a failure")
+            } catch (_: SaveFailure) { }
+            assertTrue("body released for ${reply.code}", reply.closed)
+        }
+        val redirect = IsolatedReply(302, headers = listOf("Location" to "https://cdn.example.invalid/file.mp4"))
+        val final = IsolatedReply(bytes = ByteArray(2), headers = headers(2).toList())
+        SystemHttpsDirectTransfer(CountingStaging(), connections = IsolatedFactory(redirect, final))
+            .transfer(resource(), artifact, null, operation(), limits(), Progress())
+        assertTrue(redirect.closed && final.closed)
+    }
+
     @Test fun cancelledBlockedReadActivelyDisconnectsAndClosesBeforeReturn() {
         val blocked = BlockingInput()
         val response = ScriptedResponse(body = blocked, headers = headers(10)).also { it.onDisconnect = { blocked.release.countDown() } }

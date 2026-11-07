@@ -133,7 +133,7 @@ class SystemHttpsHlsFetcher(
                 sourceAuthority?.check()
                 validate(target)
                 if (!visited.add(HttpsRequestPolicy.canonical(target))) throw SaveFailure(SaveError.POLICY_BLOCKED)
-                if (CookieHandler.getDefault() != null) throw SaveFailure(SaveError.POLICY_BLOCKED)
+                if (CookieHandler.getDefault() != null && connections !is CookieIsolatingConnectionFactory) throw SaveFailure(SaveError.POLICY_BLOCKED)
                 val timeout = boundedTimeout(limits.connectTimeoutMillis, context)
                 val network = try {
                     sourceAuthority?.check()
@@ -175,7 +175,7 @@ class SystemHttpsHlsFetcher(
                             .forEach { (name, value) -> guard.check(); connection.setRequestProperty(name, value) }
                     }
                     guard.check()
-                    if (CookieHandler.getDefault() != null) throw SaveFailure(SaveError.POLICY_BLOCKED)
+                    if (CookieHandler.getDefault() != null && connection !is CookieIsolatedConnection) throw SaveFailure(SaveError.POLICY_BLOCKED)
                     val status = connection.responseCode
                     guard.check()
                     if (status in REDIRECTS) {

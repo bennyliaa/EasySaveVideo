@@ -20,12 +20,19 @@ fun interface DirectConnectionFactory {
 }
 
 /**
+ * A factory whose connections never consult java.net.CookieHandler. Transfers skip the pre-open
+ * global-handler refusal only for such factories, and still refuse before responseCode unless the
+ * returned connection itself is cookie-isolated, so a mislabelled factory cannot slip through.
+ */
+interface CookieIsolatingConnectionFactory : DirectConnectionFactory
+
+/**
  * Default system trust/hostname validation are retained. No user certificates or TLS bypass exists here.
  * Plan A: every save request runs over a route-bound OkHttp call (saveTransportClient) that has no
  * CookieJar, cache, redirect follow, proxy or authenticator, so a process-global java.net.CookieHandler
  * (for example one installed by MediaPlayer's HTTP service) is never read or written.
  */
-class SystemHttpsConnectionFactory : DirectConnectionFactory {
+class SystemHttpsConnectionFactory : CookieIsolatingConnectionFactory {
     override fun open(uri: URI, connectTimeoutMillis: Int): HttpURLConnection =
         open(uri, connectTimeoutMillis, UnrestrictedTransferNetworkBinding)
 
