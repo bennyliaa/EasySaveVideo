@@ -22,9 +22,9 @@ class VerificationCandidateScopeContractTest {
         for (old in listOf("每批最多尝试验证一个候选", "不自动接纳搜索结果或跳转目标", "默认没有来源准入",
             "尚无已批准的本地验证来源；需要先确定具体来源及访问授权")) assertFalse(old, source.contains(old))
         val en = resources("values"); val zh = resources("values-zh-rCN")
-        for (term in listOf("explicit search", "bounded number", "public HTTPS", "shared search-session budget", "Robots", "login", "DRM", "SSRF"))
+        for (term in listOf("explicit search", "bounded number", "public HTTPS", "shared search-session budget", "robots.txt", "login", "DRM", "private-network or local addresses are blocked"))
             assertTrue(term, en.getValue("verification_candidate_bounded_search").contains(term))
-        for (term in listOf("主动查找", "共享预算", "有限数量", "公共 HTTPS", "robots", "登录", "DRM", "SSRF"))
+        for (term in listOf("主动查找", "共享预算", "有限数量", "公共 HTTPS", "robots.txt", "登录", "DRM", "阻止访问内网或本机地址"))
             assertTrue(term, zh.getValue("verification_candidate_bounded_search").contains(term))
         assertTrue(en.getValue("verification_candidate_empty_catalog").contains("does not mean local candidate verification"))
         assertTrue(zh.getValue("verification_candidate_empty_catalog").contains("不表示主动搜索的本地候选验证不可用"))

@@ -90,12 +90,12 @@ object ProviderManagementPresentationPolicy {
         )
         return listOf(
         text.get(ProviderCopy.C36, if (snapshot.policy.packageVersion == 0L) text.get(ProviderCopy.C34) else text.get(ProviderCopy.C35, snapshot.policy.packageVersion)),
-        text.get(ProviderCopy.C38, snapshot.activeVersion?.let { "v$it" } ?: text.get(ProviderCopy.C37)),
-        text.get(ProviderCopy.C39, snapshot.pendingVersion?.let { "v$it" } ?: text.get(ProviderCopy.C37)),
+        text.get(ProviderCopy.C38, snapshot.activeVersion?.let { "$it" } ?: text.get(ProviderCopy.C37)),
+        text.get(ProviderCopy.C39, snapshot.pendingVersion?.let { "$it" } ?: text.get(ProviderCopy.C37)),
         text.get(ProviderCopy.C40, snapshot.highestAcceptedVersion),
         text.get(ProviderCopy.C41, snapshot.highestAcceptedPolicyVersion),
         text.get(ProviderCopy.C42, snapshot.minimumSafePackageVersion),
-        text.get(ProviderCopy.C43, snapshot.lastKnownGoodVersion?.let { "v$it" } ?: text.get(ProviderCopy.C37)),
+        text.get(ProviderCopy.C43, snapshot.lastKnownGoodVersion?.let { "$it" } ?: text.get(ProviderCopy.C37)),
         text.get(ProviderCopy.C44, snapshot.state.name, snapshot.generation),
     ) + listOfNotNull(snapshot.currentDigest?.let { text.get(ProviderCopy.C45, fingerprint(it, text)) },
         snapshot.error?.let { text.get(ProviderCopy.C46, errorText(it, text), it.name) })

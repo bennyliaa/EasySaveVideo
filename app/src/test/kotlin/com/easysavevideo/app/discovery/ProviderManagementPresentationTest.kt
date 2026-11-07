@@ -56,7 +56,7 @@ class ProviderManagementPresentationTest {
     @Test fun pendingCandidateAloneDoesNotOfferRecovery() {
         val view = present(snapshot().copy(pendingVersion = 9, canRejectCandidate = false))
         assertFalse(view.canRejectCandidate)
-        assertTrue(view.versions.any { it == "候选版本：v9" })
+        assertTrue(view.versions.any { it == "候选版本：9" })
     }
 
     @Test fun recoverableInterruptedCandidateOffersOnlyRepositoryGrantedAction() {
@@ -82,10 +82,10 @@ class ProviderManagementPresentationTest {
     @Test fun versionsExposeSeparateAnchorsAndDoNotCallDisabledLkgTrialPassed() {
         val view = present(snapshot().copy(highestAcceptedVersion = 12, highestAcceptedPolicyVersion = 7,
             minimumSafePackageVersion = 8, lastKnownGoodVersion = 10))
-        assertTrue(view.versions.contains("签名包高水位：v12"))
-        assertTrue(view.versions.contains("安全策略版本：v7"))
-        assertTrue(view.versions.contains("最低安全包版本：v8"))
-        assertTrue(view.versions.any { it.contains("上次可用版本，可为停用包") && it.endsWith("v10") })
+        assertTrue(view.versions.contains("签名包高水位：版本 12"))
+        assertTrue(view.versions.contains("安全策略版本：7"))
+        assertTrue(view.versions.contains("最低安全包版本：8"))
+        assertTrue(view.versions.any { it.contains("上次可用版本，可为停用包") && it.endsWith("：10") })
     }
 
     @Test fun probationShowsBoundedCountersAndNoStatisticalGuarantee() {
@@ -148,7 +148,7 @@ class ProviderManagementPresentationTest {
             val view = present(base.copy(error = error, canRollback = true,
                 pendingVersion = 7, canRejectCandidate = true))
             assertTrue(view.summary.contains("不可确认"))
-            assertFalse(view.versions.any { it.contains("高水位：v0") || it.contains("内置版本 0") })
+            assertFalse(view.versions.any { it.contains("高水位：版本 0") || it.contains("内置版本 0") })
             assertTrue(view.versions.any { it.contains("均不能据此确定") })
             assertTrue(view.health.single().contains("不可确认"))
             assertTrue(view.quarantine.single().contains("不能视为没有隔离记录"))

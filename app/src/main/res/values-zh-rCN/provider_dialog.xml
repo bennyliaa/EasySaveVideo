@@ -4,7 +4,7 @@
     <string name="provider_dialog_1">返回</string>
     <string name="provider_dialog_2">Wikimedia Commons · 内置来源</string>
     <string name="provider_dialog_3">前台每 5 秒只刷新本地快照；无远程检查。显示值是上次读取状态，执行恢复时会重新校验。</string>
-    <string name="provider_dialog_4">拒绝候选 v%1$s？</string>
+    <string name="provider_dialog_4">拒绝候选版本 %1$s？</string>
     <string name="provider_dialog_5">执行当前获准的本地回滚？</string>
     <string name="provider_dialog_6">将结束此候选试用并记录本地显式拒绝。只尝试仓库允许的上一状态，仍可能保持停用；不会重新安装已隔离版本。</string>
     <string name="provider_dialog_7">只回到仓库当前获准的历史目标，并消耗这个回滚位置。有效授权、过期和隔离检查仍然生效，结果仍可能停用。</string>
