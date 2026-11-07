@@ -17,10 +17,13 @@ import org.json.JSONArray
 /** No external test dependencies. Special technical phases return before the authored-page server. */
 class OwnedVerificationInstrumentation:Instrumentation() {
     private var phase="b"
-    override fun onCreate(args:Bundle?) {super.onCreate(args);phase=args?.getString("phase")?:"b";require(phase in setOf("b","ab","opus-technical","evaluation-export"));start()}
+    /** opus-technical only: one owned sample per process (manager 2026-11-07); null runs every sample. */
+    private var opusCase:String?=null
+    override fun onCreate(args:Bundle?) {super.onCreate(args);phase=args?.getString("phase")?:"b";require(phase in setOf("b","ab","opus-technical","evaluation-export"))
+        opusCase=args?.getString("case");require(opusCase==null||(phase=="opus-technical"&&opusCase in OpusTechnicalValidation.CASES));start()}
     override fun onStart() {
         if (phase == "evaluation-export") { EvaluationExportValidation.run(this); return }
-        if (phase == "opus-technical") { OpusTechnicalValidation.run(this); return }
+        if (phase == "opus-technical") { OpusTechnicalValidation.run(this, opusCase); return }
         val report=JSONObject();val rows=JSONArray();val failures=JSONArray()
         val cpuStart=android.os.Process.getElapsedCpuTime();val start=System.nanoTime()
         val rxStart=android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid())

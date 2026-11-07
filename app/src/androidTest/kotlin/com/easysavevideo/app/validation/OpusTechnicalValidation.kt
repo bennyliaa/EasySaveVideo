@@ -33,8 +33,13 @@ internal object OpusTechnicalValidation {
         val components: AndroidSaveStorage.ControlledComponents?, val coordinator: SaveCoordinator?)
     private var unclosedCase: RetainedCase? = null
 
-    fun run(instrumentation: Instrumentation) {
+    /** Selectable per-process samples: the three owned fixtures and the generated synthetic sample. */
+    val CASES = setOf("aligned_1s", "nonaligned_1007ms", "short_audio_600ms", "synthetic")
+
+    fun run(instrumentation: Instrumentation, only: String? = null) {
+        require(only == null || only in CASES)
         val report = JSONObject().put("scope", "original Opus technical pipeline only")
+            .put("selected_case", only ?: "ALL")
             .put("head_marker_acceptance", "NOT_OBSERVED").put("independent_aac_mapping", "NOT_OBSERVED")
             .put("public_conversion_enabled", false).put("native_codec_identities", "NOT_OBSERVED")
             .put("raw_N_and_D", "NOT_OBSERVED").put("sdk", Build.VERSION.SDK_INT)
@@ -55,6 +60,7 @@ internal object OpusTechnicalValidation {
                 val bytes = instrumentation.context.assets.open("opus-technical/${expectedIds[index]}.webm").use { it.readBytes() }
                 check(bytes.size in 1..2 * 1024 * 1024 && bytes.size == fixture.getInt("bytes"))
                 check(sha256(bytes) == fixture.getString("sha256"))
+                if (only != null && only != expectedIds[index]) continue
                 val caseRoot = File(root, expectedIds[index]); check(caseRoot.mkdir())
                 val row = runCase(IsolatedOpusContext(instrumentation.targetContext, caseRoot), fixture, bytes)
                 // B2 measurement: independent platform decode of the same owned bytes (observation only).
@@ -69,7 +75,7 @@ internal object OpusTechnicalValidation {
                 }
             }
             // B2 measurement: one owned synthetic stereo sample generated in the app-private run root.
-            report.put("synthetic", syntheticCase(instrumentation, root))
+            if (only == null || only == "synthetic") report.put("synthetic", syntheticCase(instrumentation, root))
         } catch (failure: Throwable) {
             failures.put("HARNESS_${failure.javaClass.simpleName}")
         }
@@ -143,6 +149,7 @@ internal object OpusTechnicalValidation {
             row.put("harness_step", "EXECUTE"); probe.step = "EXECUTE"
             result = coordinator.execute(taskId, acquired)
             row.put("harness_step", "RESULT"); probe.step = "RESULT"
+            row.put("release_conditions_after_execute", ReleaseProbe.releaseConditions(storage))
             val actual = result ?: error("MISSING_SAVE_RESULT")
             row.put("terminal_state", actual.task.state.name).put("terminal_error", actual.error?.name ?: "NONE")
             val noProof = actual.directConversion == null && actual.directNormalization == null &&
@@ -190,6 +197,7 @@ internal object OpusTechnicalValidation {
             catch (cleanup: Throwable) { releaseFailure = cleanup.javaClass.simpleName
                 row.put("admission_release_frames", ReleaseProbe.frames(cleanup)) }
             probe.mark("before_close_unreleased_${try { storage.normalizationReleaseUnconfirmed() } catch (_: Throwable) { "THREW" }}")
+            row.put("release_conditions_before_close", ReleaseProbe.releaseConditions(storage))
             try { storage.close(); storageClosed = true }
             catch (cleanup: Throwable) { closeFailure = cleanup.javaClass.simpleName
                 (cleanup as? SaveFailure)?.let { row.put("storage_close_code", it.code.name) }
@@ -248,6 +256,24 @@ internal object OpusTechnicalValidation {
                 measured.put("patch", patch)
                     .put("declared_equals_delay_offset_zero", kotlin.math.abs(offset) <= 1 && measured.getDouble("normalised_peak") >= 0.99)
                 result.put("chirp_offset_preskip312", measured)
+                // Manager option A: insert CodecDelay = 6.5 ms (+ SeekPreRoll = 80 ms). Not a two-byte edit.
+                // (i) pre_skip 312 + CodecDelay + SeekPreRoll: the verification case (declared == true delay).
+                // (ii) pre_skip 0 + CodecDelay only: shows which declaration the platform decoder follows.
+                for ((key, base, preroll) in listOf(Triple("chirp_offset_codecdelay_preskip312", declared, 80_000_000L),
+                    Triple("chirp_offset_codecdelay_preskip0", bytes, null))) {
+                    try {
+                        val (inserted, insertMeta) = OpusPlatformMeasurement.withCodecDelay(base, 6_500_000L, preroll)
+                        val row = chirpMeasure(caseRoot, "$key.webm", inserted, fed)
+                        val off = row.getInt("offset_frames")
+                        row.put("insert", insertMeta).put("media3", media3Configuration(inserted))
+                            .put("declared_equals_delay_offset_zero", kotlin.math.abs(off) <= 1 &&
+                                row.getDouble("normalised_peak") >= 0.99 && row.optLong("csd1_codec_delay_ns") == 6_500_000L)
+                        result.put(key, row)
+                    } catch (failure: Throwable) {
+                        result.put("${key}_failure", failure.javaClass.simpleName)
+                        result.put("${key}_failure_frames", ReleaseProbe.frames(failure))
+                    }
+                }
             } catch (failure: Throwable) {
                 result.put("chirp_offset_preskip312_failure", failure.javaClass.simpleName)
             }
@@ -284,6 +310,37 @@ internal object OpusTechnicalValidation {
         } finally { file.delete() }
     }
 
+    /**
+     * The ESV Media3 path's own view (WebmProfileProbe over the bounded Media3 Matroska extractor) of the Opus
+     * track configuration: initializationData sizes and [1] / [2] as native-order longs (codec delay /
+     * seek pre-roll in ns, as Media3 builds them). Owned in-memory bytes only; no storage or network.
+     */
+    private fun media3Configuration(bytes: ByteArray): JSONObject = try {
+        val input = object : com.easysavevideo.app.save.conversion.WebmOwnedInput {
+            override val length: Long = bytes.size.toLong()
+            override fun validateIdentity() = Unit
+            override fun readAt(offset: Long, target: ByteArray, targetOffset: Int, length: Int): Int {
+                if (offset < 0 || offset >= bytes.size || length <= 0) throw java.io.EOFException()
+                val count = minOf(length.toLong(), bytes.size - offset).toInt()
+                System.arraycopy(bytes, offset.toInt(), target, targetOffset, count)
+                return count
+            }
+        }
+        val facts = com.easysavevideo.app.save.conversion.WebmProfileProbe.probe(input,
+            com.easysavevideo.app.save.conversion.WebmProbeLimits(maxIoBytes = 64L * 1024 * 1024), true) { }
+        val audio = facts.tracks.single { it.mimeType == "audio/opus" }
+        val init = audio.initializationData
+        fun nativeLong(value: ByteArray?) = value?.takeIf { it.size == 8 }?.let {
+            java.nio.ByteBuffer.wrap(it).order(java.nio.ByteOrder.nativeOrder()).long } ?: -1L
+        JSONObject().put("init_sizes", JSONArray(init.map { it.size }))
+            .put("init1_codec_delay_ns", nativeLong(init.getOrNull(1)))
+            .put("init2_seek_preroll_ns", nativeLong(init.getOrNull(2)))
+            .put("opushead_pre_skip", init.getOrNull(0)?.takeIf { it.size >= 12 }?.let { (it[10].toInt() and 255) or ((it[11].toInt() and 255) shl 8) } ?: -1)
+    } catch (failure: Throwable) {
+        JSONObject().put("failure", failure.javaClass.simpleName)
+            .put("probe_failure", (failure as? com.easysavevideo.app.save.conversion.WebmProbeException)?.failure?.name ?: "NONE")
+    }
+
     private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
         .joinToString("") { "%02x".format(it.toInt() and 255) }
 }
@@ -307,6 +364,34 @@ private class ReleaseProbe {
         .put("unreleased_first_true_at", JSONObject(firstTrue as Map<*, *>)).put("unreleased_calls", JSONObject(calls as Map<*, *>))
 
     companion object {
+        /**
+         * Manager 2026-11-07 option (1): read-only reflection of the five release conditions behind
+         * AndroidSaveStorage.normalizationReleaseUnconfirmed(). Booleans only; a missing field or method is
+         * recorded as FIELD_MISSING / METHOD_MISSING and never interrupts the measurement. Production is unchanged.
+         */
+        fun releaseConditions(storage: Any): JSONObject {
+            val out = JSONObject()
+            for ((field, method) in listOf("normalizationReservations" to "resourcesUnreleased",
+                "normalizationReservations" to "requiresProcessRecovery", "normalizationFilesOwner" to "releaseUnconfirmed",
+                "canonicalReadOwner" to "requiresProcessRecovery", "controlledStorage" to "requiresProcessRecovery")) {
+                out.put("$field.$method", try {
+                    val f = generateSequence<Class<*>>(storage.javaClass) { it.superclass }.flatMap { it.declaredFields.asSequence() }
+                        .firstOrNull { it.name == field || it.name == "$field\$delegate" }
+                    if (f == null) "FIELD_MISSING" else {
+                        f.isAccessible = true
+                        var owner = f.get(storage)
+                        if (owner is Lazy<*>) owner = if (owner.isInitialized()) owner.value else null
+                        if (owner == null) "NULL" else {
+                            val m = generateSequence<Class<*>>(owner.javaClass) { it.superclass }.flatMap { it.declaredMethods.asSequence() }
+                                .firstOrNull { (it.name == method || it.name.startsWith("$method\$")) && it.parameterCount == 0 }
+                            if (m == null) "METHOD_MISSING" else { m.isAccessible = true; m.invoke(owner).toString() }
+                        }
+                    }
+                } catch (failure: Throwable) { "THREW:${(failure.cause ?: failure).javaClass.simpleName}" })
+            }
+            return out
+        }
+
         /** Up to eight app frames per throwable in the cause chain (max three causes): code locations only. */
         fun frames(failure: Throwable): JSONArray {
             val out = JSONArray()

@@ -190,6 +190,103 @@ internal object OpusPlatformMeasurement {
         return patched to meta
     }
 
+    /**
+     * Manager 2026-11-07 option A: the same owned sample with Matroska CodecDelay (0x56AA) and optionally
+     * SeekPreRoll (0x56BB) inserted at the end of the Opus TrackEntry. This is NOT a two-byte edit: the new
+     * elements are added and the TrackEntry, Tracks and Segment size fields are rewritten, and SeekHead
+     * SeekPosition / Cues CueClusterPosition values after the insertion point move by the same delta.
+     * Size and position fields keep their original widths; if a value no longer fits, this fails closed.
+     */
+    fun withCodecDelay(bytes: ByteArray, codecDelayNs: Long, seekPrerollNs: Long?): Pair<ByteArray, JSONObject> {
+        val e = Ebml(bytes)
+        val segment = e.children(0, bytes.size.toLong()).single { it.id == 0x18538067L }
+        val segmentChildren = e.children(segment.dataStart, segment.dataEnd)
+        val tracks = segmentChildren.single { it.id == 0x1654AE6BL }
+        val opusEntry = e.children(tracks.dataStart, tracks.dataEnd).filter { it.id == 0xAEL }.single { entry ->
+            e.children(entry.dataStart, entry.dataEnd).any { it.id == 0x86L && String(e.payload(it), Charsets.US_ASCII) == "A_OPUS" }
+        }
+        val entryFields = e.children(opusEntry.dataStart, opusEntry.dataEnd)
+        check(entryFields.none { it.id == 0x56AAL || it.id == 0x56BBL }) { "DELAY_ELEMENT_ALREADY_PRESENT" }
+        fun uintElement(id: Int, value: Long): ByteArray = byteArrayOf((id shr 8).toByte(), id.toByte(), 0x88.toByte()) +
+            ByteArray(8) { ((value ushr (8 * (7 - it))) and 255).toByte() }
+        val inserted = uintElement(0x56AA, codecDelayNs) + (seekPrerollNs?.let { uintElement(0x56BB, it) } ?: ByteArray(0))
+        val delta = inserted.size.toLong()
+        val at = opusEntry.dataEnd.toInt()
+        val out = (bytes.copyOfRange(0, at) + inserted + bytes.copyOfRange(at, bytes.size))
+        // Grow the three enclosing masters in place (their size fields lie before the insertion point).
+        var sizesRewritten = 0
+        for (master in listOf(opusEntry, tracks, segment)) {
+            if (master.unknownSize) continue
+            Ebml.writeVint(out, master.sizeAt, master.sizeWidth, master.size + delta); sizesRewritten++
+        }
+        // Segment-relative positions that point past the insertion point move by delta.
+        val insertRel = at - segment.dataStart
+        var positionsMoved = 0
+        val after = Ebml(out)
+        val newSegment = after.children(0, out.size.toLong()).single { it.id == 0x18538067L }
+        for (child in after.children(newSegment.dataStart, newSegment.dataEnd)) {
+            when (child.id) {
+                0x114D9B74L -> for (seek in after.children(child.dataStart, child.dataEnd).filter { it.id == 0x4DBBL })
+                    for (pos in after.children(seek.dataStart, seek.dataEnd).filter { it.id == 0x53ACL })
+                        if (after.uint(pos) > insertRel) { after.setUint(out, pos, after.uint(pos) + delta); positionsMoved++ }
+                0x1C53BB6BL -> for (point in after.children(child.dataStart, child.dataEnd).filter { it.id == 0xBBL })
+                    for (track in after.children(point.dataStart, point.dataEnd).filter { it.id == 0xB7L })
+                        for (pos in after.children(track.dataStart, track.dataEnd).filter { it.id == 0xF1L })
+                            if (after.uint(pos) > insertRel) { after.setUint(out, pos, after.uint(pos) + delta); positionsMoved++ }
+            }
+        }
+        val meta = JSONObject().put("change", "NOT_A_TWO_BYTE_EDIT: inserted elements + enclosing size fields + moved positions")
+            .put("inserted_bytes", inserted.size).put("insert_offset", at).put("codec_delay_ns", codecDelayNs)
+            .put("seek_preroll_ns", seekPrerollNs ?: JSONObject.NULL).put("size_fields_rewritten", sizesRewritten)
+            .put("segment_unknown_size", segment.unknownSize).put("positions_moved", positionsMoved)
+            .put("bytes_before", bytes.size).put("bytes_after", out.size)
+            .put("sha256", MessageDigest.getInstance("SHA-256").digest(out).joinToString("") { "%02x".format(it.toInt() and 255) })
+        return out to meta
+    }
+
+    /** Minimal EBML walker over owned bytes: IDs, vint sizes, and children of a known extent. */
+    private class Ebml(private val b: ByteArray) {
+        class El(val id: Long, val start: Long, val sizeAt: Int, val sizeWidth: Int, val size: Long, val unknownSize: Boolean,
+            val dataStart: Long, val dataEnd: Long)
+        fun children(from: Long, to: Long): List<El> {
+            val out = mutableListOf<El>(); var p = from
+            while (p < to) {
+                val start = p
+                val idWidth = Integer.numberOfLeadingZeros(b[p.toInt()].toInt() and 255) - 23
+                check(idWidth in 1..4) { "EBML_ID" }
+                var id = 0L; repeat(idWidth) { id = (id shl 8) or (b[(p + it).toInt()].toLong() and 255) }
+                p += idWidth
+                val sizeAt = p.toInt()
+                val first = b[sizeAt].toInt() and 255
+                val width = Integer.numberOfLeadingZeros(first) - 23
+                check(width in 1..8) { "EBML_SIZE" }
+                var size = (first and (0xFF shr width)).toLong(); var allOnes = size == (0xFF shr width).toLong()
+                for (k in 1 until width) { val v = b[sizeAt + k].toLong() and 255; size = (size shl 8) or v; if (v != 255L) allOnes = false }
+                p += width
+                val unknown = allOnes
+                val end = if (unknown) to else p + size
+                check(end <= to) { "EBML_EXTENT" }
+                out += El(id, start, sizeAt, width, size, unknown, p, end)
+                p = end
+            }
+            return out
+        }
+        fun payload(e: El) = b.copyOfRange(e.dataStart.toInt(), e.dataEnd.toInt())
+        fun uint(e: El): Long { var v = 0L; for (i in e.dataStart until e.dataEnd) v = (v shl 8) or (b[i.toInt()].toLong() and 255); return v }
+        fun setUint(target: ByteArray, e: El, value: Long) {
+            val n = (e.dataEnd - e.dataStart).toInt()
+            check(n in 1..8 && (n == 8 || value < (1L shl (8 * n)))) { "POSITION_WIDTH_OVERFLOW" }
+            for (i in 0 until n) target[(e.dataStart + i).toInt()] = ((value ushr (8 * (n - 1 - i))) and 255).toByte()
+        }
+        companion object {
+            fun writeVint(target: ByteArray, at: Int, width: Int, value: Long) {
+                check(value < (1L shl (7 * width)) - 1) { "SIZE_WIDTH_OVERFLOW" }
+                for (i in 0 until width) target[at + i] = ((value ushr (8 * (width - 1 - i))) and 255).toByte()
+                target[at] = (target[at].toInt() or (0x80 shr (width - 1))).toByte()
+            }
+        }
+    }
+
     fun generateStereo(dir: File, seconds: Int = 2): Pair<File, JSONObject> {
         val width = 320; val height = 240; val fps = 30; val channels = 2; val rate = 48_000
         val pcmFrames = seconds * rate
