@@ -1,5 +1,6 @@
 package com.easysavevideo.app.media.transform
 
+import com.easysavevideo.app.save.storage.OwnedDirectTechnicalDiagnostics
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.RejectedExecutionException
@@ -68,6 +69,10 @@ internal class TransformerWorkerEntry private constructor(private val session: T
                         try { session.endDiagnostics() }
                         catch (failure: Throwable) { if (primary == null) primary = failure; session.recordCleanupFailure() }
                         if (primary == null && session.contentFailed()) primary = TransformerFailure(TransformerError.EXECUTION_FAILED)
+                        // Debug-only bounded observation of the existing decision inputs; it decides nothing.
+                        OwnedDirectTechnicalDiagnostics.activeEvent(if (released) OwnedDirectTechnicalDiagnostics.Event.WORKER_FINISH_RELEASED
+                            else OwnedDirectTechnicalDiagnostics.Event.WORKER_FINISH_NOT_RELEASED, failure = primary)
+                        if (session.cleanupFailed()) OwnedDirectTechnicalDiagnostics.activeEvent(OwnedDirectTechnicalDiagnostics.Event.WORKER_CLEANUP_FAILED)
                         if (!released || session.cleanupFailed()) {
                             fence.unconfirmed()
                             TransformerOutcome.Failed(primary ?: TransformerFailure(TransformerError.EXECUTION_FAILED), TransformerRelease.UNCONFIRMED)

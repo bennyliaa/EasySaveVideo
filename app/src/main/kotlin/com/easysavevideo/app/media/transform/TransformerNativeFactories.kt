@@ -10,6 +10,7 @@ import androidx.media3.common.util.Log
 import androidx.media3.effect.DefaultGlObjectsProvider
 import androidx.media3.effect.DefaultVideoFrameProcessor
 import androidx.media3.transformer.*
+import com.easysavevideo.app.save.storage.OwnedDirectTechnicalDiagnostics
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -66,8 +67,12 @@ internal class TransformerNativeFactories(
         if (session.codecsCreated.incrementAndGet() > session.limits.maxCodecs) {
             session.codecsCreated.decrementAndGet(); reject()
         }
+        // Debug-only bounded diagnostics (role, component name, failure class/code); no behavior depends on them.
+        val diagnosticRole = OwnedDirectTechnicalDiagnostics.CodecRole.valueOf(role.name)
         val codec = try { create() } catch (failure: Throwable) {
             val native = failure as? ExportException
+            OwnedDirectTechnicalDiagnostics.activeEvent(OwnedDirectTechnicalDiagnostics.Event.CODEC_CREATE_FAILED,
+                diagnosticRole, native?.codecInfo?.name, failure)
             val formatUnsupported = native?.errorCode == ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED ||
                 native?.errorCode == ExportException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
             // Pinned factory policy/query failures use a null codec name before DefaultCodec
@@ -78,6 +83,8 @@ internal class TransformerNativeFactories(
             throw failure
         }
         session.retainedObjects.add(codec)
+        val codecName = try { codec.name } catch (_: Throwable) { null }
+        OwnedDirectTechnicalDiagnostics.activeEvent(OwnedDirectTechnicalDiagnostics.Event.CODEC_CREATED, diagnosticRole, codecName)
         val released = AtomicBoolean(false)
         val tracked = object : Codec by codec {
             override fun release() {
@@ -85,10 +92,19 @@ internal class TransformerNativeFactories(
                 if (!TransformerSilentDiagnostics.consistent(session)) session.releaseOrder.glFailed()
                 if (!session.releaseOrder.allowsCodecRelease()) {
                     session.closeFailed.set(true)
-                    throw TransformerFailure(TransformerError.INVALID_STATE)
+                    val refused = TransformerFailure(TransformerError.INVALID_STATE)
+                    OwnedDirectTechnicalDiagnostics.activeEvent(OwnedDirectTechnicalDiagnostics.Event.CODEC_RELEASE_FAILED,
+                        diagnosticRole, codecName, refused)
+                    throw refused
                 }
                 try { codec.release(); released.set(true); session.codecsReleased.incrementAndGet() }
-                catch (failure: Throwable) { session.closeFailed.set(true); throw failure }
+                catch (failure: Throwable) {
+                    session.closeFailed.set(true)
+                    OwnedDirectTechnicalDiagnostics.activeEvent(OwnedDirectTechnicalDiagnostics.Event.CODEC_RELEASE_FAILED,
+                        diagnosticRole, codecName, failure)
+                    throw failure
+                }
+                OwnedDirectTechnicalDiagnostics.activeEvent(OwnedDirectTechnicalDiagnostics.Event.CODEC_RELEASED, diagnosticRole, codecName)
             }
         }
         return try {

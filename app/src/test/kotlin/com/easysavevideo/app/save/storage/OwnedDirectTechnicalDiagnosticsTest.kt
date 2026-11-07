@@ -109,8 +109,13 @@ class OwnedDirectTechnicalDiagnosticsTest {
         val root = "src/main/kotlin/com/easysavevideo/app/"
         val attempt = File(root + "save/storage/OwnedDirectTranscodeAttempt.kt").readText()
         val references = attempt.lines().filter { it.contains("OwnedDirectTechnicalDiagnostics.") }
-        assertEquals(6, references.size)
-        assertTrue(references.all { it.trim().startsWith("OwnedDirectTechnicalDiagnostics.record(") })
+        // Six stage records, plus the manager-approved (2026-11-07) bounded release events: one session start and,
+        // on a Failed outcome, the primary and the release value. Every call is a statement; nothing reads it back.
+        assertEquals(6, references.count { it.trim().startsWith("OwnedDirectTechnicalDiagnostics.record(") })
+        assertEquals(3, references.count { it.trim().startsWith("OwnedDirectTechnicalDiagnostics.event(context.operationId,") })
+        assertTrue(references.all { line -> line.trim().let { it.startsWith("OwnedDirectTechnicalDiagnostics.record(") ||
+            it.startsWith("OwnedDirectTechnicalDiagnostics.event(context.operationId,") ||
+            it.startsWith("OwnedDirectTechnicalDiagnostics.Event.") || it.startsWith("else OwnedDirectTechnicalDiagnostics.Event.") } })
         val sealed = found(attempt, "OwnedDirectTechnicalDiagnostics.Stage.SEALED")
         assertTrue(sealed > found(attempt, "val resources = sealResources()"))
         assertTrue(sealed > found(attempt, "resources.first.fingerprint != raw.fingerprint"))
@@ -131,7 +136,8 @@ class OwnedDirectTechnicalDiagnosticsTest {
         val source = File("src/androidTest/kotlin/com/easysavevideo/app/validation/OwnedVerificationInstrumentation.kt").readText()
         assertTrue(source.contains("phase=args?.getString(\"phase\")?:\"b\""))
         assertTrue(source.contains("setOf(\"b\",\"ab\",\"opus-technical\",\"evaluation-export\")"))
-        val dispatch = found(source, "if (phase == \"opus-technical\") { OpusTechnicalValidation.run(this); return }")
+        // B2 round 3 (manager 2026-11-07): the one-sample-per-process selector is passed through unchanged.
+        val dispatch = found(source, "if (phase == \"opus-technical\") { OpusTechnicalValidation.run(this, opusCase); return }")
         assertTrue(dispatch < found(source, "val server=ServerSocket"))
         val unchanged = source.substring(found(source, "        val report=JSONObject();"))
         val hash = MessageDigest.getInstance("SHA-256").digest(unchanged.toByteArray())
@@ -145,7 +151,8 @@ class OwnedDirectTechnicalDiagnosticsTest {
         assertTrue(harness.contains("actual.verification == null && actual.receipt == null && storage.visibleMedia(100).isEmpty()"))
         assertFalse(harness.contains("deleteRecursively")); assertFalse(harness.contains("getDeclaredField"))
         val releaseAttempt = found(harness, "try { released = claim?.let(admission::release) ?: true }")
-        val releaseCatch = found(harness, "catch (cleanup: Throwable) { releaseFailure = cleanup.javaClass.simpleName }")
+        // B2 round 2 adds code-location frames to this same catch; the release and close are still each attempted once.
+        val releaseCatch = found(harness, "catch (cleanup: Throwable) { releaseFailure = cleanup.javaClass.simpleName")
         val closeAttempt = found(harness, "try { storage.close(); storageClosed = true }")
         val retain = found(harness, "unclosedCase = RetainedCase(storage, admission, claim, nativeGate, batchOwner, batchBeforeRelease,")
         assertTrue(releaseCatch > releaseAttempt && closeAttempt > releaseCatch && retain > closeAttempt)

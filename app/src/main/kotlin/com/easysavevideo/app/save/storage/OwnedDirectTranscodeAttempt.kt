@@ -167,6 +167,8 @@ internal class OwnedDirectTranscodeAttempt private constructor(
             synchronized(lock) {
                 runSession = session; runOutput = output; runTimeline = timeline; runTransport = transport
             }
+            OwnedDirectTechnicalDiagnostics.event(context.operationId, OwnedDirectTechnicalDiagnostics.Event.TRANSFORMER_SESSION_STARTED,
+                detail = "${output.width}x${output.height}")
             val returned = runTransformerSession(session) { entered ->
                 try {
                     if (entered !== session) reject()
@@ -197,6 +199,14 @@ internal class OwnedDirectTranscodeAttempt private constructor(
             }
             // This assignment has exactly one producer: the actual shared runner's return.
             synchronized(lock) { actualRunOutcome = returned }
+            if (returned is TransformerOutcome.Failed) {
+                // Debug-only bounded observation of the already selected primary and release; it decides nothing.
+                OwnedDirectTechnicalDiagnostics.event(context.operationId, OwnedDirectTechnicalDiagnostics.Event.TRANSFORMER_FAILED,
+                    failure = returned.primary)
+                OwnedDirectTechnicalDiagnostics.event(context.operationId, if (returned.release == TransformerRelease.CONFIRMED)
+                    OwnedDirectTechnicalDiagnostics.Event.TRANSFORMER_RELEASE_CONFIRMED
+                    else OwnedDirectTechnicalDiagnostics.Event.TRANSFORMER_RELEASE_UNCONFIRMED)
+            }
             // Failed.primary is the real runner's already selected reason; late cleanup IO
             // cannot reorder it. A nominal Completed still must survive the post-cleanup slot.
             when (returned) {
