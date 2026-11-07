@@ -77,8 +77,8 @@ internal class LibraryShareOwner private constructor(private val context: Contex
         // not snapshot disk FDs; none is adopted as a new capability by this process.
         recoverPreviousProcess()
     }
-    fun prepare(storage: AndroidSaveStorage, ref: MediaReadRef, operationId: String, cancelled: () -> Boolean = { false }): Intent =
-        chooser(listOf(prepareUri(storage, ref, operationId, cancelled)))
+    fun prepare(storage: AndroidSaveStorage, ref: MediaReadRef, operationId: String, cancelled: () -> Boolean = { false }, title: String): Intent =
+        chooser(listOf(prepareUri(storage, ref, operationId, cancelled)), title)
 
     /** Capabilities stay in the runtime's worker/launch closure, never in UI state or saved state. */
     internal fun prepareUri(storage: AndroidSaveStorage, ref: MediaReadRef, operationId: String, cancelled: () -> Boolean): Uri {
@@ -173,7 +173,8 @@ internal class LibraryShareOwner private constructor(private val context: Contex
         }
     }
     /** Worker-only; never wait on this IO-owning lock from a main-thread launch callback. */
-    internal fun chooser(uris: List<Uri>): Intent {
+    /** [title] is the localized chooser title supplied by the caller; no copy is decided here. */
+    internal fun chooser(uris: List<Uri>, title: String): Intent {
         check(Looper.myLooper()!=Looper.getMainLooper())
         require(uris.size in 1..SharePolicy.MAX_COPIES && uris.distinct().size==uris.size)
         require(uris.all { it.scheme=="content" && it.authority==authority && it.pathSegments.size==2 &&
@@ -190,7 +191,7 @@ internal class LibraryShareOwner private constructor(private val context: Contex
             clipData=clip
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        return Intent.createChooser(send,"分享普通视频副本").apply {
+        return Intent.createChooser(send,title).apply {
             clipData=clip;addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }

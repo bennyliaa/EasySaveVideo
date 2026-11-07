@@ -54,10 +54,10 @@ internal class AndroidExportPort(
         }
     }
     /** Package metadata only; no document read, URI/path disclosure, or grant restoration. */
-    fun destinationLabel(operationId: String): String {
-        val target = journal.target(operationId) ?: return "所选文件提供方"
-        val authority = target.uri?.let { Uri.parse(it).authority } ?: return "所选文件提供方"
-        val fallback = safeExportLabel(authority, 80).ifBlank { "所选文件提供方" }
+    fun destinationLabel(operationId: String, fallbackLabel: String): String {
+        val target = journal.target(operationId) ?: return fallbackLabel
+        val authority = target.uri?.let { Uri.parse(it).authority } ?: return fallbackLabel
+        val fallback = safeExportLabel(authority, 80).ifBlank { fallbackLabel }
         return try {
             val provider = context.packageManager.resolveContentProvider(authority, 0)
             provider?.loadLabel(context.packageManager)?.let { safeExportLabel(it, 80) }?.takeIf { it.isNotBlank() } ?: fallback

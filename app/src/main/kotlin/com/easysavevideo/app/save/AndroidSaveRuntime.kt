@@ -402,11 +402,11 @@ class AndroidSaveRuntime private constructor(context: Context) {
                 val dispositions = readMediaDispositions(initial)
                 // Export initialization is independent of original-media publication. Unavailable export
                 // support never turns an existing ordinary save into a false failure or removes it.
-                val exports = try { AndroidExportRuntime(application, storage) } catch (_: Exception) { null }
-                failureDiagnostics.stage = SaveRuntimeFailureDiagnostics.Stage.DESTINATIONS
-                val destinationRuntime = AndroidOrdinaryDestinationRuntime(application, storage, exports)
                 // Display-only adapter reads the existing main-thread language mirror on each notice.
                 val runtimeText = androidRuntimeMessageText(application) { notificationLanguage.current }
+                val exports = try { AndroidExportRuntime(application, storage, runtimeText) } catch (_: Exception) { null }
+                failureDiagnostics.stage = SaveRuntimeFailureDiagnostics.Stage.DESTINATIONS
+                val destinationRuntime = AndroidOrdinaryDestinationRuntime(application, storage, exports)
                 val segmentRuntime = try { AndroidSegmentRecordingRuntime(application, storage, ::recordingFeatureAllowed,
                     otherMediaIdle = { ready && foreground && !executionBusy() && currentRecordingId == null && recordingService == null && !resourcesDraining() },
                     released = { id ->

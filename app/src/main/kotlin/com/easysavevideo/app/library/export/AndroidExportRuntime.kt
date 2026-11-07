@@ -32,6 +32,8 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import com.easysavevideo.app.ui.RuntimeMessageCopy
+import com.easysavevideo.app.ui.RuntimeMessageText
 
 data class UnverifiedExportView(
     val operationId: String,
@@ -66,7 +68,9 @@ data class ExportViewState(
 )
 
 /** One app-scoped runtime; never reconstruct picker/grant authority from Activity saved state. */
-class AndroidExportRuntime(context: Context, private val storage: AndroidSaveStorage) : AutoCloseable {
+class AndroidExportRuntime internal constructor(context: Context, private val storage: AndroidSaveStorage,
+    /** Display copy only; error codes and diagnostics are unchanged and copy is never logged. */
+    private val text: RuntimeMessageText) : AutoCloseable {
     private val application = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val journal = storage.exportJournal
@@ -153,9 +157,9 @@ class AndroidExportRuntime(context: Context, private val storage: AndroidSaveSto
                 try {
                     val recovered = coordinator.recover(request.operationId)
                     port.releaseFinishedGrant(recovered); refreshReviews()
-                } catch (_: Exception) { main.post { if (!closed) state = state.copy(notice = "本次额外副本已请求取消，清理仍需恢复核对。媒体库原件保留。") } }
+                } catch (_: Exception) { main.post { if (!closed) state = state.copy(notice = text.get(RuntimeMessageCopy.EXPORT_CANCEL_CLEANUP)) } }
             } } catch (_: java.util.concurrent.RejectedExecutionException) {
-                main.post { if (!closed) state = state.copy(notice = "取消已记录，清理队列暂忙，请稍后恢复核对。媒体库原件保留。") }
+                main.post { if (!closed) state = state.copy(notice = text.get(RuntimeMessageCopy.EXPORT_CANCEL_QUEUE_BUSY)) }
             }
         }
         return result
@@ -187,7 +191,7 @@ class AndroidExportRuntime(context: Context, private val storage: AndroidSaveSto
                     cancelPrepared(request); return@post
                 }
                 pendingPickerResult = true
-                state = state.copy(notice = "请选择新建文档的位置。外部文件提供方可能无法完整校验或清理失败的副本。")
+                state = state.copy(notice = text.get(RuntimeMessageCopy.EXPORT_CHOOSE_DOCUMENT))
                 try {
                     onLaunch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE); type = "video/mp4"
@@ -203,7 +207,7 @@ class AndroidExportRuntime(context: Context, private val storage: AndroidSaveSto
         val request = pendingSaf
         if (request == null || !pendingPickerResult) {
             // A provider may already have created a document before a lost/recreated callback.
-            state = state.copy(notice = "无法关联此文件选择结果，未写入视频。所选位置可能已有空文件，请在系统文件应用中核对。")
+            state = state.copy(notice = text.get(RuntimeMessageCopy.EXPORT_PICKER_UNMATCHED))
             return
         }
         pendingSaf = null; pendingPickerResult = false
@@ -219,7 +223,7 @@ class AndroidExportRuntime(context: Context, private val storage: AndroidSaveSto
                 journal.get(request.operationId)?.let { journal.put(it.copy(phase = ExportPhase.RECONCILIATION_REQUIRED, error = ExportError.RECOVERY_REQUIRED)) }
                 refreshReviews()
                 main.post { if (!closed) state = state.copy(busy = false, canCancel = false,
-                    notice = "未获得可用的新建文档授权，未写入视频。外部位置可能已有空文件，请手动核对；本次操作不会删除媒体库原件。") }
+                    notice = text.get(RuntimeMessageCopy.EXPORT_NO_GRANT)) }
                 return@submit
             }
             if (cancelled.get()) coordinator.cancel(request.operationId)
@@ -233,20 +237,20 @@ class AndroidExportRuntime(context: Context, private val storage: AndroidSaveSto
         val cancelled = this.cancelled
         submit {
             val owner = LibraryShareOwner.get(application)
-            val intent = owner.prepare(storage, ref, shareId, cancelled::get)
+            val intent = owner.prepare(storage, ref, shareId, cancelled::get, text.get(RuntimeMessageCopy.SHARE_CHOOSER_TITLE))
             main.post {
                 if (closed || cancelled.get()) {
                     submitControl { owner.revokeOperation(shareId) }
-                    if (!closed) state = state.copy(busy = false, canCancel = false, notice = "分享已取消，临时副本会在读取实际退出后清理。")
+                    if (!closed) state = state.copy(busy = false, canCancel = false, notice = text.get(RuntimeMessageCopy.EXPORT_SHARE_CANCELLED))
                     return@post
                 }
                 try {
                     onChooser(intent)
                     state = state.copy(busy = false, canCancel = false,
-                        notice = "已打开系统分享选择器。读取授权最长 10 分钟，最多 ${SharePolicy.MAX_OPENS} 次打开；接收方可以保留已收到的副本。")
+                        notice = text.get(RuntimeMessageCopy.EXPORT_SHARE_OPENED, SharePolicy.MAX_OPENS))
                 } catch (_: Exception) {
                     submitControl { owner.revokeOperation(shareId) }
-                    state = state.copy(busy = false, canCancel = false, notice = "无法打开分享选择器，已撤销新的读取授权；等待实际读取退出后清理临时副本。")
+                    state = state.copy(busy = false, canCancel = false, notice = text.get(RuntimeMessageCopy.EXPORT_SHARE_OPEN_FAILED))
                 }
             }
         }
@@ -268,7 +272,7 @@ class AndroidExportRuntime(context: Context, private val storage: AndroidSaveSto
             }
             try { refreshReviews() } catch (_: Exception) { }
             main.post { if(!closed)state=state.copy(busy=false,canCancel=false,batchResults=rows,
-                notice="逐项复制结果见下方。已完成的外部副本不会因取消撤回；媒体库原件保留。") }
+                notice=text.get(RuntimeMessageCopy.EXPORT_BATCH_RESULTS)) }
         }
     }
 
@@ -276,7 +280,7 @@ class AndroidExportRuntime(context: Context, private val storage: AndroidSaveSto
         requireMain()
         if(batchReferences(items)==null)return
         val batch=try { ShareBatch(items) } catch(_:IllegalArgumentException) {
-            state=state.copy(notice="分享最多选择4项，每项不超过256 MiB，总计不超过512 MiB。未截断选择，未打开分享面板。")
+            state=state.copy(notice=text.get(RuntimeMessageCopy.EXPORT_BATCH_SHARE_LIMIT))
             return
         }
         if(!admit())return
@@ -291,7 +295,7 @@ class AndroidExportRuntime(context: Context, private val storage: AndroidSaveSto
             })
             var expiresAt=0L
             val intent=try {
-                if(prepared.payloads.size==batch.snapshot.size)owner.chooser(prepared.payloads).also {
+                if(prepared.payloads.size==batch.snapshot.size)owner.chooser(prepared.payloads, text.get(RuntimeMessageCopy.SHARE_CHOOSER_TITLE)).also {
                     expiresAt=owner.expiryOf(prepared.payloads)
                 } else null
             } catch(_:Exception) {
@@ -312,13 +316,13 @@ class AndroidExportRuntime(context: Context, private val storage: AndroidSaveSto
                 when(launch) {
                     ShareLaunchResult.LAUNCHED -> if(!closed)state=state.copy(busy=false,canCancel=false,
                         batchResults=ready.rows.map { it.copy(status=BatchTransferStatus.CHOOSER_OPENED) },
-                        notice="已打开系统分享选择器，不代表送达。10分钟后或撤销时阻止后续读取；接收方已取得的内容无法收回。")
+                        notice=text.get(RuntimeMessageCopy.EXPORT_BATCH_SHARE_OPENED))
                     ShareLaunchResult.REJECTED -> submitControl {
                         val clean=owner.revokeOperation(batch.operationId)
                         main.post { if(!closed && operationId==batch.operationId)state=state.copy(busy=false,canCancel=false,
                             batchCleanupPending=!clean,
                             batchResults=ready.rows.map { if(it.status==BatchTransferStatus.PREPARED)it.copy(status=BatchTransferStatus.AUTHORITY_REVOKED) else it },
-                            notice="未确认打开分享选择器；已停止本批后续读取。临时副本是否清理完成见状态，不代表收回接收方已有内容。") }
+                            notice=text.get(RuntimeMessageCopy.EXPORT_BATCH_SHARE_UNCONFIRMED)) }
                     }
                     ShareLaunchResult.ALREADY_LAUNCHED -> Unit
                 }
@@ -432,7 +436,7 @@ class AndroidExportRuntime(context: Context, private val storage: AndroidSaveSto
     private fun batchReferences(items:List<MediaItem>):List<MediaReadRef>? {
         if(items.size !in 1..com.easysavevideo.library.LibraryLimits.MAX_PAGE_SIZE ||
             items.map { it.itemId }.distinct().size!=items.size || items.any { it.lifecycle!=MediaLifecycle.READY }) {
-            state=state.copy(notice="批量选择无效或已失效，请重新选择；未创建新副本。")
+            state=state.copy(notice=text.get(RuntimeMessageCopy.EXPORT_BATCH_INVALID))
             return null
         }
         return items.map { it.readRef() }
@@ -452,7 +456,7 @@ class AndroidExportRuntime(context: Context, private val storage: AndroidSaveSto
                 return
             }
         }
-        state = state.copy(canCancel = false, notice = if (pendingPickerResult) "取消已请求。请关闭文件选择器；如已创建文档，会尝试清理并报告结果。" else "取消已请求；等待当前读写实际退出并核对外部副本。")
+        state = state.copy(canCancel = false, notice = if (pendingPickerResult) text.get(RuntimeMessageCopy.EXPORT_CANCEL_CLOSE_PICKER) else text.get(RuntimeMessageCopy.EXPORT_CANCEL_WAITING))
         val id = operationId
         val share = sharing
         val directory=directoryBatchId
@@ -482,7 +486,7 @@ class AndroidExportRuntime(context: Context, private val storage: AndroidSaveSto
         requireMain()
         val selected = state.unverified.singleOrNull { it.operationId == expectedOperationId }
         if (selected == null || !selected.canAttemptCleanup) {
-            state = state.copy(notice = "此副本不能自动清理，请核对对应文件提供方中的文档；不会恢复旧授权或删除其他副本。")
+            state = state.copy(notice = text.get(RuntimeMessageCopy.EXPORT_CLEANUP_MANUAL))
             return
         }
         if (!admit()) return
@@ -501,7 +505,7 @@ class AndroidExportRuntime(context: Context, private val storage: AndroidSaveSto
         if(batchActive && sharing && state.busy) { cancelled.set(true);activeShareBatch?.cancel() }
         submitControl {
             val removed = LibraryShareOwner.get(application).revokeAll()
-            main.post { if (!closed) state = state.copy(notice = if (removed) "已撤销后续分享读取并清理临时副本。接收方已取得的数据无法收回。" else "已请求撤销后续读取；临时副本在实际读写退出后清理，仍有清理待确认。接收方已取得的数据无法收回。") }
+            main.post { if (!closed) state = state.copy(notice = if (removed) text.get(RuntimeMessageCopy.EXPORT_REVOKED) else text.get(RuntimeMessageCopy.EXPORT_REVOKE_PENDING)) }
         }
     }
     fun clearNotice() { requireMain(); state = state.copy(notice = null, initializationDiagnostic = null) }
@@ -538,7 +542,7 @@ class AndroidExportRuntime(context: Context, private val storage: AndroidSaveSto
     private fun finish(result: ExportRecord) {
         port.releaseFinishedGrant(result)
         refreshReviews()
-        main.post { if (!closed) state = state.copy(busy = false, canCancel = false, notice = exportNotice(result)) }
+        main.post { if (!closed) state = state.copy(busy = false, canCancel = false, notice = text.get(exportNoticeCopy(result))) }
     }
     private data class ReviewSnapshot(val views: List<UnverifiedExportView>, val total: Long,
         val unfinished: Long, val page: Long)
@@ -556,13 +560,13 @@ class AndroidExportRuntime(context: Context, private val storage: AndroidSaveSto
             val source = record.request.source
             val item = try { storage.library.item(source.itemId) } catch (_: Exception) { null }
             val label = if (item != null && item.lifecycle == com.easysavevideo.library.MediaLifecycle.READY)
-                item.displayName else "媒体库项目 ${source.itemId.take(8)}"
+                item.displayName else text.get(RuntimeMessageCopy.EXPORT_ITEM_LABEL, source.itemId.take(8))
             val supported = record.verification == ExportVerification.READBACK_UNSUPPORTED && port.hasLiveSafGrant(record.operationId)
-            val destination = port.destinationLabel(record.operationId)
-            UnverifiedExportView(record.operationId, source, "$label → $destination · 导出记录 #${entry.order}", supported,
-                if (!port.hasLiveSafGrant(record.operationId)) "授权已不可用，请在文件提供方中手动核对。"
-                else if (record.verification == ExportVerification.READBACK_UNSUPPORTED) "副本未完整校验，可明确选择清理。"
-                else "导出或清理结果待核对，请重试恢复检查。")
+            val destination = port.destinationLabel(record.operationId, text.get(RuntimeMessageCopy.EXPORT_PROVIDER_FALLBACK))
+            UnverifiedExportView(record.operationId, source, text.get(RuntimeMessageCopy.EXPORT_RECORD_LABEL, label, destination, entry.order), supported,
+                if (!port.hasLiveSafGrant(record.operationId)) text.get(RuntimeMessageCopy.EXPORT_GRANT_LOST)
+                else if (record.verification == ExportVerification.READBACK_UNSUPPORTED) text.get(RuntimeMessageCopy.EXPORT_UNVERIFIED_COPY)
+                else text.get(RuntimeMessageCopy.EXPORT_PENDING_CHECK))
         }
         return ReviewSnapshot(views, reviewed.total, counts.unfinished, reviewed.page)
     }
@@ -578,10 +582,10 @@ class AndroidExportRuntime(context: Context, private val storage: AndroidSaveSto
             try { block() } catch (failure: Exception) {
                 val counts = try { journal.counts() } catch (_: Exception) { null }
                 val reviewsAvailable = try { refreshReviews(); true } catch (_: Exception) { false }
-                val notice = if (failure is ShareFailure) shareFailureNotice(failure.code)
+                val notice = if (failure is ShareFailure) shareFailureText(failure.code, text)
                 else if (failure is ExportFailure && failure.code == ExportError.CAPACITY) {
-                    "已有 ${ExportLimits.MAX_ACTIVE} 个导出操作未完成，请先恢复检查并处理待确认的副本。本次未创建新副本，已完成的历史记录不占用此上限。"
-                } else "导出或分享未确认完成。本次操作不会删除媒体库原件；可重试恢复检查，不会重建同一操作的副本。"
+                    text.get(RuntimeMessageCopy.EXPORT_CAPACITY, ExportLimits.MAX_ACTIVE)
+                } else text.get(RuntimeMessageCopy.EXPORT_UNCONFIRMED)
                 main.post { if (!closed) {
                     directorySelection?.let{directoryGate.cancel(it.ticket)};directorySelection=null;directoryBatchId=null
                     pendingSaf = null; pendingPickerResult = false
@@ -591,36 +595,39 @@ class AndroidExportRuntime(context: Context, private val storage: AndroidSaveSto
             }
         } } catch (_: java.util.concurrent.RejectedExecutionException) {
             directorySelection?.let{directoryGate.cancel(it.ticket)};directorySelection=null;directoryBatchId=null
-            state = state.copy(busy = false, canCancel = false,directoryConfirmation=null, notice = "导出队列已满，请稍后重试。")
+            state = state.copy(busy = false, canCancel = false,directoryConfirmation=null, notice = text.get(RuntimeMessageCopy.EXPORT_QUEUE_FULL))
         }
     }
     private fun submitControl(block: () -> Unit) {
-        try { controls.execute { try { block() } catch (_: Exception) { main.post { if (!closed) state = state.copy(notice = "取消或清理尚未确认，请稍后重试恢复检查。") } } } }
-        catch (_: java.util.concurrent.RejectedExecutionException) { if (!closed) state = state.copy(notice = "控制队列暂忙，请稍后重试。") }
+        try { controls.execute { try { block() } catch (_: Exception) { main.post { if (!closed) state = state.copy(notice = text.get(RuntimeMessageCopy.EXPORT_CONTROL_UNCONFIRMED)) } } } }
+        catch (_: java.util.concurrent.RejectedExecutionException) { if (!closed) state = state.copy(notice = text.get(RuntimeMessageCopy.EXPORT_CONTROL_BUSY)) }
     }
     private fun requireMain() { check(Looper.myLooper() == Looper.getMainLooper()) }
     private fun lane(name: String, capacity: Int) = ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue<Runnable>(capacity),
         { task -> Thread(task, name).apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
 }
 
-internal fun exportNotice(record: ExportRecord): String = when (record.phase) {
-    ExportPhase.SUCCEEDED -> if (record.request.destination.kind == ExportKind.MEDIA_STORE) "已校验并导出到系统视频库。本次操作不会删除媒体库原件。" else "已完整回读校验并导出到所选文档。外部提供方负责后续存储；本次操作不会删除媒体库原件。"
-    ExportPhase.COPIED_UNVERIFIED -> "已写入所选文档，但提供方不支持完整回读校验，不能确认副本完整性。请手动检查；本次操作不会删除媒体库原件。"
+internal fun exportNoticeCopy(record: ExportRecord): RuntimeMessageCopy = when (record.phase) {
+    ExportPhase.SUCCEEDED -> if (record.request.destination.kind == ExportKind.MEDIA_STORE) RuntimeMessageCopy.EXPORT_DONE_GALLERY else RuntimeMessageCopy.EXPORT_DONE_DOCUMENT
+    ExportPhase.COPIED_UNVERIFIED -> RuntimeMessageCopy.EXPORT_COPIED_UNVERIFIED
     ExportPhase.CANCELLED -> if (record.request.destination.kind == ExportKind.SAF && record.output == null)
-        "文件选择已取消，未写入视频。文件提供方可能留下空文档，请在所选位置核对；本次操作不会删除媒体库原件。"
-        else "导出已取消。已确认可清理的外部副本已移除，本次操作不会删除媒体库原件。"
-    ExportPhase.FAILED -> "导出失败，本次操作不会删除媒体库原件。已确认属于本操作的待发布副本已清理。"
-    ExportPhase.CLEANUP_PENDING -> "导出未完成，外部副本清理或读写释放仍待确认。本次操作不会删除媒体库原件，可重试恢复检查。"
-    else -> "导出结果需要恢复核对，可能已有完整或部分外部副本。不会自动新建重复副本，本次操作不会删除媒体库原件。"
+        RuntimeMessageCopy.EXPORT_PICKER_CANCELLED else RuntimeMessageCopy.EXPORT_CANCELLED
+    ExportPhase.FAILED -> RuntimeMessageCopy.EXPORT_FAILED
+    ExportPhase.CLEANUP_PENDING -> RuntimeMessageCopy.EXPORT_CLEANUP_PENDING
+    else -> RuntimeMessageCopy.EXPORT_NEEDS_RECOVERY
 }
 
-internal fun shareFailureNotice(error: ShareError): String = when (error) {
-    ShareError.INITIALIZATION_FAILED -> "分享组件初始化检查未完成，尚未准备副本或打开选择器；媒体库原件保留。分享需重新核对，可先使用导出到相册。"
-    ShareError.SOURCE_TOO_LARGE -> "该视频超过临时分享副本的 256 MiB 上限。可改用导出到系统视频库或文件。"
-    ShareError.COPY_CAPACITY -> "临时分享副本空间已满（最多 ${SharePolicy.MAX_COPIES} 份、共 512 MiB）。请撤销已有分享，或等待接收方实际关闭文件后再试；本次未打开分享选择器。"
-    ShareError.PROCESS_CAPACITY -> "本次应用会话的分享读取次数已达到安全上限。请先关闭接收方正在读取的文件，再重新启动应用；已有媒体不会因此被删除。"
-    ShareError.CLEANUP_PENDING -> "之前的临时分享副本尚未确认清理，请先尝试撤销分享。若仍失败，请重新启动应用后核对；不会扩大存储上限。"
-    ShareError.RELEASE_UNCONFIRMED -> "分享文件读取尚未确认退出，临时副本仍被保留。请关闭接收方读取后重试撤销；若仍无法释放，需要重新启动应用。"
-    ShareError.CANCELLED -> "分享已取消。临时副本会在实际读取退出后清理，本次操作不会删除媒体库原件。"
-    ShareError.IO -> "分享副本未确认完成。可撤销临时分享后重试；本次操作不会删除媒体库原件。"
+/** Only SHARE_COPY_CAPACITY takes an argument ([SharePolicy.MAX_COPIES]); see [shareFailureText]. */
+internal fun shareFailureCopy(error: ShareError): RuntimeMessageCopy = when (error) {
+    ShareError.INITIALIZATION_FAILED -> RuntimeMessageCopy.SHARE_INIT_FAILED
+    ShareError.SOURCE_TOO_LARGE -> RuntimeMessageCopy.SHARE_TOO_LARGE
+    ShareError.COPY_CAPACITY -> RuntimeMessageCopy.SHARE_COPY_CAPACITY
+    ShareError.PROCESS_CAPACITY -> RuntimeMessageCopy.SHARE_PROCESS_CAPACITY
+    ShareError.CLEANUP_PENDING -> RuntimeMessageCopy.SHARE_CLEANUP_PENDING
+    ShareError.RELEASE_UNCONFIRMED -> RuntimeMessageCopy.SHARE_RELEASE_UNCONFIRMED
+    ShareError.CANCELLED -> RuntimeMessageCopy.SHARE_CANCELLED
+    ShareError.IO -> RuntimeMessageCopy.SHARE_IO
 }
+
+internal fun shareFailureText(error: ShareError, text: RuntimeMessageText): String =
+    if (error == ShareError.COPY_CAPACITY) text.get(RuntimeMessageCopy.SHARE_COPY_CAPACITY, SharePolicy.MAX_COPIES) else text.get(shareFailureCopy(error))

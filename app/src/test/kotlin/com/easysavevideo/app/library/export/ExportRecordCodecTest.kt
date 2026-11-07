@@ -27,7 +27,7 @@ class ExportRecordCodecTest {
         val record = ExportRecord(request(ExportKind.SAF), ExportPhase.COPIED_UNVERIFIED, ExportOutput("operation", ExportKind.SAF), ExportEvidence(9, "a".repeat(64)),
             verification = ExportVerification.READBACK_UNSUPPORTED, error = ExportError.READBACK_UNSUPPORTED)
         assertEquals(record, ExportRecordCodec.decode(ExportRecordCodec.encode(record)))
-        assertTrue(exportNotice(record).contains("不能确认"))
+        assertTrue(com.easysavevideo.app.ui.runtimeMessageFixture("values-zh-rCN").get(exportNoticeCopy(record)).contains("不能确认"))
     }
     @Test fun rejectsTruncatedAndOversizedAndTrailing() {
         val encoded = ExportRecordCodec.encode(ExportRecord(request()))

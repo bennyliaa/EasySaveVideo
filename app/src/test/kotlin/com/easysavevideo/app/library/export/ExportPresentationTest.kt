@@ -7,6 +7,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ExportPresentationTest {
+    private val zh = com.easysavevideo.app.ui.runtimeMessageFixture("values-zh-rCN")
+    private fun exportNotice(record: ExportRecord) = zh.get(exportNoticeCopy(record))
+    private fun shareFailureNotice(error: ShareError) = shareFailureText(error, zh)
     private val request = ExportRequest("export-op", MediaReadRef("item", 1, 1), ExportDestination(ExportKind.SAF, "grant"))
     @Test fun noticesDoNotPromiseIndependentlyDeletedOriginalStillExists() {
         val success = ExportRecord(request, ExportPhase.SUCCEEDED, ExportOutput("export-op", ExportKind.SAF), ExportEvidence(1, "a".repeat(64)),
