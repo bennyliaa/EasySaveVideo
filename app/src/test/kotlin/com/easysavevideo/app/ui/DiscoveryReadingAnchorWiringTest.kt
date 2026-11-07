@@ -38,11 +38,14 @@ class DiscoveryReadingAnchorWiringTest {
         assertTrue(adapter.contains("LaunchedEffect(claim)"))
         assertTrue(adapter.contains("latestVisible && claim.isCurrent(latestCurrentPageKey())"))
         assertEquals(2, Regex("if \\(!current\\(\\)\\) return@LaunchedEffect").findAll(adapter).count())
-        val scroll = adapter.indexOf("grid.scrollToItem(position.index, position.scrollOffset)")
+        // Header plan B (2026-11-07): a leading status item; positions stay result-relative through these mappers.
+        assertTrue(adapter.contains("val target = discoveryGridRestoreTarget(position.index, position.scrollOffset, leadingItems)"))
+        val scroll = adapter.indexOf("grid.scrollToItem(target.first, target.second)")
         val watch = adapter.indexOf("snapshotFlow { grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset }")
         assertTrue(scroll > 0 && watch > scroll)
         assertTrue(adapter.substring(watch).contains("if (current())"))
-        assertTrue(adapter.substring(watch).contains("capture(pageKey, resultIds, index, offset)?.let { anchor = it }"))
+        assertTrue(adapter.substring(watch).contains("discoveryGridResultPosition(index, offset, leadingItems)"))
+        assertTrue(adapter.substring(watch).contains("capture(pageKey, resultIds, resultIndex, resultOffset)?.let { anchor = it }"))
     }
     @Test fun hiddenAndBackgroundGridCannotCaptureOrRestoreThroughThisAdapter() {
         val screen = source("ui/DiscoveryScreen.kt")

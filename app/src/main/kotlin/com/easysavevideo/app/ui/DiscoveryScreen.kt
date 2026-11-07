@@ -64,6 +64,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import com.easysavevideo.discovery.thumbnail.DiscoveryThumbnailStatus
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -93,6 +94,11 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     val screenMaxHeight = maxHeight
     val optionsScroll = rememberScrollState()
     val headerScroll = rememberScrollState()
+    val density = LocalDensity.current
+    // Measured natural height (dp) of the header inputs; re-measured when text size or width changes.
+    var measuredInputHeight by remember(density.fontScale, maxWidth) { mutableStateOf<Float?>(null) }
+    // The applied query the user expanded the collapsed header for; a new search collapses it again.
+    var headerExpandedFor by rememberSaveable { mutableStateOf<String?>(null) }
     val pagerScroll = rememberScrollState()
     val queryDescription = stringResource(R.string.flow_query_description)
     val state = controller.state
@@ -181,7 +187,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     }
     fun search(): Boolean {
         val accepted = controller.submitFilterDraft(draft, state.controlTarget)
-        if (accepted) { focus.clearFocus(); recentQueries.record(draft.query) }
+        if (accepted) { focus.clearFocus(); recentQueries.record(draft.query); headerExpandedFor = null }
         return accepted
     }
     val bodyState = discoveryBodyState(
@@ -210,6 +216,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                 com.easysavevideo.app.discovery.DiscoveryReadingAnchorPolicy.key(current.page, current.profile.queryKey, current.demo)
             }
         },
+        leadingItems = DISCOVERY_STATUS_LEADING_ITEMS,
     )
     LaunchedEffect(page?.stamp, page?.revision, page?.pageIndex, active, showPending, optionsIsModal, localControlConfirm, safeDisableConfirm, rightsDetails) {
         if (page == null || !active || showPending || optionsIsModal || localControlConfirm != null || safeDisableConfirm != null || rightsDetails != null) return@LaunchedEffect
@@ -242,6 +249,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             controller.clearThumbnailViewport()
         } else snapshotFlow {
             grid.layoutInfo.visibleItemsInfo.sortedWith(compareBy({ it.offset.y }, { it.offset.x })).map { it.key.toString() }
+                .filter { it != DISCOVERY_STATUS_ITEM_KEY }
         }.distinctUntilChanged().collect { ids -> controller.updateThumbnailViewport(page, state.results, ids) }
     }
     val optionsContent: @Composable (Modifier, DiscoveryFilterPanelPresentation) -> Unit = { panelModifier, presentation ->
@@ -470,12 +478,56 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             optionsContentState.value(modifier, presentation)
         }
     }
+    // Plan B (manager-approved 2026-11-07): notices are a full-width status area at the start of the results,
+    // scrolling with them, so the fixed-height header never cuts a notice off. Content, conditions and order
+    // are unchanged; only the placement moved. [columns] is null where no grid is shown.
+    val statusArea: @Composable (Int?) -> Unit = { columns ->
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+            if (controller.filterSearchPending) EsvText(stringResource(R.string.flow_discoveryscreen_6), style = v.captionTextStyle)
+            else if (appliedReadable && DiscoveryFilterPresentationPolicy.isDirty(draft)) EsvText(
+                stringResource(R.string.discovery_copy_0, state.profile.query), style = v.captionTextStyle)
+            if (state.demo) EsvText(stringResource(R.string.flow_discoveryscreen_7), color = v.colors.error, style = v.captionTextStyle)
+            if (appliedReadable && !state.demo && state.profile.filters.safeSearch && state.commonsConfigured && state.commonsEnabled) EsvText(
+                stringResource(R.string.discovery_copy_1), style = v.captionTextStyle, color = v.colors.error)
+            if (state.saveActive || state.recordingActive) EsvText(
+                if (state.recordingActive) stringResource(R.string.discovery_copy_2)
+                else stringResource(R.string.discovery_copy_3),
+                style = v.captionTextStyle, color = v.colors.muted)
+            if (state.status?.state == DiscoveryState.CAPACITY_REACHED) EsvText(
+                stringResource(R.string.discovery_copy_4), style = v.captionTextStyle)
+            state.notice?.let { EsvText(DiscoveryPresentationPolicy.noticeText(it, presentationCopy), style = v.captionTextStyle) }
+            if (cardOpenRejected) EsvText(stringResource(R.string.discovery_open_unavailable),
+                style = v.captionTextStyle, color = v.colors.error)
+            if (state.needsExplicitSearch) EsvText(stringResource(R.string.flow_discoveryscreen_9), style = v.captionTextStyle)
+            if (statusDetails && !newTab) {
+                EsvText(statusText(state.status, state.storageUnavailable, state.ready), style = v.captionTextStyle, color = v.colors.muted)
+                if (!state.demo && state.commonsConfigured && state.commonsEnabled) EsvText(stringResource(R.string.flow_discoveryscreen_8), style = v.captionTextStyle)
+                EsvText(stringResource(R.string.discovery_copy_5, stringResource(discoverySourceAdmissionLabel(state.localSourceAdmission))), style = v.captionTextStyle)
+                state.verificationSummary?.let { summary ->
+                    EsvText(stringResource(R.string.discovery_copy_6,
+                        stringResource(discoveryVerificationOutcomeLabel(summary.outcome)),
+                        stringResource(discoveryVerificationEvidenceLabel(summary.evidence))), style = v.captionTextStyle)
+                }
+            }
+            if (columns != null && columns < settings.columns) EsvText(stringResource(R.string.discovery_grid_adapted, settings.columns, columns),
+                style = v.captionTextStyle, color = v.colors.muted)
+        }
+    }
     EsvBackdrop(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize().padding(v.spacingMedium), horizontalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
             // The new-tab hero (brand, address, search) gets a larger but still finite viewport.
             val headerMaxHeight = if (newTab) (screenMaxHeight * .6f).coerceAtLeast(paneLayout.headerMaxHeightDp.dp) else paneLayout.headerMaxHeightDp.dp
-            Column(Modifier.fillMaxWidth().heightIn(max = headerMaxHeight).verticalScroll(headerScroll),
+            val headerMode = discoveryHeaderMode(measuredInputHeight, headerMaxHeight.value,
+                hasSubmittedQuery = state.profile.query.isNotBlank(), newTab = newTab,
+                userExpanded = headerExpandedFor != null && headerExpandedFor == state.profile.queryKey)
+            // Expanded (large text): the inputs get the space they measured, still bounded by the window.
+            val headerCap = if (headerMode == DiscoveryHeaderMode.EXPANDED)
+                ((measuredInputHeight ?: 0f).dp + 56.dp).coerceAtMost(screenMaxHeight * .8f).coerceAtLeast(headerMaxHeight) else headerMaxHeight
+            Column(Modifier.fillMaxWidth().heightIn(max = headerCap).verticalScroll(headerScroll),
+                verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+            if (headerMode != DiscoveryHeaderMode.COLLAPSED) {
+            Column(Modifier.fillMaxWidth().onSizeChanged { size -> measuredInputHeight = with(density) { size.height.toDp().value } },
                 verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
 
             // Narrow Discover: brand (new tab) and the Settings entry share one row; no lone gear row.
@@ -564,36 +616,17 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                 else state.profile.filters.sourceNamespaces.sorted().joinToString(", ") { namespace ->
                     choices.firstOrNull { it.namespace.equals(namespace, ignoreCase = true) }?.label ?: namespace
                 }, policyText(settings.repeatPolicy), onOpen = { options = true }, trailing = { statusToggle() })
-            if (controller.filterSearchPending) EsvText(stringResource(R.string.flow_discoveryscreen_6), style = v.captionTextStyle)
-            else if (appliedReadable && DiscoveryFilterPresentationPolicy.isDirty(draft)) EsvText(
-                stringResource(R.string.discovery_copy_0, state.profile.query), style = v.captionTextStyle)
+            // Input-bound draft errors stay with the inputs; every other notice lives in the results status area.
             validation.error?.let { EsvText(it, style = v.captionTextStyle, color = v.colors.error) }
-            if (state.demo) EsvText(stringResource(R.string.flow_discoveryscreen_7), color = v.colors.error, style = v.captionTextStyle)
-            if (appliedReadable && !state.demo && state.profile.filters.safeSearch && state.commonsConfigured && state.commonsEnabled) EsvText(
-                stringResource(R.string.discovery_copy_1), style = v.captionTextStyle, color = v.colors.error)
-            if (state.saveActive || state.recordingActive) EsvText(
-                if (state.recordingActive) stringResource(R.string.discovery_copy_2)
-                else stringResource(R.string.discovery_copy_3),
-                style = v.captionTextStyle, color = v.colors.muted)
-            if (state.status?.state == DiscoveryState.CAPACITY_REACHED) EsvText(
-                stringResource(R.string.discovery_copy_4), style = v.captionTextStyle)
-            state.notice?.let { EsvText(DiscoveryPresentationPolicy.noticeText(it, presentationCopy), style = v.captionTextStyle) }
-            if (cardOpenRejected) EsvText(stringResource(R.string.discovery_open_unavailable),
-                style = v.captionTextStyle, color = v.colors.error)
-            if (state.needsExplicitSearch) EsvText(stringResource(R.string.flow_discoveryscreen_9), style = v.captionTextStyle)
             // Technical source/round status stays available on demand instead of crowding the page.
             // Phones show the toggle at the end of the chip row; wide windows (no chips) give it its own row.
             if (!newTab && paneLayout.split) statusToggle()
-            if (statusDetails && !newTab) {
-                EsvText(statusText(state.status, state.storageUnavailable, state.ready), style = v.captionTextStyle, color = v.colors.muted)
-                if (!state.demo && state.commonsConfigured && state.commonsEnabled) EsvText(stringResource(R.string.flow_discoveryscreen_8), style = v.captionTextStyle)
-                EsvText(stringResource(R.string.discovery_copy_5, stringResource(discoverySourceAdmissionLabel(state.localSourceAdmission))), style = v.captionTextStyle)
-                state.verificationSummary?.let { summary ->
-                    EsvText(stringResource(R.string.discovery_copy_6,
-                        stringResource(discoveryVerificationOutcomeLabel(summary.outcome)),
-                        stringResource(discoveryVerificationEvidenceLabel(summary.evidence))), style = v.captionTextStyle)
-                }
             }
+            }
+            if (headerMode == DiscoveryHeaderMode.COLLAPSED) DiscoveryCollapsedHeader(state.profile.query) {
+                headerExpandedFor = state.profile.queryKey }
+            if (headerMode == DiscoveryHeaderMode.EXPANDED) TextButton(onClick = { headerExpandedFor = null },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.discovery_header_collapse)) }
             if (state.pendingCandidates.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
                 EsvButton(stringResource(R.string.discovery_copy_7, state.results.size), onClick = { showPending = false })
                 EsvButton(stringResource(R.string.discovery_copy_8, state.pendingCandidates.size), onClick = { showPending = true })
@@ -603,8 +636,9 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val columns = discoveryGridColumns(maxWidth.value, LocalDensity.current.fontScale, settings.columns, v.spacingSmall.value, wide = paneLayout.split)
                 Column(Modifier.fillMaxSize()) {
-                if (columns < settings.columns) EsvText(stringResource(R.string.discovery_grid_adapted, settings.columns, columns), style = v.captionTextStyle, color = v.colors.muted)
                 if (bodyState == DiscoveryBodyState.PENDING_CANDIDATES) {
+                    // Candidate cards own their scrolling; the status area sits directly above them.
+                    statusArea(columns)
                     PendingCandidateCards(state.pendingCandidates, columns, admission = state.pendingAdmission,
                         onEvaluate = onEvaluateCandidate?.let { action -> { candidate -> action(state.controlTarget, candidate, cardNavigationLifecycle) } }, onVerify = { candidate ->
                         controller.verifyCandidate(state.controlTarget, candidate) }) { candidate ->
@@ -612,6 +646,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                     }
                 } else if (newTab) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
+                    statusArea(null)
                     // PPT 6: quick entries and session-only recent searches. Startup/zero-source facts stay visible.
                     DiscoveryQuickEntries(enabled = active, onHistory = onHistory, onBookmarks = onBookmarks, onIncognito = onIncognito)
                     DiscoveryRecentSearches(recentQueries.queries, enabled = editable,
@@ -630,6 +665,8 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                     }
                 } else if (bodyState != DiscoveryBodyState.CONTENT) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(v.spacingMedium),
                     verticalArrangement = Arrangement.spacedBy(v.spacingSmall), horizontalAlignment = Alignment.CenterHorizontally) {
+                    // Empty/ended bodies: the status area comes before the empty-state card.
+                    statusArea(null)
                     val bodyText = requireNotNull(discoveryBodyText(bodyState))
                     // Compact PPT 25 layout: reason, then the next steps within the first screen.
                     EsvBrandMark(v.iconSize)
@@ -662,6 +699,8 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                     if (bodyState in DISCOVERY_EMPTY_RESULT_STATES) DiscoveryEmptyTips()
                 } else LazyVerticalGrid(GridCells.Fixed(columns), state = grid, modifier = Modifier.weight(1f).fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(v.spacingSmall), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                    // Always exactly DISCOVERY_STATUS_LEADING_ITEMS leading item, so reading-anchor indices stay exact.
+                    item(key = DISCOVERY_STATUS_ITEM_KEY, span = { GridItemSpan(maxLineSpan) }) { statusArea(columns) }
                     items(state.results, key = { it.resultId }) { result ->
                         val openRequest = discoveryCardOpenRequest(state, result, cardNavigationLifecycle)
                         val openEnabled = active && openRequest != null && !controller.filterControlsBusy && !optionsIsModal &&

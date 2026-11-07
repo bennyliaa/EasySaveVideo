@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_header_edit">编辑搜索</string>
+    <string name="discovery_header_edit_description">编辑搜索，当前为%1$s</string>
+    <string name="discovery_header_collapse">收起搜索</string>
+</resources>

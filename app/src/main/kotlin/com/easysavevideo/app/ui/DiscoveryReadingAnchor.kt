@@ -36,7 +36,10 @@ internal fun PreserveDiscoveryReadingAnchor(
     restoredFromStamp: SessionStamp?,
     visible: Boolean,
     currentPageKey: () -> DiscoveryReadingPageKey?,
+    /** Full-span items rendered before the first result (the status area); anchors stay result-relative. */
+    leadingItems: Int = 0,
 ) {
+    require(leadingItems >= 0)
     var anchor by rememberSaveable(stateSaver = discoveryReadingAnchorSaver) {
         mutableStateOf<DiscoveryReadingAnchor?>(null)
     }
@@ -54,17 +57,28 @@ internal fun PreserveDiscoveryReadingAnchor(
         if (!current()) return@LaunchedEffect
         val position = DiscoveryReadingAnchorPolicy.resolve(anchor, pageKey, resultIds, restoredFromStamp)
         // A same-page return restores its stable result, while genuinely new page/query keys reset.
-        restoreDiscoveryReadingPosition { grid.scrollToItem(position.index, position.scrollOffset) }
+        val target = discoveryGridRestoreTarget(position.index, position.scrollOffset, leadingItems)
+        restoreDiscoveryReadingPosition { grid.scrollToItem(target.first, target.second) }
         if (!current()) return@LaunchedEffect
         snapshotFlow { grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset }
             .collect { (index, offset) ->
                 // A cancelled/retired restore or a newer controller page cannot overwrite the anchor.
                 if (current()) {
-                    DiscoveryReadingAnchorPolicy.capture(pageKey, resultIds, index, offset)?.let { anchor = it }
+                    val (resultIndex, resultOffset) = discoveryGridResultPosition(index, offset, leadingItems)
+                    DiscoveryReadingAnchorPolicy.capture(pageKey, resultIds, resultIndex, resultOffset)?.let { anchor = it }
                 }
             }
     }
 }
+
+/** Result position -> grid item. The top of the page (first result, no offset) restores to item 0, so leading
+ * items such as the status area are visible again; any other position skips the leading items. */
+internal fun discoveryGridRestoreTarget(resultIndex: Int, scrollOffset: Int, leadingItems: Int): Pair<Int, Int> =
+    if (resultIndex == 0 && scrollOffset == 0) 0 to 0 else (resultIndex + leadingItems) to scrollOffset
+
+/** Grid item -> result position. While a leading item is first visible, the reader is at the top of the results. */
+internal fun discoveryGridResultPosition(gridIndex: Int, scrollOffset: Int, leadingItems: Int): Pair<Int, Int> =
+    if (gridIndex < leadingItems) 0 to 0 else (gridIndex - leadingItems) to scrollOffset
 
 /** A user drag can cancel only the inner scroll mutation; keep observing without fighting it.
  * Parent effect cancellation still propagates, so an obsolete page never starts capture. */

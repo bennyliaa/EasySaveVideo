@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_header_edit">Edit search</string>
+    <string name="discovery_header_edit_description">Edit search, currently %1$s</string>
+    <string name="discovery_header_collapse">Collapse search</string>
+</resources>

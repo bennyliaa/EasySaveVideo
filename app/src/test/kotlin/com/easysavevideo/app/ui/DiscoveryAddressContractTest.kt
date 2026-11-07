@@ -22,7 +22,9 @@ class DiscoveryAddressContractTest {
     }
     @Test fun addressEditorPrecedesTitleQueryAndBodyInBoundedScrollableHeader() {
         val ui = source("ui/DiscoveryScreen")
-        assertBefore(ui, "heightIn(max = headerMaxHeight).verticalScroll(headerScroll)", "OutlinedTextField(renderedAddress")
+        // Header plan C (2026-11-07): the bounded header cap is headerMaxHeight unless the user expanded large-text inputs.
+        assertBefore(ui, "heightIn(max = headerCap).verticalScroll(headerScroll)", "OutlinedTextField(renderedAddress")
+        assertTrue(ui.contains("else headerMaxHeight\n") || ui.contains("else headerMaxHeight\r\n"))
         assertTrue(ui.contains("else paneLayout.headerMaxHeightDp.dp"))
         assertBefore(ui, "OutlinedTextField(renderedAddress", "R.string.flow_discoveryscreen_0")
         assertBefore(ui, "OutlinedTextField(renderedAddress", "OutlinedTextField(draft.query")
