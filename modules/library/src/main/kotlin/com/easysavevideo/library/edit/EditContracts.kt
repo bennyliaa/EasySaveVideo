@@ -25,6 +25,14 @@ object EditLimits {
     const val MAX_FRAME_TIMESTAMP_DRIFT_US = 1_000L
     // Preserve 24 us for 90 kHz conversion, including the duplicated final-frame interval.
     const val MAX_PLANNED_FRAME_TIMESTAMP_DRIFT_US = 976L
+    /**
+     * A recorded segment's end comes from the capture session (last PTS + nominal frame duration);
+     * the container's declared duration is what the muxer wrote (last sample = preceding interval,
+     * quantized to the track timescale). Segment verification already admits up to one frame of
+     * difference, so planning may clamp an end that overshoots by at most one source frame interval,
+     * never more than this cap. Anything larger stays INVALID_REQUEST.
+     */
+    const val MAX_RECORDED_END_OVERSHOOT_US = 50_000L
     const val SAVE_SPACE_MAX_DIMENSION = 1280
     const val MAX_ACTIVE = 8
     const val MAX_RUNNING = 1

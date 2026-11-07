@@ -22,9 +22,9 @@ object EditPlanner {
         var lastOutputPts = -1L
         val planned = request.segments.map { segment ->
             val source = byRef.getValue(segment.source)
-            if (segment.endUsExclusive > source.durationUs) throw EditFailure(EditError.INVALID_REQUEST)
+            val endUs = plannedSegmentEndUs(request, segment, source)
             val sourceTimeline = checkNotNull(source.frameTimeline)
-            val trim = sourceTimeline.snapInward(segment.startUs, segment.endUsExclusive)
+            val trim = sourceTimeline.snapInward(segment.startUs, endUs)
             // The admitted muxer needs preceding sample durations to give the tail a real extent.
             if (trim.frameCount < 3) throw EditFailure(EditError.INVALID_REQUEST)
             // Joining exact sample boundaries preserves CFR only if accumulated clock rounding
@@ -89,6 +89,22 @@ object EditPlanner {
         val requiredFreeBytes = min(EditLimits.MAX_OUTPUT_BYTES, estimatedBytes * 2 + reserveBytes)
         return EditPlan(request, planned, expectation, videoBitrate, audioBitrate, requiredFreeBytes)
     }
+
+    /**
+     * The requested end, or — for recorded segments only — the probed container duration when the
+     * request overshoots it by no more than one source frame interval (capped). The request itself is
+     * unchanged and still binds idempotency; execution only ever ends at or before it.
+     */
+    internal fun plannedSegmentEndUs(request: EditRequest, segment: EditSegment, source: EditSourceMetadata): Long {
+        if (segment.endUsExclusive <= source.durationUs) return segment.endUsExclusive
+        val overshoot = segment.endUsExclusive - source.durationUs
+        if (request.recordedInputs && source.frameRate in 1..EditLimits.MAX_FRAME_RATE &&
+            overshoot <= recordedEndToleranceUs(source.frameRate)) return source.durationUs
+        throw EditFailure(EditError.INVALID_REQUEST)
+    }
+
+    internal fun recordedEndToleranceUs(frameRate: Int): Long =
+        minOf((1_000_000L + frameRate - 1) / frameRate, EditLimits.MAX_RECORDED_END_OVERSHOOT_US)
 
     private fun validateProfile(source: EditSourceMetadata) {
         if (source.bytes !in 1..EditLimits.MAX_SOURCE_BYTES) throw EditFailure(EditError.SOURCE_LIMIT)
