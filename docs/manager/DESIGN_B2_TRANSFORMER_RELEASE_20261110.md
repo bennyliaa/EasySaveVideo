@@ -1,6 +1,6 @@
 # B2 WebM 音频：“资源释放未确认”修复方案（2026-11-10）
 
-状态：**方案，待经理审批。本文只读分析，未改任何代码，未跑 Gradle，未启动模拟器。**
+状态：**经理已于 2026-11-10 批复接受（见第 7 节）。本文写成时只读分析，未改任何代码，未跑 Gradle，未启动模拟器。**
 
 依据：
 - ESV 源码（main，`ef5324a`）：`TransformerNativeFactories.kt`、`TransformerSession.kt`、`TransformerSessionExecution.kt`、`TransformerEngine.kt`、`TransformerSourceObserver.kt`、`OwnedDirectTranscodeAttempt.kt`、`WebmDirectCandidatePolicy.kt`、`NormalizationAttemptOwner.kt`、`AndroidSaveStorage.kt`。
@@ -130,6 +130,13 @@ ESV 这侧的不足：把“释放”完全托付给 Media3，对 Media3 丢下�
      - GL 释放顺序允许（包装的 `release()` 里本来就有这条检查，不满足会拒绝并标记失败）。
   3. 补释放走的是**同一个包装的 `release()`**：原始释放真的返回了才 `codecsReleased + 1`；抛异常就 `closeFailed = true`。然后再判一次 `nativeReleaseConfirmed()`。
   4. 任何前置条件不满足、或者补释放抛异常：结果仍然是“未确认”，和现在一样。**不存在把预留直接标成已释放的路径。**
+- **地基的依据（经理批复第 4 项要求补充，javap 所见）**：
+  - `androidx.media3.transformer.TransformerInternal.cancel()`：在 `releaseLock` 内先看 `released`；**如果已经是 true 就直接返回，不等待**；否则向内部线程发“结束”消息（`what=4`），然后 `canceledConditionVariable.blockUninterruptible()` 阻塞。
+  - `TransformerInternal.endInternal(int, ExportException)`：依次释放 `sampleExporters`、`sequenceAssetLoaders`、`muxerWrapper`，然后向 `internalHandler` 投递让 `internalHandlerThread` 退出的任务，之后才 `canceledConditionVariable.open()`。
+  - `TransformerInternal` 构造函数：把 `internalHandlerThread.getLooper()` 传给 `SequenceAssetLoader` 的构造函数，也就是 ESV 的 `AssetLoader.Factory` 收到的那个 `looper`。ESV 在创建加载器时把 `looper.thread` 记进 `session.nativeThreads`（`TransformerEngine.kt:111`），在 `prepareSource` 里把播放线程也记进去（98 行）。
+  - `AudioSampleExporter` 的构造在资源加载器的回调线程上（由 `onOutputFormat` 调用），取数据和编码在内部线程上（`drainExportersInternal`）。视频编码器同理，另外只多一个 ESV 自己拥有的 GL 执行器。
+  - 结论：**“`cancel()` 返回”单独不够**。如果是出错引起的结束，`released` 已经是 true，`cancel()` 会立刻返回，而 `endInternal` 可能还在内部线程上跑。真正可靠的条件是**内部线程和播放线程都已经结束**（`nativeThreads` 里没有活着的线程）加上 **ESV 的执行器全部终止**。这两条现有的 `nativeReleaseConfirmed()` 里已经有，补释放必须同时要求它们，并且要求至少登记过一个原生线程（创建过编解码器却没有登记线程，视为状态不明，不补释放）。`cancel()` 已返回作为另一个必要条件保留。
+  - 不采用“只对从未登记进导出器的孤儿补释放”的退路：ESV 无法从外部判断某个编码器是否登记进了 Media3 的导出器列表；而“相关线程全部结束”这个条件对登记过和没登记过的都成立。
 - 改动范围：`TransformerNativeFactories.kt`（登记）、`TransformerSession.kt`（表、`finish()` 里的补释放）。两个调用方（编辑器 AVC/AAC 和 Direct VP8/Opus）共用这套机制，都会受益，也都要回归。`TransformerSessionExecution.kt`、存储层、预留和围栏的判定逻辑都不改。
 - 风险：
   - **并发**：如果 Media3 还有线程在用这个编码器，补释放会和它竞争。靠第 2 步的前置条件挡住；前置条件不满足就不补释放。这是本方案最需要审的一点。
@@ -198,11 +205,12 @@ ESV 这侧的不足：把“释放”完全托付给 Media3，对 Media3 丢下�
 1. **开头**：以容器的 CodecDelay 作为唯一的开头延迟依据；OpusHead 的 pre_skip 只做一致性校验。两者不一致（包括 CodecDelay 缺失而 pre_skip 非 0）时失败关闭，返回“不在兼容范围内”，不猜测。
 2. **末尾**：有效帧数以容器声明为准（最后一个音频块的时间加上它的帧数，减去 DiscardPadding；`TransformerAudioObservation` 里已经有这几个量）。送进 AAC 编码器的 PCM 截到这个帧数，多出来的不送。没有可靠的帧数声明时失败关闭。
 3. **改动位置**：`TransformerOpusPcm.kt`、`TransformerSourceObserver.kt` 的 PCM 适配和编码器输入计数、`OwnedDirectTranscodeAttempt.requireVerifiedDirectOpusMapping`（892 行起，现在对未证实的映射一律拒绝，要改成按上面的规则接受已证实的那一种）。`headMapping` 的枚举要新增“按 CodecDelay 去头”的已证实取值，原有的“未证实”取值继续拒绝。
-4. **不变的东西**：正式版 `conversionExecutionEnabled` 继续为 false；不在编码端另外补偿 AAC 自身的起始延迟（那是下一个独立问题，本提交只保证送进编码器的 PCM 与源逐帧对齐）；不新增依赖、权限、存储或日志字段。
-5. **测试**：
+4. **已知限制（经理批复第 5 项）**：CodecDelay 缺失且 OpusHead 的 pre_skip 为 0 的文件（平台 MediaMuxer 生成的就是这样）会被当作延迟为 0 接受。这类文件的音频实际会晚约 6.5 ms（312 帧），但文件本身没有任何声明，我们检测不出来。**不为它猜延迟**；这一条要写进验收记录。
+5. **不变的东西**：正式版 `conversionExecutionEnabled` 继续为 false；不在编码端另外补偿 AAC 自身的起始延迟（那是下一个独立问题，本提交只保证送进编码器的 PCM 与源逐帧对齐）；不新增依赖、权限、存储或日志字段。
+6. **测试**：
    - JVM 单测：CodecDelay 与 pre_skip 一致 / 不一致 / 缺失；末尾截断的帧数边界（恰好、多一帧、少一帧、没有声明）；单声道和立体声。
    - 设备（并入第 4 节的窗口，放在第 3 项之后）：带 CodecDelay 的合成扫频样本走完整管线，核对送进编码器的帧数等于已知的 96000、相关偏移为 0。
-6. **顺序**：排在释放修复之后。释放没修好之前，任何一次失败都会把进程留在“需要恢复”状态，映射的设备验证做不干净。
+7. **顺序**：排在释放修复之后。释放没修好之前，任何一次失败都会把进程留在“需要恢复”状态，映射的设备验证做不干净。
 
 ## 6. 需要经理决定的事项
 
@@ -211,3 +219,12 @@ ESV 这侧的不足：把“释放”完全托付给 Media3，对 Media3 丢下�
 3. (c1) 调整失败原因的选择顺序是否批准（属于行为变更，影响错误提示）。
 4. (b) 的补释放前置条件是否足够，是否需要更保守（例如只对音频编码器补释放）。
 5. B2 提交 2 是否排在释放修复之后，并入同一个设备窗口验证。
+
+## 7. 经理批复（2026-11-10）
+
+1. 顺序按 (c2) → (b) → (c1) → (a)，每步一个提交，提交前先跑单元测试，新增失败为 0。
+2. (c2) 批准。只在调试版内存里，有上限；只记枚举、错误码名和毫秒数；不记 message、路径、地址或线程名字符串；正式版不产生；不被任何判断读取。
+3. (c1) 批准。用测试钉住三种情况：用户取消仍是 CANCELLED；截止时间仍是 DEADLINE_EXCEEDED；Media3 先报错、拆除阶段后中断时保留 Media3 的错误。不允许出现“原来显示失败、现在显示成功”的路径。
+4. (b) 批准，附加：补上 `cancel()` 的字节码依据（见 3(b)）；单测“cancel 没返回时绝不补释放”；包装的 released 标志改成原子的只允许一次；补释放结果记一条调试事件（尝试几个、成功几个）。不限制成只对音频编码器。
+5. B2 提交 2 排在释放修复之后，并入同一个设备窗口；补充已知限制（见第 5 节第 4 条）。
+6. 设备窗口前先做完不需要设备的部分：四步的代码和单测，以及合成样本被预检拒绝的原因分析。
