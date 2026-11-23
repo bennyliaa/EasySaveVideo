@@ -189,13 +189,75 @@ internal class TransformerSourceObserver(
     /** Only actual accepted AAC encoder input counts E; zero suffixes count A separately. */
     @Synchronized fun audioEncoder(codec: Codec): Codec {
         active(); if (audio == null || opusSource == null || encoderAudioBound) reject(); encoderAudioBound = true
+        val codecName: String? = accepted { codec.name }
         return object : Codec by codec {
             private var formatChecked = false
+            private var eosDrainRemaining = 0
+            private var eosDrainQueuedFrames = 0L
+            private var eosDrainBuffersQueued = 0
+            private var delegateEosQueued = false
+            private val drainScratch = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_DISABLED)
+
+            private fun queueDrainZeros(carrier: ByteBuffer, frameBytes: Int, framesToQueue: Int) {
+                val chunkBytes = framesToQueue * frameBytes
+                drainScratch.clear()
+                drainScratch.data = carrier
+                carrier.clear()
+                repeat(chunkBytes) { carrier.put(0.toByte()) }
+                carrier.flip()
+                drainScratch.timeUs = opusTimeUs(encoderFrames + eosDrainQueuedFrames)
+                try { accepted { codec.queueInputBuffer(drainScratch) } }
+                finally { drainScratch.data = null }
+            }
+
             override fun getInputFormat(): Format = synchronized(this@TransformerSourceObserver) {
                 active(); val format = accepted { codec.inputFormat }
                 val config = accepted { codec.configurationFormat }
                 checkEncoderInputPcm(format, config); formatChecked = true
                 format
+            }
+            override fun maybeDequeueInputBuffer(inputBuffer: DecoderInputBuffer): Boolean = synchronized(this@TransformerSourceObserver) {
+                active()
+                if (!encoderEos) return@synchronized accepted { codec.maybeDequeueInputBuffer(inputBuffer) }
+                if (delegateEosQueued) return@synchronized false
+                while (!delegateEosQueued) {
+                    drainScratch.clear()
+                    drainScratch.data = null
+                    val dequeued = try { accepted { codec.maybeDequeueInputBuffer(drainScratch) } }
+                    catch (failure: Throwable) { drainScratch.data = null; throw failure }
+                    if (!dequeued) {
+                        drainScratch.data = null
+                        return@synchronized false
+                    }
+                    val carrier = drainScratch.data
+                    if (++eosDrainBuffersQueued > TransformerAacEncoderFlushPolicy.MAX_EOS_DRAIN_STEPS) {
+                        drainScratch.data = null
+                        reject()
+                    }
+                    if (eosDrainRemaining > 0) {
+                        val frameBytes = 2 * audio.channels
+                        if (carrier == null || carrier.capacity() < frameBytes) {
+                            drainScratch.data = null
+                            reject()
+                        }
+                        val chunkFrames = minOf(eosDrainRemaining, carrier.capacity() / frameBytes)
+                        queueDrainZeros(carrier, frameBytes, chunkFrames)
+                        eosDrainRemaining -= chunkFrames
+                        eosDrainQueuedFrames += chunkFrames.toLong()
+                    } else {
+                        drainScratch.clear()
+                        drainScratch.data = carrier
+                        carrier?.clear()
+                        carrier?.flip()
+                        drainScratch.timeUs = opusTimeUs(encoderFrames + eosDrainQueuedFrames)
+                        drainScratch.addFlag(C.BUFFER_FLAG_END_OF_STREAM)
+                        try { accepted { codec.queueInputBuffer(drainScratch) } }
+                        finally { drainScratch.data = null }
+                        delegateEosQueued = true
+                        audioEncoderTerminal.acceptedInput(true)
+                    }
+                }
+                false
             }
             override fun queueInputBuffer(inputBuffer: DecoderInputBuffer) = synchronized(this@TransformerSourceObserver) {
                 active(); if (!formatChecked || encoderEos) reject()
@@ -206,6 +268,27 @@ internal class TransformerSourceObserver(
                 var silence = 0L
                 if (snapshot.eos) {
                     if (!source.sourceEnded || sourceFramesInFlight != 0L) reject()
+                    val drainFrames = TransformerAacEncoderFlushPolicy.eosDrainFrames(
+                        codecName, OPUS_RATE, audio.channels, encoderFrames)
+                    if (drainFrames == 0) {
+                        accepted { codec.queueInputBuffer(inputBuffer) }
+                        encoderEos = true
+                        delegateEosQueued = true
+                        audioEncoderTerminal.acceptedInput(true)
+                    } else {
+                        val frameBytes = 2 * audio.channels
+                        val carrier = inputBuffer.data ?: reject()
+                        val maxChunkFrames = carrier.capacity() / frameBytes
+                        if (maxChunkFrames <= 0 || ++eosDrainBuffersQueued > TransformerAacEncoderFlushPolicy.MAX_EOS_DRAIN_STEPS) reject()
+                        val chunkFrames = minOf(drainFrames, maxChunkFrames)
+                        queueDrainZeros(carrier, frameBytes, chunkFrames)
+                        inputBuffer.data = null
+                        encoderEos = true
+                        eosDrainRemaining = drainFrames - chunkFrames
+                        eosDrainQueuedFrames = chunkFrames.toLong()
+                        delegateEosQueued = false
+                    }
+                    return@synchronized
                 } else {
                     // The pinned AudioSampleExporter uses this exact zero-based floor clock.
                     if (snapshot.pts != opusTimeUs(encoderFrames)) reject()
@@ -223,12 +306,14 @@ internal class TransformerSourceObserver(
                 accepted { codec.queueInputBuffer(inputBuffer) }
                 encoderFrames += snapshot.frames
                 appendedSilenceFrames += silence
-                if (snapshot.eos) encoderEos = true
-                audioEncoderTerminal.acceptedInput(snapshot.eos)
+                audioEncoderTerminal.acceptedInput(false)
             }
             override fun isEnded(): Boolean = synchronized(this@TransformerSourceObserver) {
                 active(); val ended = accepted { codec.isEnded }
-                if (ended) audioEncoderTerminal.outputEnded()
+                if (ended) {
+                    if (!delegateEosQueued || eosDrainRemaining != 0) reject()
+                    audioEncoderTerminal.outputEnded()
+                }
                 ended
             }
         }

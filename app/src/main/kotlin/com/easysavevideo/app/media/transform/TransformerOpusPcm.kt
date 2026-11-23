@@ -123,3 +123,26 @@ internal class TransformerPcmTail(private val frameBytes: Int) {
     }
     fun clear() { bytes.fill(0); head = 0; frames = 0 }
 }
+
+/**
+ * Empirically verified on Android 12 API 31 (c2.android.aac.encoder): C2SoftAacEnc does not flush its
+ * 1,600-sample encoder delay plus partial tail frame at EOS. Feeding bounded zero PCM here drains all
+ * logical user samples without relaxing verifier boundaries or inflating logical E.
+ */
+internal object TransformerAacEncoderFlushPolicy {
+    const val C2_ANDROID_AAC_ENCODER = "c2.android.aac.encoder"
+    const val AAC_LC_DELAY_FRAMES = 1_600
+    const val AAC_LC_FRAME_SAMPLES = 1_024
+    const val C2_EOS_DRAIN_FRAMES = AAC_LC_DELAY_FRAMES + AAC_LC_FRAME_SAMPLES
+    const val MAX_EOS_DRAIN_STEPS = 64
+
+    fun eosDrainFrames(
+        codecName: String?,
+        sampleRate: Int,
+        channels: Int,
+        logicalEncoderFrames: Long,
+    ): Int =
+        if (codecName == C2_ANDROID_AAC_ENCODER && sampleRate == OPUS_RATE &&
+            channels in 1..2 && logicalEncoderFrames > 0L
+        ) C2_EOS_DRAIN_FRAMES else 0
+}

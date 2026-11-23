@@ -986,6 +986,7 @@ class MainActivity : ComponentActivity() {
                             saves.destinations?.asking != true && saves.destinations?.admitting != true && saves.destinations?.notice == null &&
                             saves.segmentRecording?.previewActive != true && previewReceipt == null && libraryPreviewReference == null
                     }
+                    if (BuildConfig.DEBUG) com.easysavevideo.app.ui.CommonsStageDiagnosticsLifecycle(discovery)
                     DiscoveryScreen(discovery, settings.discovery, isForeground,
                     evaluationControls = { com.easysavevideo.app.ui.DeveloperToolsEntry {
                         com.easysavevideo.app.ui.SaveEvaluationPanel(saveEvaluation, discovery.state.demo,

@@ -12,14 +12,19 @@ import com.easysavevideo.app.discovery.CommonsStageDiagnosticsPresentation
 import com.easysavevideo.app.theme.EsvButton
 import com.easysavevideo.app.theme.EsvText
 
+/** Discover-route lifetime guard: seals diagnostics when leaving Discover, never on dialog close. */
+@Composable internal fun CommonsStageDiagnosticsLifecycle(controller: AndroidDiscoveryController) {
+    if (!BuildConfig.DEBUG) return
+    val currentRevision by rememberUpdatedState(controller.commonsStageDiagnosticsPreview.revision)
+    DisposableEffect(controller) {
+        onDispose { controller.stopCommonsStageDiagnostics(currentRevision) }
+    }
+}
+
 /** Debug source-set entry only. Every action reads or updates bounded local diagnostics, never a search. */
 @Composable internal fun CommonsStageDiagnosticsPanel(controller: AndroidDiscoveryController) {
     if (!BuildConfig.DEBUG) return
     val preview = controller.commonsStageDiagnosticsPreview
-    val currentRevision by rememberUpdatedState(preview.revision)
-    DisposableEffect(controller) {
-        onDispose { controller.stopCommonsStageDiagnostics(currentRevision) }
-    }
     val state = controller.state
     val lifecycle = controller.cardNavigationLifecycle
     val snapshot = preview.diagnostics ?: return

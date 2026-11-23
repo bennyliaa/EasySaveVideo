@@ -45,7 +45,8 @@ class DiagnosticSnapshotReaderTest {
         val valid = record()
         val bait = "Cookie=SYNTHETIC_COOKIE token=SYNTHETIC_TOKEN https://example.invalid/PRIVATE_TITLE"
         log(directory).writeText(valid)
-        for (name in listOf("0$TODAY.log", "$TODAY.LOG", "$TODAY.log.bak", "$TODAY.1.log", "２０000.log", "browser_session_v1.bin")) {
+        // Use TODAY - 1 (a valid active day) so uppercase .LOG does not clobber $TODAY.log on case-insensitive filesystems.
+        for (name in listOf("0$TODAY.log", "${TODAY - 1}.LOG", "$TODAY.log.bak", "$TODAY.1.log", "２０000.log", "browser_session_v1.bin")) {
             File(directory, name).writeText(bait)
         }
         val private = File(directory, "vault").apply { mkdirs() }

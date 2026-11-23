@@ -128,4 +128,44 @@ class TransformerOpusMappingPolicyTest {
                 assertThrows(TransformerFailure::class.java) { opusExactFrames(1L) }.code)
         }
     }
+
+    @Test fun aacEncoderFlushPolicyOnlyAdmitsC2AndroidAacEncoderWithPositive48kAudio() {
+        assertEquals(2_624, TransformerAacEncoderFlushPolicy.C2_EOS_DRAIN_FRAMES)
+        for (channels in listOf(1, 2)) {
+            assertEquals(
+                2_624,
+                TransformerAacEncoderFlushPolicy.eosDrainFrames(
+                    TransformerAacEncoderFlushPolicy.C2_ANDROID_AAC_ENCODER,
+                    48_000,
+                    channels,
+                    96_000L,
+                ),
+            )
+        }
+        assertEquals(0, TransformerAacEncoderFlushPolicy.eosDrainFrames("OMX.google.aac.encoder", 48_000, 2, 96_000L))
+        assertEquals(0, TransformerAacEncoderFlushPolicy.eosDrainFrames("synthetic", 48_000, 2, 96_000L))
+        assertEquals(0, TransformerAacEncoderFlushPolicy.eosDrainFrames(null, 48_000, 2, 96_000L))
+        assertEquals(0, TransformerAacEncoderFlushPolicy.eosDrainFrames(TransformerAacEncoderFlushPolicy.C2_ANDROID_AAC_ENCODER, 44_100, 2, 96_000L))
+        assertEquals(0, TransformerAacEncoderFlushPolicy.eosDrainFrames(TransformerAacEncoderFlushPolicy.C2_ANDROID_AAC_ENCODER, 48_000, 3, 96_000L))
+        assertEquals(0, TransformerAacEncoderFlushPolicy.eosDrainFrames(TransformerAacEncoderFlushPolicy.C2_ANDROID_AAC_ENCODER, 48_000, 0, 96_000L))
+        assertEquals(0, TransformerAacEncoderFlushPolicy.eosDrainFrames(TransformerAacEncoderFlushPolicy.C2_ANDROID_AAC_ENCODER, 48_000, 2, 0L))
+    }
+
+    @Test fun aacEncoderFlushBudgetGuaranteesZeroAudioLossWithinBoundaryAcrossAllFrameResidues() {
+        val frameSamples = TransformerAacEncoderFlushPolicy.AAC_LC_FRAME_SAMPLES.toLong()
+        val delay = TransformerAacEncoderFlushPolicy.AAC_LC_DELAY_FRAMES.toLong()
+        val drain = TransformerAacEncoderFlushPolicy.C2_EOS_DRAIN_FRAMES.toLong()
+        val sampleCounts = (0 until frameSamples.toInt()).map { 96_000L + it } + listOf(1L, MAX_OPUS_PCM_FRAMES)
+        for (e in sampleCounts) {
+            val totalFed = e + drain
+            val floorPackets = totalFed / frameSamples
+            val ceilPackets = (totalFed + frameSamples - 1L) / frameSamples
+            for (packets in setOf(ceilPackets - 1L, floorPackets, ceilPackets)) {
+                val presented = packets * frameSamples - delay
+                assertTrue("e=$e packets=$packets presented=$presented", presented >= e)
+                assertTrue("e=$e packets=$packets diff=${presented - e}", kotlin.math.abs(presented - e) <= 2_048L)
+                assertTrue("e=$e packets=$packets max=$presented", presented in 1L..86_402_048L)
+            }
+        }
+    }
 }

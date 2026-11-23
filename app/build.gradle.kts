@@ -378,7 +378,7 @@ tasks.register("runtimeInventory") {
 
 // Exact runtime bytes must remain in the reviewed set. A new candidate cannot silently
 // enter an implementation merely because dependency resolution succeeded.
-val verifyRuntimeAdmission by tasks.registering {
+val verifyRuntimeAdmission = tasks.register("verifyRuntimeAdmission") {
     doLast {
         val admitted = rootProject.file("third_party/admitted-runtime.tsv").readLines()
             .filter { it.isNotBlank() && !it.startsWith("#") }.toSet()

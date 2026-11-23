@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.Bundle
 import com.easysavevideo.app.BuildConfig
 import com.easysavevideo.app.media.transform.TransformerOpusHeadMapping
+import com.easysavevideo.app.media.verification.AndroidAvcAacOutputInspection
+import com.easysavevideo.app.media.verification.AvcAacVerificationFailure
 import com.easysavevideo.app.save.AndroidDirectExecutionBridge
 import com.easysavevideo.app.save.AndroidLocalMp4Verifier
 import com.easysavevideo.app.save.storage.AndroidSaveStorage
@@ -133,8 +135,51 @@ internal object OpusTechnicalValidation {
                     return TransferResult(artifact.artifactId, bytes.size.toLong(), "application/octet-stream", bytes.size.toLong())
                 }
             }
+            val verifyTrace = JSONObject()
+            fun traceFrames(failure: Throwable) = JSONArray(
+                failure.stackTrace.take(6).map { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" },
+            )
+            val baseVerifier = AndroidLocalMp4Verifier(storage::verificationFile, 30_000L, components.normalizedOwner, null) { read, resources, expected, checkpoint ->
+                verifyTrace.put("native_body_entered", true)
+                    .put("expected_duration_us", expected.durationUs)
+                    .put("expected_video_frames", expected.videoFrameCount)
+                    .put("expected_encoder_pcm_frames", expected.independentAudio?.encoderFrames ?: -1L)
+                try {
+                    AndroidAvcAacOutputInspection.inspect(read, resources, expected, checkpoint).also { obs ->
+                        verifyTrace.put("obs_duration_us", obs.durationUs)
+                            .put("obs_video_samples", obs.videoSamples)
+                            .put("obs_audio_samples", obs.audioSamples)
+                            .put("obs_decoded_video", obs.decodedVideoFrames)
+                            .put("obs_decoded_audio", obs.decodedAudioFrames)
+                            .put("obs_max_video_dev_us", obs.maximumFixedVideoDeviationUs)
+                            .put("obs_presented_audio", obs.presentedAudio?.let { audio ->
+                                JSONObject().put("start_us", audio.startUs).put("end_us", audio.endUs).put("frames", audio.frames)
+                            } ?: JSONObject.NULL)
+                    }
+                } catch (failure: Throwable) {
+                    verifyTrace.put("native_error", (failure as? AvcAacVerificationFailure)?.code?.name ?: failure.javaClass.simpleName)
+                        .put("native_failed_frames", traceFrames(failure))
+                    throw failure
+                }
+            }
+            fun tracedVerify(action: () -> VerificationEvidence): VerificationEvidence {
+                verifyTrace.put("verifier_called", true)
+                return try { action() } catch (failure: Throwable) {
+                    verifyTrace.put("verifier_error_class", failure.javaClass.simpleName)
+                        .put("verifier_save_error", (failure as? SaveFailure)?.code?.name ?: "NONE")
+                        .put("verifier_failed_frames", traceFrames(failure))
+                    throw failure
+                }
+            }
+            val verifier = object : ArtifactVerifier {
+                override fun requiresProcessRecovery(): Boolean = baseVerifier.requiresProcessRecovery()
+                override fun verify(artifact: StagingArtifact, transfer: TransferResult, context: OperationContext): VerificationEvidence =
+                    tracedVerify { baseVerifier.verify(artifact, transfer, context) }
+                override fun verify(artifact: StagingArtifact, output: ArtifactOutputDescriptor, context: OperationContext): VerificationEvidence =
+                    tracedVerify { baseVerifier.verify(artifact, output, context) }
+            }
             val coordinator = SaveCoordinator(storage, transfer,
-                AndroidLocalMp4Verifier(storage::verificationFile, 30_000L, components.normalizedOwner),
+                verifier,
                 storage, clock, limits,
                 admission = admission,
                 controlledDirect = ControlledDirectPipeline(gate, components.storage, conversionExecutionEnabled = true)).also { retainedCoordinator = it }
@@ -152,14 +197,30 @@ internal object OpusTechnicalValidation {
             check(submission is SaveSubmission.Accepted)
             row.put("harness_step", "EXECUTE"); probe.step = "EXECUTE"
             result = coordinator.execute(taskId, acquired)
+            row.put("verify_trace", verifyTrace)
             row.put("harness_step", "RESULT"); probe.step = "RESULT"
             row.put("release_conditions_after_execute", ReleaseProbe.releaseConditions(storage))
             val actual = result ?: error("MISSING_SAVE_RESULT")
             row.put("terminal_state", actual.task.state.name).put("terminal_error", actual.error?.name ?: "NONE")
             val hasConversionProof = actual.directConversion != null
+            val visibleMedia = storage.visibleMedia(100)
             val noPublication = actual.directNormalization == null && actual.verification == null && actual.receipt == null && storage.visibleMedia(100).isEmpty()
-            row.put("has_conversion_proof", hasConversionProof).put("no_publication", noPublication)
-            check(noPublication)
+            row.put("has_conversion_proof", hasConversionProof)
+                .put("no_publication", noPublication)
+                .put("isolated_visible_media_count", visibleMedia.size)
+            if (actual.task.state == TaskState.SUCCEEDED) {
+                val proof = actual.verification?.directConversionProof
+                val verifiedAudio = proof?.audio
+                check(actual.error == null && hasConversionProof && verifiedAudio != null &&
+                    actual.receipt != null && visibleMedia.size == 1)
+                row.put("verified_converted", true)
+                    .put("verified_video_frames", proof.decodedVideoFrameCount)
+                    .put("verified_audio_frames", verifiedAudio.effectiveDecodedPcmFrameCount)
+                    .put("verified_audio_start_us", verifiedAudio.outputStartUs)
+                    .put("verified_audio_end_us", verifiedAudio.outputEndUs)
+            } else {
+                check(noPublication)
+            }
         } catch (failure: Throwable) {
             row.put("primary_failure", failure.javaClass.simpleName)
             row.put("primary_failure_frames", ReleaseProbe.frames(failure))
@@ -186,26 +247,34 @@ internal object OpusTechnicalValidation {
                     }
                 }
                 val hasConversionProof = row.optBoolean("has_conversion_proof")
+                val hasRequiredStages = snapshot.stages.containsAll(listOf(
+                    OwnedDirectTechnicalDiagnostics.Stage.PREFLIGHT_STARTED,
+                    OwnedDirectTechnicalDiagnostics.Stage.CANDIDATE_ADMITTED,
+                    OwnedDirectTechnicalDiagnostics.Stage.SOURCE_EOS_OBSERVED,
+                    OwnedDirectTechnicalDiagnostics.Stage.RESOURCES_RELEASED,
+                    OwnedDirectTechnicalDiagnostics.Stage.SEALED,
+                )) &&
+                    snapshot.observation?.audio?.sourcePcmFrames == fixture.getLong("known_source_frames") &&
+                    snapshot.observation?.audio?.headMapping == TransformerOpusHeadMapping.VERIFIED_CODEC_DELAY_ONCE_ZERO_PCM_ORIGIN
                 val preflightRejected = !hasConversionProof &&
                     snapshot.stages == listOf(OwnedDirectTechnicalDiagnostics.Stage.PREFLIGHT_STARTED, OwnedDirectTechnicalDiagnostics.Stage.CANDIDATE_ADMITTED) &&
                     snapshot.events.none { it.event == OwnedDirectTechnicalDiagnostics.Event.CODEC_CREATED }
-                val verifiedConversionStoppedAtAac = hasConversionProof &&
-                    snapshot.stages.containsAll(listOf(
-                        OwnedDirectTechnicalDiagnostics.Stage.PREFLIGHT_STARTED,
-                        OwnedDirectTechnicalDiagnostics.Stage.CANDIDATE_ADMITTED,
-                        OwnedDirectTechnicalDiagnostics.Stage.SOURCE_EOS_OBSERVED,
-                        OwnedDirectTechnicalDiagnostics.Stage.RESOURCES_RELEASED,
-                        OwnedDirectTechnicalDiagnostics.Stage.SEALED,
-                    )) &&
-                    snapshot.observation?.audio?.sourcePcmFrames == fixture.getLong("known_source_frames") &&
-                    snapshot.observation?.audio?.headMapping == TransformerOpusHeadMapping.VERIFIED_CODEC_DELAY_ONCE_ZERO_PCM_ORIGIN
+                val verifiedConversionStoppedAtAac = hasConversionProof && hasRequiredStages &&
+                    result?.error == SaveError.UNSUPPORTED_MEDIA && row.optBoolean("no_publication")
+                val succeededResult = result
+                val verifiedConversionCompleted = succeededResult != null &&
+                    succeededResult.task.state == TaskState.SUCCEEDED &&
+                    succeededResult.error == null && hasConversionProof && row.optBoolean("verified_converted") &&
+                    row.optInt("isolated_visible_media_count") == 1 && hasRequiredStages
                 val expected = if (fixture.getBoolean("candidate_expected")) {
-                    preflightRejected || verifiedConversionStoppedAtAac
+                    verifiedConversionCompleted ||
+                        ((preflightRejected || verifiedConversionStoppedAtAac) &&
+                            result?.error == SaveError.UNSUPPORTED_MEDIA && row.optBoolean("no_publication"))
                 } else {
-                    snapshot.stages == listOf(OwnedDirectTechnicalDiagnostics.Stage.PREFLIGHT_STARTED) && !hasConversionProof
+                    snapshot.stages == listOf(OwnedDirectTechnicalDiagnostics.Stage.PREFLIGHT_STARTED) &&
+                        !hasConversionProof && result?.error == SaveError.UNSUPPORTED_MEDIA && row.optBoolean("no_publication")
                 }
-                row.put("expected_technical_result", expected && result?.error == SaveError.UNSUPPORTED_MEDIA &&
-                    row.optBoolean("no_publication"))
+                row.put("expected_technical_result", expected)
             }
             } catch (diagnostic: Throwable) {
                 row.put("diagnostic_failure", diagnostic.javaClass.simpleName).put("expected_technical_result", false)
@@ -309,6 +378,28 @@ internal object OpusTechnicalValidation {
             result.put("pipeline_prepared", preparedMeta)
             val pipelineRoot = File(caseRoot, "pipeline").also { check(it.mkdir()) }
             result.put("pipeline", runCase(IsolatedOpusContext(instrumentation.targetContext, pipelineRoot), fixture, pipelineBytes))
+            if (unclosedCase == null) {
+                val (aacOnlyFile, aacGenMeta) = OpusPlatformMeasurement.generateAacOnlyMp4(caseRoot, meta.getInt("duration_s"))
+                try {
+                    result.put("aac_mediamuxer", JSONObject()
+                        .put("generated", aacGenMeta)
+                        .put("measurement", OpusPlatformMeasurement.measureAacMp4(aacOnlyFile, fed.toLong())))
+                } finally { aacOnlyFile.delete() }
+                val inWebm = File(caseRoot, "aac_transformer_in.webm").apply { writeBytes(pipelineBytes) }
+                val outMp4 = File(caseRoot, "aac_transformer_out.mp4")
+                try {
+                    val tx = OpusPlatformMeasurement.transcodeWebmToAacMp4(instrumentation.targetContext, inWebm, outMp4)
+                    val txObj = JSONObject().put("transformer", tx)
+                    if (tx.optBoolean("completed") && outMp4.isFile) {
+                        txObj.put("measurement", OpusPlatformMeasurement.measureAacMp4(
+                            outMp4, fed.toLong(), meta.getInt("width"), meta.getInt("height"), meta.getInt("fps")))
+                    }
+                    result.put("aac_transformer", txObj)
+                } finally {
+                    inWebm.delete()
+                    outMp4.delete()
+                }
+            }
         } catch (failure: Throwable) {
             result.put("failure", failure.javaClass.simpleName)
             result.put("failure_frames", ReleaseProbe.frames(failure))

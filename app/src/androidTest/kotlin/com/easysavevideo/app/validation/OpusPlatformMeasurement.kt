@@ -1,21 +1,59 @@
 package com.easysavevideo.app.validation
 
+import android.content.Context
+import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.net.Uri
+import android.os.Handler
+import android.os.HandlerThread
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Metadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.container.OpusUtil
+import androidx.media3.muxer.BufferInfo
+import androidx.media3.muxer.Mp4Muxer
+import androidx.media3.muxer.Muxer
+import androidx.media3.muxer.SeekableMuxerOutput
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.EncoderSelector
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.TransformationRequest
+import androidx.media3.transformer.Transformer
+import com.easysavevideo.app.media.verification.AndroidAvcAacOutputInspection
+import com.easysavevideo.app.media.verification.AvcAacAudioDecodeLedger
+import com.easysavevideo.app.media.verification.AvcAacAudioProfile
+import com.easysavevideo.app.media.verification.AvcAacEncodedSample
+import com.easysavevideo.app.media.verification.AvcAacIndependentAudioExpectation
+import com.easysavevideo.app.media.verification.AvcAacMp4Probe
+import com.easysavevideo.app.media.verification.AvcAacNativeAudioMapping
+import com.easysavevideo.app.media.verification.AvcAacNativeResources
+import com.easysavevideo.app.media.verification.AvcAacOutputExpectation
+import com.easysavevideo.app.media.verification.AvcAacSampleLedger
+import com.easysavevideo.app.media.verification.AvcAacVerificationFailure
+import com.easysavevideo.app.media.verification.BorrowedAvcAacRead
+import com.easysavevideo.app.media.verification.requireIndependentAacMatches
+import com.google.common.collect.ImmutableList
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -614,14 +652,22 @@ internal object OpusPlatformMeasurement {
         }
     }
 
-    private fun encodeAudio(channels: Int, rate: Int, pcmFrames: Int, meta: JSONObject):
-        Pair<MediaFormat, List<Pair<MediaCodec.BufferInfo, ByteArray>>> {
-        val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, rate, channels).apply {
-            setInteger(MediaFormat.KEY_BIT_RATE, 96_000)
+    private fun encodeAudio(
+        channels: Int,
+        rate: Int,
+        pcmFrames: Int,
+        meta: JSONObject,
+        mime: String = MediaFormat.MIMETYPE_AUDIO_OPUS,
+        bitrate: Int = 96_000,
+        chunk: Int = 960,
+        aacProfile: Int? = null,
+    ): Pair<MediaFormat, List<Pair<MediaCodec.BufferInfo, ByteArray>>> {
+        val format = MediaFormat.createAudioFormat(mime, rate, channels).apply {
+            setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+            aacProfile?.let { setInteger(MediaFormat.KEY_AAC_PROFILE, it) }
         }
-        val name = MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(format) ?: error("NO_OPUS_ENCODER")
+        val name = MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(format) ?: error("NO_ENCODER_$mime")
         meta.put("audio_encoder", name)
-        val chunk = 960 // 20 ms
         return encode(name, format) { codec, index, step ->
             val start = step * chunk
             if (start >= pcmFrames) return@encode null
@@ -687,5 +733,631 @@ internal object OpusPlatformMeasurement {
             codec.release()
         }
         return (outputFormat ?: error("NO_OUTPUT_FORMAT")) to out
+    }
+
+    /** Standalone AAC-LC chirp MP4 generated with platform encoder + MediaMuxer (observation only). */
+    fun generateAacOnlyMp4(dir: File, seconds: Int = 2): Pair<File, JSONObject> {
+        val rate = 48_000; val channels = 2; val pcmFrames = seconds * rate
+        val meta = JSONObject().put("audio_codec", MediaFormat.MIMETYPE_AUDIO_AAC)
+            .put("audio_bitrate", 192_000).put("channels", channels)
+            .put("sample_rate", rate).put("fed_pcm_frames", pcmFrames)
+        val audio = encodeAudio(
+            channels = channels,
+            rate = rate,
+            pcmFrames = pcmFrames,
+            meta = meta,
+            mime = MediaFormat.MIMETYPE_AUDIO_AAC,
+            bitrate = 192_000,
+            chunk = 1024,
+            aacProfile = MediaCodecInfo.CodecProfileLevel.AACObjectLC,
+        )
+        val file = File(dir, "aac_chirp_${seconds}s.mp4")
+        val muxer = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        try {
+            val track = muxer.addTrack(audio.first)
+            muxer.start()
+            for ((info, payload) in audio.second) {
+                muxer.writeSampleData(track, ByteBuffer.wrap(payload), info)
+            }
+            muxer.stop()
+        } finally {
+            muxer.release()
+        }
+        meta.put("bytes", file.length())
+        return file to meta
+    }
+
+    /** Exact production-config Media3 Transformer + Mp4Muxer transcode of owned WebM -> AVC+AAC MP4. */
+    @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+    fun transcodeWebmToAacMp4(context: Context, webmFile: File, outFile: File): JSONObject {
+        val thread = HandlerThread("opus-meas-transformer").apply { start() }
+        val handler = Handler(thread.looper)
+        val done = CountDownLatch(1)
+        val outcome = AtomicReference<JSONObject>()
+        val muxerFactory = object : Muxer.Factory {
+            override fun getSupportedSampleMimeTypes(trackType: Int): ImmutableList<String> = when (trackType) {
+                C.TRACK_TYPE_VIDEO -> ImmutableList.of(MimeTypes.VIDEO_H264)
+                C.TRACK_TYPE_AUDIO -> ImmutableList.of(MimeTypes.AUDIO_AAC)
+                else -> ImmutableList.of()
+            }
+            override fun supportsWritingNegativeTimestampsInEditList(): Boolean = true
+            override fun create(path: String): Muxer {
+                val target = ChannelSeekableOutput(File(path))
+                val mp4 = Mp4Muxer.Builder(target).setSampleBatchingEnabled(false)
+                    .setAttemptStreamableOutputEnabled(false).build()
+                return object : Muxer {
+                    override fun addTrack(format: Format): Int = mp4.addTrack(format)
+                    override fun writeSampleData(trackId: Int, byteBuffer: ByteBuffer, bufferInfo: BufferInfo) =
+                        mp4.writeSampleData(trackId, byteBuffer, bufferInfo)
+                    override fun addMetadataEntry(metadataEntry: Metadata.Entry) = Unit
+                    override fun close() {
+                        try { mp4.close() } finally { target.close() }
+                    }
+                }
+            }
+        }
+        var transformer: Transformer? = null
+        try {
+            handler.post {
+                try {
+                    val instance = Transformer.Builder(context.applicationContext)
+                        .setLooper(thread.looper)
+                        .setMuxerFactory(muxerFactory)
+                        .setVideoMimeType(MimeTypes.VIDEO_H264)
+                        .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                        .setPortraitEncodingEnabled(true)
+                        .setUsePlatformDiagnostics(false)
+                        .experimentalSetTrimOptimizationEnabled(false)
+                        .experimentalSetMp4EditListTrimEnabled(false)
+                        .experimentalSetMaxFramesInEncoder(5)
+                        .addListener(object : Transformer.Listener {
+                            override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                                outcome.compareAndSet(null, JSONObject()
+                                    .put("completed", true)
+                                    .put("bytes", outFile.length())
+                                    .put("video_encoder", exportResult.videoEncoderName ?: "NONE")
+                                    .put("audio_encoder", exportResult.audioEncoderName ?: "NONE")
+                                    .put("duration_ms", exportResult.durationMs))
+                                done.countDown()
+                            }
+                            override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                                outcome.compareAndSet(null, JSONObject()
+                                    .put("completed", false)
+                                    .put("error_code", exportException.errorCode))
+                                done.countDown()
+                            }
+                            override fun onFallbackApplied(
+                                composition: Composition,
+                                originalTransformationRequest: TransformationRequest,
+                                fallbackTransformationRequest: TransformationRequest,
+                            ) {
+                                outcome.compareAndSet(null, JSONObject()
+                                    .put("completed", false)
+                                    .put("fallback_applied", true))
+                                done.countDown()
+                            }
+                        })
+                        .build()
+                    transformer = instance
+                    val item = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(webmFile))).build()
+                    val sequence = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO))
+                        .addItem(item).build()
+                    val composition = Composition.Builder(sequence).setTransmuxVideo(false).setTransmuxAudio(false).build()
+                    instance.start(composition, outFile.path)
+                } catch (failure: Throwable) {
+                    outcome.compareAndSet(null, JSONObject()
+                        .put("completed", false)
+                        .put("start_failure", failure.javaClass.simpleName))
+                    done.countDown()
+                }
+            }
+            if (!done.await(60, TimeUnit.SECONDS)) {
+                val cancelled = CountDownLatch(1)
+                handler.post {
+                    try { transformer?.cancel() } catch (_: Throwable) { }
+                    cancelled.countDown()
+                }
+                cancelled.await(5, TimeUnit.SECONDS)
+                return JSONObject().put("completed", false).put("timed_out", true)
+            }
+            return outcome.get() ?: JSONObject().put("completed", false).put("missing_outcome", true)
+        } finally {
+            thread.quitSafely()
+            thread.join(2_000)
+        }
+    }
+
+    private fun rawAacDecodeFormat(source: MediaFormat): MediaFormat = MediaFormat.createAudioFormat(
+        MediaFormat.MIMETYPE_AUDIO_AAC,
+        source.getInteger(MediaFormat.KEY_SAMPLE_RATE),
+        source.getInteger(MediaFormat.KEY_CHANNEL_COUNT),
+    ).apply {
+        if (source.containsKey(MediaFormat.KEY_AAC_PROFILE)) {
+            setInteger(MediaFormat.KEY_AAC_PROFILE, source.getInteger(MediaFormat.KEY_AAC_PROFILE))
+        }
+        source.getByteBuffer("csd-0")?.duplicate()?.let { src ->
+            val copy = ByteBuffer.allocateDirect(src.remaining()).apply { put(src); flip() }
+            setByteBuffer("csd-0", copy)
+        }
+    }
+
+    private fun decodeAacStream(
+        mp4File: File,
+        audioIndex: Int,
+        decodeFormat: MediaFormat,
+        expectedFrames: Long,
+        captureFrames: Int,
+    ): JSONObject {
+        val extractor = MediaExtractor()
+        val capture = ShortArray(captureFrames)
+        try {
+            extractor.setDataSource(mp4File.path)
+            extractor.selectTrack(audioIndex)
+            val channels = decodeFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            val decoderName = MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(decodeFormat)
+            check(decoderName != null) { "NO_AAC_DECODER" }
+            val codec = MediaCodec.createByCodecName(decoderName)
+            var inputSamples = 0
+            val firstInputUs = JSONArray(); var lastInputUs = Long.MIN_VALUE
+            var outputFrames = 0L; var firstBlockFrames = -1L
+            val firstOutputUs = JSONArray(); var lastOutputUs = Long.MIN_VALUE
+            var lastOutputFrames = 0L; var pcmEncoding = 2
+            try {
+                codec.configure(decodeFormat, null, null, 0)
+                codec.start()
+                val info = MediaCodec.BufferInfo()
+                var inputDone = false; var outputDone = false
+                while (!outputDone) {
+                    if (!inputDone) {
+                        val idx = codec.dequeueInputBuffer(TIMEOUT_US)
+                        if (idx >= 0) {
+                            val buf = codec.getInputBuffer(idx)!!
+                            val size = extractor.readSampleData(buf, 0)
+                            if (size < 0) {
+                                codec.queueInputBuffer(idx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inputDone = true
+                            } else {
+                                val pts = extractor.sampleTime
+                                if (firstInputUs.length() < 3) firstInputUs.put(pts)
+                                lastInputUs = pts; inputSamples++
+                                codec.queueInputBuffer(idx, 0, size, pts, 0); extractor.advance()
+                            }
+                        }
+                    }
+                    val outIdx = codec.dequeueOutputBuffer(info, TIMEOUT_US)
+                    if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        val changed = codec.outputFormat
+                        if (changed.containsKey(MediaFormat.KEY_PCM_ENCODING)) pcmEncoding = changed.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                    } else if (outIdx >= 0) {
+                        if (info.size > 0) {
+                            val bytes = ByteArray(info.size)
+                            codec.getOutputBuffer(outIdx)!!.apply { position(info.offset); limit(info.offset + info.size) }.get(bytes)
+                            val frames = info.size.toLong() / (2L * channels)
+                            if (firstBlockFrames < 0) firstBlockFrames = frames
+                            val shorts = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                            for (k in 0 until frames.toInt()) {
+                                val at = outputFrames + k
+                                if (at < capture.size) capture[at.toInt()] = shorts.get(k * channels)
+                            }
+                            if (firstOutputUs.length() < 3) firstOutputUs.put(info.presentationTimeUs)
+                            lastOutputUs = info.presentationTimeUs; lastOutputFrames = frames
+                            outputFrames += frames
+                        }
+                        codec.releaseOutputBuffer(outIdx, false)
+                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
+                    }
+                }
+            } finally {
+                try { codec.stop() } catch (_: Throwable) { }
+                codec.release()
+            }
+            val measured = chirpOffset(capture, expectedFrames.toInt(), maxLag = 4_000)
+            val offsetFrames = measured.getInt("offset_frames")
+            return JSONObject().put("decoder", codecNameOrFallback(decoderName)).put("pcm_encoding", pcmEncoding)
+                .put("input_samples", inputSamples).put("first_3_input_us", firstInputUs).put("last_input_us", lastInputUs)
+                .put("output_frames", outputFrames).put("first_block_frames", firstBlockFrames)
+                .put("first_3_output_us", firstOutputUs).put("last_output_us", lastOutputUs)
+                .put("last_output_frames", lastOutputFrames).put("chirp", measured)
+                .put("tail_excess_frames", outputFrames - offsetFrames - expectedFrames)
+        } finally {
+            extractor.release()
+        }
+    }
+
+    private fun codecNameOrFallback(name: String?): String = name ?: "NONE"
+
+    /** Measure real MP4 container atoms + MediaExtractor + MediaCodec AAC decode + Verification ledger dry-run. */
+    fun measureAacMp4(
+        mp4File: File,
+        expectedFrames: Long,
+        expectedWidth: Int = 320,
+        expectedHeight: Int = 240,
+        expectedFps: Int = 30,
+        captureFrames: Int = 48_000,
+    ): JSONObject {
+        val out = JSONObject().put("bytes", mp4File.length())
+        val container = inspectMp4Container(mp4File)
+        out.put("container", container)
+        val extractor = MediaExtractor()
+        var hasVideo = false
+        var hasAudio = false
+        var audioIndex = -1
+        lateinit var audioFormat: MediaFormat
+        try {
+            extractor.setDataSource(mp4File.path)
+            val formats = (0 until extractor.trackCount).map { extractor.getTrackFormat(it) }
+            out.put("track_mimes", JSONArray(formats.map { it.getString(MediaFormat.KEY_MIME) }))
+            hasVideo = formats.any { it.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_VIDEO_AVC }
+            audioIndex = formats.indexOfFirst { it.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_AAC }
+            check(audioIndex >= 0) { "NO_AAC_TRACK" }
+            hasAudio = true
+            audioFormat = formats[audioIndex]
+            val rate = audioFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            val channels = audioFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            val csdHex = audioFormat.getByteBuffer("csd-0")?.duplicate()?.let { buf ->
+                ByteArray(buf.remaining()).also(buf::get).joinToString("") { "%02x".format(it.toInt() and 255) }
+            } ?: "NONE"
+            out.put("sample_rate", rate).put("channels", channels).put("csd0_hex", csdHex)
+                .put("key_encoder_delay", if (audioFormat.containsKey(MediaFormat.KEY_ENCODER_DELAY)) audioFormat.getInteger(MediaFormat.KEY_ENCODER_DELAY) else -1)
+                .put("key_encoder_padding", if (audioFormat.containsKey(MediaFormat.KEY_ENCODER_PADDING)) audioFormat.getInteger(MediaFormat.KEY_ENCODER_PADDING) else -1)
+                .put("key_duration_us", if (audioFormat.containsKey(MediaFormat.KEY_DURATION)) audioFormat.getLong(MediaFormat.KEY_DURATION) else -1L)
+        } finally {
+            extractor.release()
+        }
+        val defaultDecode = decodeAacStream(mp4File, audioIndex, audioFormat, expectedFrames, captureFrames)
+        for (key in defaultDecode.keys()) out.put(key, defaultDecode.get(key))
+        if (audioFormat.containsKey(MediaFormat.KEY_ENCODER_DELAY) || audioFormat.containsKey(MediaFormat.KEY_ENCODER_PADDING)) {
+            val rawDecode = decodeAacStream(mp4File, audioIndex, rawAacDecodeFormat(audioFormat), expectedFrames, captureFrames)
+            out.put("raw_untrimmed", rawDecode)
+        }
+        if (hasVideo && hasAudio) {
+            out.put("ledger_dry_run", dryRunAacVerificationLedger(mp4File, expectedFrames, expectedWidth, expectedHeight, expectedFps, stripEncoderDelay = false))
+            out.put("ledger_dry_run_raw_untrimmed", dryRunAacVerificationLedger(mp4File, expectedFrames, expectedWidth, expectedHeight, expectedFps, stripEncoderDelay = true))
+            out.put("production_inspection_dry_run", dryRunProductionInspection(mp4File, expectedFrames, expectedWidth, expectedHeight, expectedFps))
+        } else {
+            out.put("ledger_dry_run", JSONObject().put("skipped", "AUDIO_ONLY"))
+        }
+        return out
+    }
+
+    private fun buildAacExpectation(
+        expectedFrames: Long,
+        width: Int,
+        height: Int,
+        fps: Int,
+    ): AvcAacOutputExpectation {
+        val expectedDurationUs = expectedFrames * 1_000_000L / 48_000L
+        return AvcAacOutputExpectation(
+            durationUs = expectedDurationUs,
+            width = width,
+            height = height,
+            frameRate = fps,
+            audio = AvcAacAudioProfile.Aac(48_000, 2),
+            durationToleranceUs = 1_000_000L / fps + 2_000L,
+            audioPrimingToleranceUs = 42_667L,
+            maxBytes = 64L * 1024 * 1024,
+            videoFrameCount = expectedDurationUs * fps / 1_000_000L,
+            independentAudio = AvcAacIndependentAudioExpectation(expectedFrames),
+        )
+    }
+
+    private fun failedFrames(failure: Throwable): JSONArray = JSONArray(
+        failure.stackTrace.take(5).map { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" },
+    )
+
+    private fun colorFormatSummary(format: MediaFormat): JSONObject {
+        val summary = JSONObject()
+            .put("color_transfer", if (format.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) format.getInteger(MediaFormat.KEY_COLOR_TRANSFER) else -1)
+            .put("color_standard", if (format.containsKey(MediaFormat.KEY_COLOR_STANDARD)) format.getInteger(MediaFormat.KEY_COLOR_STANDARD) else -1)
+            .put("color_range", if (format.containsKey(MediaFormat.KEY_COLOR_RANGE)) format.getInteger(MediaFormat.KEY_COLOR_RANGE) else -1)
+            .put("has_hdr_static_info", format.containsKey(MediaFormat.KEY_HDR_STATIC_INFO))
+        val hdr = format.getByteBuffer(MediaFormat.KEY_HDR_STATIC_INFO)?.duplicate()
+        summary.put("hdr_static_bytes", hdr?.remaining() ?: -1)
+        if (hdr != null && hdr.remaining() > 0) {
+            val len = minOf(hdr.remaining(), 32)
+            val bytes = ByteArray(len).also(hdr::get)
+            summary.put("hdr_static_hex", bytes.joinToString("") { "%02x".format(it.toInt() and 255) })
+        }
+        return summary
+    }
+
+    private fun probeVideoDecodedColor(mp4File: File): JSONObject {
+        val out = JSONObject()
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        try {
+            extractor.setDataSource(mp4File.path)
+            val videoIndex = (0 until extractor.trackCount).firstOrNull {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_VIDEO_AVC
+            } ?: return out.put("error", "NO_AVC_TRACK")
+            val encFormat = extractor.getTrackFormat(videoIndex)
+            out.put("encoded", colorFormatSummary(encFormat).put("format_string", encFormat.toString()))
+            extractor.selectTrack(videoIndex)
+            val active = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).also { codec = it }
+            out.put("decoder_name", active.name)
+            active.configure(encFormat, null, null, 0)
+            active.start()
+            val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            val info = MediaCodec.BufferInfo()
+            var inputDone = false
+            var decodedFrames = 0
+            var decodedFormat: MediaFormat? = null
+            while (decodedFormat == null && decodedFrames < 10 && System.nanoTime() < deadlineNanos) {
+                if (!inputDone) {
+                    val inIdx = active.dequeueInputBuffer(TIMEOUT_US)
+                    if (inIdx >= 0) {
+                        val buf = active.getInputBuffer(inIdx)!!
+                        val sz = extractor.readSampleData(buf, 0)
+                        if (sz < 0) {
+                            active.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                        } else {
+                            active.queueInputBuffer(inIdx, 0, sz, extractor.sampleTime, 0)
+                            extractor.advance()
+                        }
+                    }
+                }
+                val outIdx = active.dequeueOutputBuffer(info, TIMEOUT_US)
+                if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    decodedFormat = active.outputFormat
+                } else if (outIdx >= 0) {
+                    decodedFormat = active.getOutputFormat(outIdx)
+                    if (info.size > 0) decodedFrames++
+                    active.releaseOutputBuffer(outIdx, false)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                }
+            }
+            if (decodedFormat != null) {
+                out.put("decoded", colorFormatSummary(decodedFormat).put("format_string", decodedFormat.toString()))
+            } else {
+                out.put("decoded", "NOT_OBSERVED")
+            }
+        } catch (failure: Throwable) {
+            out.put("probe_error", failure.javaClass.simpleName)
+        } finally {
+            try { codec?.stop() } catch (_: Throwable) { }
+            try { codec?.release() } catch (_: Throwable) { }
+            try { extractor.release() } catch (_: Throwable) { }
+        }
+        return out
+    }
+
+    private fun dryRunProductionInspection(
+        mp4File: File,
+        expectedFrames: Long,
+        width: Int,
+        height: Int,
+        fps: Int,
+    ): JSONObject {
+        val result = JSONObject()
+        val resources = AvcAacNativeResources()
+        try {
+            val expected = buildAacExpectation(expectedFrames, width, height, fps)
+            val obs = RandomAccessFile(mp4File, "r").use { raf ->
+                val read = BorrowedAvcAacRead(raf.fd, raf.channel, mp4File.length())
+                try {
+                    AndroidAvcAacOutputInspection.inspect(read, resources, expected) { }
+                } finally {
+                    resources.releaseAll()
+                }
+            }
+            result.put("status", "OK")
+                .put("duration_us", obs.durationUs)
+                .put("video_samples", obs.videoSamples)
+                .put("audio_samples", obs.audioSamples)
+                .put("decoded_video_frames", obs.decodedVideoFrames)
+                .put("decoded_audio_frames", obs.decodedAudioFrames)
+                .put("max_video_dev_us", obs.maximumFixedVideoDeviationUs)
+                .put("presented_audio_null", obs.presentedAudio == null)
+                .put("native_release_confirmed", resources.nativeReleaseConfirmed)
+        } catch (failure: AvcAacVerificationFailure) {
+            result.put("status", "REJECTED")
+                .put("verification_error", failure.code.name)
+                .put("failed_frames", failedFrames(failure))
+                .put("native_release_confirmed", resources.nativeReleaseConfirmed)
+        } catch (failure: Throwable) {
+            result.put("status", "ERROR")
+                .put("exception", failure.javaClass.simpleName)
+                .put("failed_frames", failedFrames(failure))
+                .put("native_release_confirmed", resources.nativeReleaseConfirmed)
+        }
+        result.put("video_color_probe", probeVideoDecodedColor(mp4File))
+        return result
+    }
+
+    private fun dryRunAacVerificationLedger(
+        mp4File: File,
+        expectedFrames: Long,
+        width: Int,
+        height: Int,
+        fps: Int,
+        stripEncoderDelay: Boolean = false,
+    ): JSONObject {
+        val result = JSONObject()
+        try {
+            val expected = buildAacExpectation(expectedFrames, width, height, fps)
+            val tracks = RandomAccessFile(mp4File, "r").use { raf ->
+                AvcAacMp4Probe.read(raf.channel, mp4File.length(), expected) { }
+            }
+            val sounTiming = tracks.single { it.kind == "soun" }
+            val extractor = MediaExtractor()
+            val decodeExtractor = MediaExtractor()
+            var codec: MediaCodec? = null
+            try {
+                extractor.setDataSource(mp4File.path)
+                val audioIdx = (0 until extractor.trackCount).first {
+                    extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_AAC
+                }
+                val format = extractor.getTrackFormat(audioIdx)
+                extractor.selectTrack(audioIdx)
+                val scanLedger = AvcAacSampleLedger(false, expected, sounTiming)
+                val tmp = ByteBuffer.allocateDirect(1024 * 1024)
+                while (extractor.sampleTrackIndex != -1) {
+                    val sz = extractor.sampleSize
+                    tmp.clear()
+                    check(extractor.readSampleData(tmp, 0).toLong() == sz)
+                    scanLedger.sample(extractor.sampleTime, sz, extractor.sampleFlags)
+                    extractor.advance()
+                }
+                val scanned = scanLedger.finish()
+                val pres = scanned.audioPresentation!!
+                result.put("coordinates", pres.coordinates.name)
+                    .put("start_frame", pres.startFrame).put("end_frame", pres.endFrame)
+                    .put("presentation_duration_us", pres.durationUs)
+                decodeExtractor.setDataSource(mp4File.path)
+                decodeExtractor.selectTrack(audioIdx)
+                val activeCodec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).also { codec = it }
+                result.put("codec_name", activeCodec.name)
+                activeCodec.configure(if (stripEncoderDelay) rawAacDecodeFormat(format) else format, null, null, 0)
+                activeCodec.start()
+                val decodeLedger = AvcAacAudioDecodeLedger(expected, scanned, AvcAacNativeAudioMapping.PCM_FOLLOWS_EXTRACTOR_WITH_VERIFIED_PRIMING)
+                var queued = 0; var inputDone = false; val info = MediaCodec.BufferInfo()
+                while (!decodeLedger.outputEos) {
+                    if (!inputDone) {
+                        val idx = activeCodec.dequeueInputBuffer(TIMEOUT_US)
+                        if (idx >= 0) {
+                            val buf = activeCodec.getInputBuffer(idx)!!
+                            if (decodeExtractor.sampleTrackIndex == -1) {
+                                activeCodec.queueInputBuffer(idx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                decodeLedger.inputEnd(); inputDone = true
+                            } else {
+                                val sz = decodeExtractor.sampleSize
+                                val sample = AvcAacEncodedSample(decodeExtractor.sampleTime, sz.toInt(), decodeExtractor.sampleFlags)
+                                buf.clear(); decodeExtractor.readSampleData(buf, 0)
+                                activeCodec.queueInputBuffer(idx, 0, sz.toInt(), sample.ptsUs, 0)
+                                decodeLedger.input(sample); queued++; decodeExtractor.advance()
+                            }
+                        }
+                    }
+                    val outIdx = activeCodec.dequeueOutputBuffer(info, TIMEOUT_US)
+                    if (outIdx >= 0) {
+                        val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+                        val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                        decodeLedger.output(info.presentationTimeUs, info.size, config, eos)
+                        activeCodec.releaseOutputBuffer(outIdx, false)
+                    }
+                }
+                val presented = decodeLedger.presentedAudio!!
+                result.put("decoded_frames", decodeLedger.decodedFrames)
+                    .put("presented_frames", presented.frames)
+                    .put("presented_start_us", presented.startUs)
+                    .put("presented_end_us", presented.endUs)
+                requireIndependentAacMatches(expected.independentAudio!!, presented)
+                result.put("status", "OK").put("matches_expected", true)
+            } finally {
+                try { codec?.stop() } catch (_: Throwable) { }
+                try { codec?.release() } catch (_: Throwable) { }
+                try { decodeExtractor.release() } catch (_: Throwable) { }
+                extractor.release()
+            }
+        } catch (failure: AvcAacVerificationFailure) {
+            result.put("status", "REJECTED").put("verification_error", failure.code.name)
+                .put("failed_at", failure.stackTrace.firstOrNull()?.let { "${it.className.substringAfterLast('.')}:${it.lineNumber}" } ?: "UNKNOWN")
+                .put("failed_frames", failedFrames(failure))
+        } catch (failure: Throwable) {
+            result.put("status", "ERROR").put("exception", failure.javaClass.simpleName)
+                .put("failed_frames", failedFrames(failure))
+        }
+        return result
+    }
+
+    private fun inspectMp4Container(file: File): JSONObject {
+        val out = JSONObject()
+        val data = file.readBytes()
+        fun u32(at: Int) = ((data[at].toLong() and 255) shl 24) or ((data[at + 1].toLong() and 255) shl 16) or
+            ((data[at + 2].toLong() and 255) shl 8) or (data[at + 3].toLong() and 255)
+        fun i32(at: Int) = u32(at).toInt()
+        fun i64(at: Int) = (u32(at) shl 32) or u32(at + 4)
+        fun boxes(from: Int, to: Int): List<Triple<String, Int, Int>> {
+            val list = mutableListOf<Triple<String, Int, Int>>(); var at = from.toLong(); val end = to.toLong()
+            while (at + 8L <= end) {
+                val atInt = at.toInt()
+                val shortSize = u32(atInt); val tag = String(data, atInt + 4, 4, Charsets.ISO_8859_1)
+                val headerBytes = if (shortSize == 1L) 16L else 8L
+                val length = when (shortSize) {
+                    0L -> end - at
+                    1L -> if (at + 16L <= end) i64(atInt + 8) else break
+                    else -> shortSize
+                }
+                if (length < headerBytes || length > end - at) break
+                val boxEnd = (at + length).toInt()
+                list += Triple(tag, (at + headerBytes).toInt(), boxEnd); at += length
+            }
+            return list
+        }
+        val top = boxes(0, data.size)
+        out.put("top_boxes", JSONArray(top.map { it.first }))
+        val moov = top.firstOrNull { it.first == "moov" } ?: return out
+        val moovKids = boxes(moov.second, moov.third)
+        moovKids.firstOrNull { it.first == "mvhd" }?.let { m ->
+            val v = data[m.second].toInt() and 255
+            val scale = if (v == 0) u32(m.second + 12) else u32(m.second + 20)
+            val dur = if (v == 0) u32(m.second + 16) else i64(m.second + 24)
+            out.put("movie_timescale", scale).put("movie_duration_ticks", dur)
+        }
+        val traks = JSONArray()
+        for (trak in moovKids.filter { it.first == "trak" }) {
+            val tk = JSONObject(); val kids = boxes(trak.second, trak.third)
+            kids.firstOrNull { it.first == "tkhd" }?.let { t ->
+                val v = data[t.second].toInt() and 255
+                tk.put("tkhd_duration_ticks", if (v == 0) u32(t.second + 20) else i64(t.second + 28))
+            }
+            val edits = JSONArray()
+            kids.firstOrNull { it.first == "edts" }?.let { ed ->
+                boxes(ed.second, ed.third).firstOrNull { it.first == "elst" }?.let { el ->
+                    val v = data[el.second].toInt() and 255; val cnt = u32(el.second + 4).toInt()
+                    val step = if (v == 0) 12 else 20
+                    for (i in 0 until minOf(cnt, 4)) {
+                        val p = el.second + 8 + i * step
+                        val d = if (v == 0) u32(p) else i64(p)
+                        val mt = if (v == 0) i32(p + 4).toLong() else i64(p + 8)
+                        edits.put(JSONObject().put("duration_ticks", d).put("media_time_ticks", mt))
+                    }
+                }
+            }
+            tk.put("edits", edits)
+            kids.firstOrNull { it.first == "mdia" }?.let { md ->
+                val mk = boxes(md.second, md.third)
+                mk.firstOrNull { it.first == "hdlr" }?.let { h ->
+                    tk.put("kind", String(data, h.second + 8, 4, Charsets.ISO_8859_1))
+                }
+                mk.firstOrNull { it.first == "mdhd" }?.let { m ->
+                    val v = data[m.second].toInt() and 255
+                    tk.put("mdhd_timescale", if (v == 0) u32(m.second + 12) else u32(m.second + 20))
+                    tk.put("mdhd_duration_ticks", if (v == 0) u32(m.second + 16) else i64(m.second + 24))
+                }
+                mk.firstOrNull { it.first == "minf" }?.let { mi ->
+                    boxes(mi.second, mi.third).firstOrNull { it.first == "stbl" }?.let { st ->
+                        val sk = boxes(st.second, st.third)
+                        sk.firstOrNull { it.first == "stsz" }?.let { sz ->
+                            tk.put("sample_count", u32(sz.second + 8))
+                        }
+                        sk.firstOrNull { it.first == "stts" }?.let { ts ->
+                            val cnt = u32(ts.second + 4).toInt()
+                            val entries = JSONArray()
+                            for (i in 0 until minOf(cnt, 4)) {
+                                val p = ts.second + 8 + i * 8
+                                entries.put("${u32(p)}x${u32(p + 4)}")
+                            }
+                            tk.put("stts_entries", cnt).put("first_stts", entries)
+                        }
+                    }
+                }
+            }
+            traks.put(tk)
+        }
+        return out.put("tracks", traks)
+    }
+
+    @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+    private class ChannelSeekableOutput(file: File) : SeekableMuxerOutput {
+        private val raf = RandomAccessFile(file, "rw")
+        private val ch = raf.channel
+        override fun write(source: ByteBuffer): Int = ch.write(source)
+        override fun getPosition(): Long = ch.position()
+        override fun setPosition(position: Long) { ch.position(position) }
+        override fun getSize(): Long = ch.size()
+        override fun truncate(size: Long) { ch.truncate(size) }
+        override fun isOpen(): Boolean = ch.isOpen
+        override fun close() { raf.close() }
     }
 }

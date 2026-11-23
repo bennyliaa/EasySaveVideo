@@ -172,10 +172,12 @@ class DirectIndependentAacObservationTest {
         assertEquals(6592L, ledger.presentedAudio!!.frames)
     }
 
-    @Test fun actualAndroidBodyIsExplicitlyUnverifiedAndKeepsActualInspectionWiring() {
+    @Test fun actualAndroidBodyUsesCodecPinnedPolicyAndKeepsActualInspectionWiring() {
         val android = File("src/main/kotlin/com/easysavevideo/app/media/verification/AndroidAvcAacOutputInspection.kt").readText()
         assertTrue(android.contains("AvcAacNativeAudioMapping.UNVERIFIED"))
-        assertFalse(android.contains("PCM_FOLLOWS_EXTRACTOR_WITH_VERIFIED_PRIMING"))
+        assertTrue(android.contains("AvcAacNativeAudioPolicy.mappingFor("))
+        assertTrue(android.contains("rawAacDecodeFormat(track.format)"))
+        assertFalse(android.contains("AvcAacNativeAudioMapping.PCM_FOLLOWS_EXTRACTOR_WITH_VERIFIED_PRIMING"))
         assertTrue(android.contains("AvcAacMp4Probe.read(read.channel, size, expected, checkpoint)"))
         assertTrue(android.contains("value.setDataSource(read.originalFd, 0, size)"))
         assertTrue(android.contains("activeCodec.queueInputBuffer"))
@@ -185,12 +187,93 @@ class DirectIndependentAacObservationTest {
         assertTrue(queue >= 0); assertTrue(credit >= 0); assertTrue(queue < credit)
     }
 
+    @Test fun codecPinnedAacPolicyRequiresExactDecoderStrippedPrimingAndMatchingExtractorDelay() {
+        assertEquals(
+            accepted,
+            AvcAacNativeAudioPolicy.mappingFor(
+                codecName = AvcAacNativeAudioPolicy.VERIFIED_UNTRIMMED_AAC_DECODER,
+                independentAudio = true,
+                strippedEncoderDelayPadding = true,
+                extractorEncoderDelay = 1600,
+                extractorEncoderPadding = 0,
+                expectedStartFrame = 1600L,
+            ),
+        )
+        assertEquals(
+            accepted,
+            AvcAacNativeAudioPolicy.mappingFor(
+                codecName = AvcAacNativeAudioPolicy.VERIFIED_UNTRIMMED_AAC_DECODER,
+                independentAudio = true,
+                strippedEncoderDelayPadding = true,
+                extractorEncoderDelay = null,
+                extractorEncoderPadding = null,
+                expectedStartFrame = 1600L,
+            ),
+        )
+        assertEquals(
+            AvcAacNativeAudioMapping.UNVERIFIED,
+            AvcAacNativeAudioPolicy.mappingFor("c2.other.aac.decoder", true, true, 1600, 0, 1600L),
+        )
+        assertEquals(
+            AvcAacNativeAudioMapping.UNVERIFIED,
+            AvcAacNativeAudioPolicy.mappingFor(AvcAacNativeAudioPolicy.VERIFIED_UNTRIMMED_AAC_DECODER, false, true, 1600, 0, 1600L),
+        )
+        assertEquals(
+            AvcAacNativeAudioMapping.UNVERIFIED,
+            AvcAacNativeAudioPolicy.mappingFor(AvcAacNativeAudioPolicy.VERIFIED_UNTRIMMED_AAC_DECODER, true, false, 1600, 0, 1600L),
+        )
+        assertEquals(
+            AvcAacNativeAudioMapping.UNVERIFIED,
+            AvcAacNativeAudioPolicy.mappingFor(AvcAacNativeAudioPolicy.VERIFIED_UNTRIMMED_AAC_DECODER, true, true, 1024, 0, 1600L),
+        )
+        assertEquals(
+            AvcAacNativeAudioMapping.UNVERIFIED,
+            AvcAacNativeAudioPolicy.mappingFor(AvcAacNativeAudioPolicy.VERIFIED_UNTRIMMED_AAC_DECODER, true, true, 1600, 128, 1600L),
+        )
+    }
+
+    @Test fun activeHdrStaticInfoDistinguishesZeroDecoderPlaceholderFromRealHdr() {
+        assertFalse(hasActiveHdrStaticInfo(null))
+        assertFalse(hasActiveHdrStaticInfo(byteArrayOf()))
+        assertFalse(hasActiveHdrStaticInfo(ByteArray(25)))
+        val nonZero = ByteArray(25).apply { this[24] = 1 }
+        assertTrue(hasActiveHdrStaticInfo(nonZero))
+    }
+
+    @Test fun mp4MuxerTenKilohertzMovieTickRoundingClampsToCodedTrackEnd() {
+        val timing = inspect(mp4(
+            movieTimescale = 10_000,
+            movieDuration = 1200,
+            videoTrackDurationTicks = 1200,
+            audioPrimingSamples = 1600,
+            audioEditDurationUs = 1374L,
+        ))
+        val track = scan(timing, true)
+        val presentation = track.audioPresentation!!
+        assertEquals(1600L, presentation.startFrame)
+        assertEquals(8192L, presentation.endFrame)
+        val observed = decode(track).presentedAudio!!
+        assertEquals(6592L, observed.frames)
+        requireIndependentAacMatches(expected.independentAudio!!, observed)
+
+        val exceeded = inspect(mp4(
+            movieTimescale = 10_000,
+            movieDuration = 1200,
+            videoTrackDurationTicks = 1200,
+            audioPrimingSamples = 1600,
+            audioEditDurationUs = 1375L,
+        ))
+        reject { scan(exceeded, true) }
+    }
+
     private fun mp4(
         sampleSizes: IntArray = intArrayOf(4, 4, 4),
         timingCount: Int = 3,
         delta: Int = 40_000,
         mdhdDuration: Int = 120_000,
+        movieTimescale: Int = 1_000_000,
         movieDuration: Int = 120_000,
+        videoTrackDurationTicks: Int = mdhdDuration,
         samplesPerChunk: Int = 3,
         chunkOffset: Long? = null,
         tkhdWidth: Int = 16,
@@ -215,7 +298,7 @@ class DirectIndependentAacObservationTest {
         val mdat = atom("mdat", ByteArray(12 + if (audioPrimingSamples == null) 0 else 64) { (it + 1).toByte() })
         val data = atom("dinf", atom("dref", ints(0, 1) + atom("url ", ints(if (externalData) 0 else 1))))
         val tkhd = ByteBuffer.allocate(84)
-        tkhd.putInt(7).putInt(0).putInt(0).putInt(1).putInt(0).putInt(mdhdDuration)
+        tkhd.putInt(7).putInt(0).putInt(0).putInt(1).putInt(0).putInt(videoTrackDurationTicks)
         tkhd.putLong(0).putShort(0).putShort(0).putShort(0).putShort(0)
         val matrix = if (rotated) intArrayOf(0, 65536, 0, -65536, 0, 0, 0, 0, 1 shl 30)
             else intArrayOf(65536, 0, 0, 0, 65536, 0, 0, 0, 1 shl 30)
@@ -237,7 +320,7 @@ class DirectIndependentAacObservationTest {
         val mdhd = atom("mdhd", ints(0, 0, 0, 1_000_000, mdhdDuration, 0))
         val handler = atom("hdlr", ints(0, 0) + "vide".toByteArray() + ints(0, 0, 0))
         val mdia = atom("mdia", mdhd + handler + atom("minf", data + stbl))
-        val mvhd = atom("mvhd", ints(0, 0, 0, 1_000_000, movieDuration) + ByteArray(80))
+        val mvhd = atom("mvhd", ints(0, 0, 0, movieTimescale, movieDuration) + ByteArray(80))
         val edit = if (editMediaTime == null) byteArrayOf() else atom("edts", atom("elst",
             ints(1 shl 24, 1) + ByteBuffer.allocate(20).putLong(120_000).putLong(editMediaTime).putShort(editRate.toShort()).putShort(0).array()))
         val audioTrack = if (audioPrimingSamples == null) byteArrayOf() else {

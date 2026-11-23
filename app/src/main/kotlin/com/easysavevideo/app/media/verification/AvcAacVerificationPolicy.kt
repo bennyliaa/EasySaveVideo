@@ -102,6 +102,35 @@ internal enum class AvcAacNativeAudioMapping {
     PCM_FOLLOWS_EXTRACTOR_WITH_VERIFIED_PRIMING,
 }
 
+/** Non-empty non-zero CTA-861.3 static HDR metadata; an all-zero decoder placeholder is not active HDR. */
+internal fun hasActiveHdrStaticInfo(bytes: ByteArray?): Boolean =
+    bytes != null && bytes.any { it.toInt() != 0 }
+
+/** Codec-pinned native AAC mapping policy: only empirically verified untrimmed decoders are admitted. */
+internal object AvcAacNativeAudioPolicy {
+    const val VERIFIED_UNTRIMMED_AAC_DECODER = "c2.android.aac.decoder"
+
+    fun mappingFor(
+        codecName: String,
+        independentAudio: Boolean,
+        strippedEncoderDelayPadding: Boolean,
+        extractorEncoderDelay: Int?,
+        extractorEncoderPadding: Int?,
+        expectedStartFrame: Long,
+    ): AvcAacNativeAudioMapping {
+        if (!independentAudio || !strippedEncoderDelayPadding || codecName != VERIFIED_UNTRIMMED_AAC_DECODER) {
+            return AvcAacNativeAudioMapping.UNVERIFIED
+        }
+        if (extractorEncoderDelay != null && extractorEncoderDelay.toLong() != expectedStartFrame) {
+            return AvcAacNativeAudioMapping.UNVERIFIED
+        }
+        if (extractorEncoderPadding != null && extractorEncoderPadding != 0) {
+            return AvcAacNativeAudioMapping.UNVERIFIED
+        }
+        return AvcAacNativeAudioMapping.PCM_FOLLOWS_EXTRACTOR_WITH_VERIFIED_PRIMING
+    }
+}
+
 internal data class AvcAacPresentedAudio(val startUs: Long, val endUs: Long, val frames: Long,
     val sampleRate: Int, val channels: Int, val outputEos: Boolean, val continuous: Boolean)
 
@@ -163,20 +192,22 @@ internal class AvcAacAudioPresentation private constructor(
                 timing.sampleStartTicks?.size != timing.sampleCount ||
                 timing.editPresent != timing.edits.isNotEmpty() || timing.edits.size > 1) unsupportedAvcAacOutput()
             val edit = timing.edits.singleOrNull()
-            if (edit != null && (edit.mediaTimeTicks < 0 || edit.segmentDurationTicks <= 0)) unsupportedAvcAacOutput()
+            if (edit != null && (edit.mediaTimeTicks < 0 || edit.segmentDurationTicks <= 0 || timing.movieTimescale < 1_000L)) unsupportedAvcAacOutput()
             val media = edit?.mediaTimeTicks ?: 0L
             val scale = BigInteger.valueOf(timing.timescale)
             val movie = BigInteger.valueOf(timing.movieTimescale)
             val rate = BigInteger.valueOf(sampleRate.toLong())
             val startNumerator = BigInteger.valueOf(media).multiply(rate)
             val start = ceil(startNumerator, scale)
-            val end = if (edit == null) ceil(BigInteger.valueOf(timing.durationTicks).multiply(rate), scale)
+            val rawEnd = if (edit == null) ceil(BigInteger.valueOf(timing.durationTicks).multiply(rate), scale)
                 else ceil(startNumerator.multiply(movie).add(BigInteger.valueOf(edit.segmentDurationTicks)
                     .multiply(rate).multiply(scale)), scale.multiply(movie))
             val total = ceil(BigInteger.valueOf(timing.durationTicks).multiply(rate), scale)
             val boundary = 2048L // Two AAC frames fit the 42,667us allowance, independently of video.
-            if (start !in 0..boundary || end <= start || end > total + 1 || total - end > boundary ||
-                end - start > 86_400_000L + 2048) unsupportedAvcAacOutput()
+            val endRounding = if (edit == null) 1L else ceil(rate, movie)
+            if (start !in 0..boundary || rawEnd > total + endRounding) unsupportedAvcAacOutput()
+            val end = minOf(rawEnd, total)
+            if (end <= start || total - end > boundary || end - start > 86_400_000L + 2048) unsupportedAvcAacOutput()
             // tkhd is in movie time. Compare only to this track's own window, allowing one movie tick.
             val presented = if (edit == null) BigInteger.valueOf(timing.durationTicks).multiply(movie)
                 else BigInteger.valueOf(edit.segmentDurationTicks).multiply(scale)

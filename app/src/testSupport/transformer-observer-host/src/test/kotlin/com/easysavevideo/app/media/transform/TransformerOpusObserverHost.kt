@@ -312,12 +312,108 @@ internal object TransformerOpusObserverHost {
             f.preparePcm(start = 48, frames = 48, ptsUs = 999L) // Within opusTimeUs(48) +/- 1001, but < lastRawPts.
             rejected { f.sourceConsumer.queueInputBuffer() }
         }
+        for (channels in 1..2) test("c2.android.aac.encoder multi-chunk EOS drain with backpressure channels=$channels") {
+            val f = Fixture(
+                packets = 51, head = 312, tail = 648, channels = channels,
+                encoderName = TransformerAacEncoderFlushPolicy.C2_ANDROID_AAC_ENCODER,
+                encoderBufferCapacityBytes = 4096, deferEncoderEos = true,
+            )
+            f.queuePackets(quantized = true)
+            f.source(f.duration - f.head)
+            f.finishSource()
+            // One chunk (maxChunkFrames) already drained synchronously on upstream EOS.
+            val frameBytes = 2 * channels
+            val maxChunkFrames = 4096 / frameBytes
+            val preEosCount = f.graph.preEosEncoderQueueCount
+            check(f.nativeEncoder.queuedBuffers.size == preEosCount + 1)
+            f.nativeEncoder.dequeueFalseRemaining = 2
+            val probe = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
+            check(!f.encoder.maybeDequeueInputBuffer(probe))
+            check(probe.data == null)
+            check(!f.encoder.maybeDequeueInputBuffer(probe))
+            check(probe.data == null)
+            check(!f.encoder.maybeDequeueInputBuffer(probe))
+            check(probe.data == null)
+            check(!f.encoder.maybeDequeueInputBuffer(probe)) // Idempotent after delegate EOS.
+
+            val drainRecords = f.nativeEncoder.queuedBuffers.drop(preEosCount)
+            check(drainRecords.isNotEmpty() && drainRecords.last().eos && drainRecords.last().bytes == 0)
+            check(drainRecords.last().ptsUs == opusTimeUs(f.effective.toLong() + TransformerAacEncoderFlushPolicy.C2_EOS_DRAIN_FRAMES))
+            var offsetFrames = 0L
+            for (record in drainRecords.dropLast(1)) {
+                check(!record.eos && record.allZero && record.bytes > 0 && record.bytes % frameBytes == 0)
+                check(record.ptsUs == opusTimeUs(f.effective.toLong() + offsetFrames))
+                val chunk = record.bytes / frameBytes
+                check(chunk <= maxChunkFrames)
+                offsetFrames += chunk
+            }
+            check(offsetFrames == TransformerAacEncoderFlushPolicy.C2_EOS_DRAIN_FRAMES.toLong())
+
+            f.nativeEncoder.ended = true
+            check(f.encoder.isEnded)
+            val result = f.finish()
+            check(result.sourcePcmFrames == f.effective.toLong() && result.encoderPcmFrames == f.effective.toLong())
+        }
+        test("c2.android.aac.encoder duplicate queueInputBuffer during drain fails closed") {
+            val f = Fixture(
+                packets = 51, head = 312, tail = 648, channels = 2,
+                encoderName = TransformerAacEncoderFlushPolicy.C2_ANDROID_AAC_ENCODER,
+                encoderBufferCapacityBytes = 4096, deferEncoderEos = true,
+            )
+            f.queuePackets(quantized = true); f.source(f.duration - f.head); f.finishSource()
+            rejected { f.encoder.queueInputBuffer(pcmBuffer(0, 0, 2, true)) }
+        }
+        test("c2.android.aac.encoder isEnded before delegate EOS fails closed") {
+            val f = Fixture(
+                packets = 51, head = 312, tail = 648, channels = 2,
+                encoderName = TransformerAacEncoderFlushPolicy.C2_ANDROID_AAC_ENCODER,
+                encoderBufferCapacityBytes = 4096, deferEncoderEos = true,
+            )
+            f.queuePackets(quantized = true); f.source(f.duration - f.head); f.finishSource()
+            f.nativeEncoder.ended = true
+            rejected { f.encoder.isEnded }
+        }
+        test("c2.android.aac.encoder single-chunk drain queues all 2624 zero frames then EOS") {
+            val f = Fixture(
+                packets = 51, head = 312, tail = 648, channels = 2,
+                encoderName = TransformerAacEncoderFlushPolicy.C2_ANDROID_AAC_ENCODER,
+                encoderBufferCapacityBytes = 16_384, deferEncoderEos = true,
+            )
+            f.queuePackets(quantized = true); f.source(f.duration - f.head); f.finishSource()
+            val afterUpstreamEos = f.nativeEncoder.queuedBuffers.last()
+            check(!afterUpstreamEos.eos && afterUpstreamEos.allZero &&
+                afterUpstreamEos.bytes == TransformerAacEncoderFlushPolicy.C2_EOS_DRAIN_FRAMES * 4 &&
+                afterUpstreamEos.ptsUs == opusTimeUs(f.effective.toLong()))
+            val probe = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
+            check(!f.encoder.maybeDequeueInputBuffer(probe))
+            val terminalEos = f.nativeEncoder.queuedBuffers.last()
+            check(terminalEos.eos && terminalEos.bytes == 0 &&
+                terminalEos.ptsUs == opusTimeUs(f.effective.toLong() + TransformerAacEncoderFlushPolicy.C2_EOS_DRAIN_FRAMES))
+            f.nativeEncoder.ended = true
+            check(f.encoder.isEnded)
+            check(f.finish().encoderPcmFrames == f.effective.toLong())
+        }
+        test("non-C2 encoder passes EOS through with zero drain frames") {
+            val f = Fixture(
+                packets = 51, head = 312, tail = 648, channels = 2,
+                encoderName = "OMX.google.aac.encoder",
+                encoderBufferCapacityBytes = 16_384, deferEncoderEos = true,
+            )
+            f.queuePackets(quantized = true); f.source(f.duration - f.head); f.finishSource()
+            val last = f.nativeEncoder.queuedBuffers.last()
+            check(last.eos && last.bytes == 0)
+            f.nativeEncoder.ended = true
+            check(f.encoder.isEnded)
+            check(f.finish().encoderPcmFrames == f.effective.toLong())
+        }
         println("PASS: $passed actual Opus observer hook cases. Native decode/head/AAC/playback acceptance NOT_RUN.")
     }
 
     private class Fixture(val packets: Int, val head: Int, val tail: Int, val channels: Int = 1,
         val silence: Int = 0, val emptySupplement: Boolean = false,
-        encoderInputOverride: Format? = null, encoderConfigOverride: Format? = null) {
+        encoderInputOverride: Format? = null, encoderConfigOverride: Format? = null,
+        encoderName: String = "synthetic", encoderBufferCapacityBytes: Int = 4096,
+        deferEncoderEos: Boolean = false) {
         val duration = packets * 960
         val effective = duration - head - tail
         var cancelled = false
@@ -327,11 +423,13 @@ internal object TransformerOpusObserverHost {
         val nativeDecoder = FakeCodec(channels).apply { configuration = opusFormat() }
         val decoder = observer.audioDecoder(nativeDecoder, opusFormat())
         val nativeEncoder = FakeCodec(channels).apply {
+            codecName = encoderName
+            dequeueBufferCapacityBytes = encoderBufferCapacityBytes
             if (encoderInputOverride != null) inputFormatOverride = encoderInputOverride
             if (encoderConfigOverride != null) configuration = encoderConfigOverride
         }
         val encoder = observer.audioEncoder(nativeEncoder).also { it.inputFormat }
-        val graph = Graph(channels, encoder, nativeEncoder, silence)
+        val graph = Graph(channels, encoder, nativeEncoder, silence, deferEncoderEos)
         val sourceConsumer = requireNotNull(observer.sourcePcm(pcmFormat(channels), graph))
         fun csd(): List<ByteArray> {
             val header = byteArrayOf(79,112,117,115,72,101,97,100,1,channels.toByte(),(head and 255).toByte(),(head shr 8).toByte(),0,0,0,0,0,0,0)
@@ -390,13 +488,15 @@ internal object TransformerOpusObserverHost {
         }
         fun finish(): TransformerAudioObservation { finishVideo(); return requireNotNull(observer.finish(transport).audio) }
     }
-    private class Graph(val channels: Int, val encoder: Codec, val native: FakeCodec, val silence: Int) : SampleConsumer {
+    private class Graph(val channels: Int, val encoder: Codec, val native: FakeCodec, val silence: Int,
+        val deferEncoderEos: Boolean = false) : SampleConsumer {
         val buffer = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL).apply { data = ByteBuffer.allocate(23_040) }
         val accepted = ByteArrayOutputStream()
         var available = true
         var falseRemaining = 0
         var falseEosRemaining = 0
         var eosCalls = 0
+        var preEosEncoderQueueCount = 0
         var nonzeroSilence = false
         var crossThread = false
         var throwFailure: Throwable? = null
@@ -417,7 +517,17 @@ internal object TransformerOpusObserverHost {
                 if (silence > 0) encoder.queueInputBuffer(pcmBuffer(opusTimeUs((accepted.size() / (2*channels)).toLong()),silence,channels).apply {
                     if (nonzeroSilence) requireNotNull(data).put(0,1)
                 })
-                encoder.queueInputBuffer(pcmBuffer(0,0,channels,true)); native.ended = true; check(encoder.isEnded)
+                preEosEncoderQueueCount = native.queuedBuffers.size
+                if (deferEncoderEos) {
+                    val eosCarrier = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL).apply {
+                        data = ByteBuffer.allocate(native.dequeueBufferCapacityBytes).apply { flip() }
+                        timeUs = opusTimeUs((accepted.size() / (2 * channels) + silence).toLong())
+                        addFlag(C.BUFFER_FLAG_END_OF_STREAM)
+                    }
+                    encoder.queueInputBuffer(eosCarrier)
+                } else {
+                    encoder.queueInputBuffer(pcmBuffer(0,0,channels,true)); native.ended = true; check(encoder.isEnded)
+                }
             } else {
                 if (falseRemaining-- > 0) return false
                 val bytes = ByteArray(requireNotNull(buffer.data).remaining()); requireNotNull(buffer.data).duplicate().get(bytes); accepted.write(bytes)
@@ -440,7 +550,12 @@ internal object TransformerOpusObserverHost {
         }
     }
     private class FakeCodec(val channels: Int) : Codec {
+        data class QueuedBufferRecord(val bytes: Int, val allZero: Boolean, val ptsUs: Long, val eos: Boolean)
         val info = MediaCodec.BufferInfo()
+        var codecName: String = "synthetic"
+        var dequeueBufferCapacityBytes: Int = 4096
+        var dequeueFalseRemaining: Int = 0
+        val queuedBuffers = mutableListOf<QueuedBufferRecord>()
         var configuration: Format = pcmFormat(channels)
         var inputFormatOverride: Format? = null
         var hasOutput = false
@@ -451,10 +566,35 @@ internal object TransformerOpusObserverHost {
         var releaseFailure: Throwable? = null
         var queues = 0
         override fun getConfigurationFormat(): Format = configuration
-        override fun getName() = "synthetic"
+        override fun getName() = codecName
         override fun getInputSurface(): Surface = error("not native")
-        override fun maybeDequeueInputBuffer(inputBuffer: DecoderInputBuffer) = true
-        override fun queueInputBuffer(inputBuffer: DecoderInputBuffer) { queues++; if (throwQueue) error("synthetic"); inputBuffer.data = null }
+        override fun maybeDequeueInputBuffer(inputBuffer: DecoderInputBuffer): Boolean {
+            if (dequeueFalseRemaining > 0) {
+                dequeueFalseRemaining--
+                return false
+            }
+            inputBuffer.clear()
+            inputBuffer.data = ByteBuffer.allocate(dequeueBufferCapacityBytes)
+            return true
+        }
+        override fun queueInputBuffer(inputBuffer: DecoderInputBuffer) {
+            queues++
+            if (throwQueue) error("synthetic")
+            val buf = inputBuffer.data
+            val bytes = buf?.remaining() ?: 0
+            var allZero = true
+            if (buf != null && bytes > 0) {
+                val dup = buf.duplicate()
+                while (dup.hasRemaining()) {
+                    if (dup.get().toInt() != 0) {
+                        allZero = false
+                        break
+                    }
+                }
+            }
+            queuedBuffers.add(QueuedBufferRecord(bytes, allZero, inputBuffer.timeUs, inputBuffer.isEndOfStream))
+            inputBuffer.data = null
+        }
         override fun signalEndOfInputStream() = Unit
         override fun getInputFormat(): Format = inputFormatOverride ?: pcmFormat(channels)
         override fun getOutputFormat(): Format = pcmFormat(channels)

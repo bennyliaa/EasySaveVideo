@@ -15,8 +15,10 @@ class CommonsStageDiagnosticsUiContractTest {
     @Test fun debugRuntimeGuardAndEmptyReleaseEntryAreIndependent() {
         assertTrue(controller.contains("DebugCommonsStageDiagnosticsOwner(BuildConfig.DEBUG)"))
         assertTrue(panel.contains("if (!BuildConfig.DEBUG) return"))
+        assertTrue(activity.contains("if (BuildConfig.DEBUG) com.easysavevideo.app.ui.CommonsStageDiagnosticsLifecycle(discovery)"))
         assertTrue(activity.contains("if (BuildConfig.DEBUG) com.easysavevideo.app.ui.CommonsStageDiagnosticsPanel(discovery)"))
         val release = File("src/release/kotlin/com/easysavevideo/app/ui/CommonsStageDiagnosticsPanel.kt").readText()
+        assertTrue(release.contains("fun CommonsStageDiagnosticsLifecycle(controller: AndroidDiscoveryController) { }"))
         assertTrue(release.contains("AndroidDiscoveryController) { }"))
         for (token in listOf("EsvButton", "EsvText", "startCommons", "R.string", "setEnabled")) assertFalse(token, release.contains(token))
         assertFalse(File("src/main/res/values/commons_stage_diagnostics.xml").exists())
@@ -59,6 +61,12 @@ class CommonsStageDiagnosticsUiContractTest {
         assertTrue(controller.contains("value.revision >= commonsStageDiagnosticsPreview.revision"))
         assertTrue(controller.contains("if (Looper.myLooper() == Looper.getMainLooper()) publish() else main.post(publish)"))
         assertTrue(panel.contains("onDispose { controller.stopCommonsStageDiagnostics(currentRevision) }"))
+        val lifecyclePos = activity.indexOf("CommonsStageDiagnosticsLifecycle(discovery)")
+        val screenPos = activity.indexOf("DiscoveryScreen(discovery,")
+        assertTrue(lifecyclePos >= 0 && screenPos > lifecyclePos)
+        val panelBody = panel.substringAfter("fun CommonsStageDiagnosticsPanel(")
+        assertFalse(panelBody.contains("DisposableEffect"))
+        assertFalse(panelBody.contains("onDispose"))
         assertTrue(activity.contains("discovery.setVisibility(isForeground, false)"))
         assertTrue(activity.contains("SaveEvaluationPanel(saveEvaluation"))
     }

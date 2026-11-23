@@ -66,7 +66,7 @@ internal object AndroidAvcAacOutputInspection {
                     MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline, MediaCodecInfo.CodecProfileLevel.AVCProfileConstrainedBaseline,
                     MediaCodecInfo.CodecProfileLevel.AVCProfileMain, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh,
                     MediaCodecInfo.CodecProfileLevel.AVCProfileConstrainedHigh)) unsupportedAvcAacOutput()
-            checkSdr(format)
+            checkSdr(format, decoded = false)
         } else {
             val audio = expected.audio as? AvcAacAudioProfile.Aac ?: invalidAvcAacOutput()
             if (value(format, MediaFormat.KEY_SAMPLE_RATE) != audio.sampleRate || value(format, MediaFormat.KEY_CHANNEL_COUNT) != audio.channels ||
@@ -117,13 +117,22 @@ internal object AndroidAvcAacOutputInspection {
         return withAvcAacCleanup(listOf({ codec?.let(owner::release) }, { owner.release(extractor) })) {
             extractor.selectTrack(track.index)
             val activeCodec = owner.codec(if (track.video) "video/avc" else "audio/mp4a-latm").also { codec = it }
-            activeCodec.configure(track.format, null, null, 0)
+            val stripAudioPriming = !track.video && expected.independentAudio != null &&
+                activeCodec.name == AvcAacNativeAudioPolicy.VERIFIED_UNTRIMMED_AAC_DECODER
+            val configureFormat = if (stripAudioPriming) rawAacDecodeFormat(track.format) else track.format
+            activeCodec.configure(configureFormat, null, null, 0)
             activeCodec.start(); owner.started(activeCodec)
             val video = if (track.video) AvcAacVideoDecodeLedger(scan) else null
-            // No Android codec/build has yet passed the known-PCM AAC priming/padding acceptance.
-            // Execute the real decode and cleanup; absent/default-zero format keys cannot open this.
-            val audio = if (track.video) null else AvcAacAudioDecodeLedger(expected, scan,
-                AvcAacNativeAudioMapping.UNVERIFIED)
+            // Native AAC priming mapping is granted only by explicit codec-pinned verification policy.
+            val audioMapping = if (track.video) AvcAacNativeAudioMapping.UNVERIFIED else AvcAacNativeAudioPolicy.mappingFor(
+                codecName = activeCodec.name,
+                independentAudio = expected.independentAudio != null,
+                strippedEncoderDelayPadding = stripAudioPriming,
+                extractorEncoderDelay = optionalValue(track.format, MediaFormat.KEY_ENCODER_DELAY),
+                extractorEncoderPadding = optionalValue(track.format, MediaFormat.KEY_ENCODER_PADDING),
+                expectedStartFrame = scan.audioPresentation?.startFrame ?: -1L,
+            )
+            val audio = if (track.video) null else AvcAacAudioDecodeLedger(expected, scan, audioMapping)
             var queued = 0
             var inputEnded = false
             var formatSignature: List<Int>? = null
@@ -204,7 +213,7 @@ internal object AndroidAvcAacOutputInspection {
             if (width !in 1..2048 || height !in 1..2048 || left !in 0 until width || right !in left until width ||
                 top !in 0 until height || bottom !in top until height || right - left + 1 != expected.width ||
                 bottom - top + 1 != expected.height || value(format, MediaFormat.KEY_ROTATION, 0) != 0) invalidAvcAacOutput()
-            checkSdr(format)
+            checkSdr(format, decoded = true)
             return listOf(width, height, left, right, top, bottom, value(format, MediaFormat.KEY_COLOR_FORMAT),
                 value(format, MediaFormat.KEY_COLOR_TRANSFER), value(format, MediaFormat.KEY_COLOR_STANDARD), value(format, MediaFormat.KEY_COLOR_RANGE))
         }
@@ -215,10 +224,32 @@ internal object AndroidAvcAacOutputInspection {
         return listOf(audio.sampleRate, audio.channels, AudioFormat.ENCODING_PCM_16BIT)
     }
 
-    private fun checkSdr(format: MediaFormat) {
-        if ((format.containsKey(MediaFormat.KEY_COLOR_TRANSFER) && value(format, MediaFormat.KEY_COLOR_TRANSFER) !in setOf(0, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)) ||
-            format.containsKey(MediaFormat.KEY_HDR_STATIC_INFO)) unsupportedAvcAacOutput()
+    private fun checkSdr(format: MediaFormat, decoded: Boolean) {
+        if (format.containsKey(MediaFormat.KEY_COLOR_TRANSFER) &&
+            value(format, MediaFormat.KEY_COLOR_TRANSFER) !in setOf(0, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)) unsupportedAvcAacOutput()
+        if (format.containsKey(MediaFormat.KEY_HDR_STATIC_INFO)) {
+            if (!decoded) unsupportedAvcAacOutput()
+            val hdr = format.getByteBuffer(MediaFormat.KEY_HDR_STATIC_INFO)?.duplicate() ?: unsupportedAvcAacOutput()
+            if (hdr.remaining() > AvcAacVerificationBounds.MAX_CONFIG_BYTES) unsupportedAvcAacOutput()
+            val bytes = ByteArray(hdr.remaining()).also(hdr::get)
+            if (hasActiveHdrStaticInfo(bytes)) unsupportedAvcAacOutput()
+        }
     }
+
+    private fun rawAacDecodeFormat(source: MediaFormat): MediaFormat = MediaFormat.createAudioFormat(
+        MediaFormat.MIMETYPE_AUDIO_AAC,
+        value(source, MediaFormat.KEY_SAMPLE_RATE),
+        value(source, MediaFormat.KEY_CHANNEL_COUNT),
+    ).apply {
+        optionalValue(source, MediaFormat.KEY_AAC_PROFILE)?.let { setInteger(MediaFormat.KEY_AAC_PROFILE, it) }
+        source.getByteBuffer("csd-0")?.duplicate()?.let { src ->
+            val copy = ByteBuffer.allocateDirect(src.remaining()).apply { put(src); flip() }
+            setByteBuffer("csd-0", copy)
+        }
+    }
+
+    private fun optionalValue(format: MediaFormat, key: String): Int? =
+        if (format.containsKey(key)) format.getInteger(key) else null
 
     private fun requireEof(extractor: MediaExtractor, buffer: ByteBuffer, checkpoint: () -> Unit) {
         checkpoint(); buffer.clear()
