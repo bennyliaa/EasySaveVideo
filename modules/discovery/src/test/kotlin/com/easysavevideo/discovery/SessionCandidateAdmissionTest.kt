@@ -361,4 +361,52 @@ class SessionCandidateAdmissionTest {
         }
         assertTrue(VerificationOriginPolicy.publicAddress(v4(8,8,8,8)))
     }
+
+    @Test fun atomicSetLifecycleReopensPendingUserSearchWithoutRevokingSessionAdmissionAndRespectsMediaPriorityOrStaleGeneration() {
+        val f = Fixture()
+        val clock = FakeClock(); val timer = FakeTimer(clock); val store = InMemoryDiscoveryStore()
+        val runtime = object : ProviderRuntime {
+            override fun execute(provider: VideoSearchProvider, request: SearchRequest, operation: DiscoveryOperation,
+                callback: (ProviderOutcome) -> Unit): CancellationHandle {
+                try {
+                    operation.check(clock.now)
+                    f.pipeline.reserveTrustedSource(provider, request, null, operation)
+                    val page = provider.search(request, operation)
+                    callback(ProviderOutcome.Success(f.pipeline.validateTrusted(provider, request, null, page, operation)))
+                } catch (failure: DiscoveryFailure) { callback(ProviderOutcome.Failure(failure.code)) }
+                finally { f.pipeline.endTrustedSource(operation) }
+                return CancellationHandle { operation.cancellation.cancel() }
+            }
+        }
+        val coordinator = VideoDiscoveryCoordinator(f.registry, runtime, store, timer, clock, sessionAdmission = f.admission)
+        try {
+            coordinator.setVisibility(true, true)
+            // Mirrors AndroidDiscoveryController.search(): suspend -> start(user search) -> atomic setLifecycle reopen.
+            val searchSuspendGen = coordinator.suspendImmediately()
+            coordinator.start("session", f.profile, allowSessionCandidateVerification = true)
+            assertEquals(0, f.a.searches + f.b.searches)
+            assertEquals(SessionAdmissionStatus.ACTIVE, f.admission.status())
+            coordinator.setLifecycle(true, true, saveActive = false, recordingActive = false, suspensionGeneration = searchSuspendGen)
+            val afterSearch = f.a.searches + f.b.searches
+            assertTrue(afterSearch > 0)
+            assertEquals(SessionAdmissionStatus.ACTIVE, f.admission.status())
+
+            // Media priority active on setLifecycle closes gate and revokes session lease.
+            coordinator.setLifecycle(true, true, saveActive = true, recordingActive = false)
+            assertEquals(SessionAdmissionStatus.INACTIVE, f.admission.status())
+            assertEquals(DiscoveryState.SUSPENDED, coordinator.status().state)
+            coordinator.requestMore()
+            assertEquals(afterSearch, f.a.searches + f.b.searches)
+
+            // Stale generation cannot reopen a newer suspension via setLifecycle.
+            val staleGen = coordinator.suspendImmediately()
+            val newerGen = coordinator.suspendImmediately()
+            coordinator.setLifecycle(true, true, saveActive = false, recordingActive = false, suspensionGeneration = newerGen)
+            coordinator.setLifecycle(false, false, saveActive = false, recordingActive = false, suspensionGeneration = newerGen)
+            coordinator.start("session", f.profile, allowSessionCandidateVerification = true)
+            coordinator.setLifecycle(true, true, saveActive = false, recordingActive = false, suspensionGeneration = staleGen)
+            assertEquals(DiscoveryState.SUSPENDED, coordinator.status().state)
+            assertEquals(afterSearch, f.a.searches + f.b.searches)
+        } finally { coordinator.close() }
+    }
 }

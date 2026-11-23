@@ -6,13 +6,16 @@ import java.net.URI
 
 /** The category is an engine hint, not video evidence. Every returned item stays unverified. */
 internal object SearxngResponseParser {
+    private const val MAX_RAW_ROWS = 500
+
     fun parse(bytes: ByteArray, maxCandidates: Int, check: () -> Unit): List<CandidateUrl> {
         val root = StrictJson.read(bytes, check).objectValue()
         val rows = (root["results"] as? Json.Arr)?.values ?: invalidResponse()
-        if (rows.size > maxCandidates) throw SearxngFailure(SearxngError.TOO_MANY_CANDIDATES)
+        if (rows.size > maxOf(maxCandidates, MAX_RAW_ROWS)) throw SearxngFailure(SearxngError.TOO_MANY_CANDIDATES)
         val found = linkedMapOf<String, CandidateUrl>()
         for (row in rows) {
             check()
+            if (found.size >= maxCandidates) break
             val fields = row.objectValue()
             val rawUrl = fields["url"]?.stringOrNull() ?: continue
             val url = SearxngUrlPolicy.candidate(rawUrl) ?: continue

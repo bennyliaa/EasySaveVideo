@@ -105,7 +105,9 @@ class SearxngProtocolTest {
         assertEquals(listOf("https://video.example.org/a"), parse(json).map { it.pageUrl })
     }
     @Test fun oversizedResultsTextAndUrlsAreBounded() {
-        protocolFails(SearxngError.TOO_MANY_CANDIDATES) { parse("{\"results\":[" + "{}".repeatRows(101) + "]}") }
+        protocolFails(SearxngError.TOO_MANY_CANDIDATES) { parse("{\"results\":[" + "{}".repeatRows(501) + "]}") }
+        val many = (1..150).joinToString(",") { "{\"url\":\"https://videos.example.org/v/$it\",\"title\":\"Video $it\"}" }
+        assertEquals(100, parse("{\"results\":[$many]}").size)
         val value = parse("{\"results\":[{\"url\":\"https://videos.example.org/a\",\"title\":\"${"x".repeat(2048)}\",\"content\":\"${"d".repeat(4096)}\"}]}").single()
         assertEquals(512, value.sourceReported!!.title!!.length)
         assertEquals(2048, value.sourceReported!!.description!!.length)

@@ -253,14 +253,7 @@ class VideoDiscoveryCoordinator(
         active.values.forEach { it.operation.cancellation.cancel() }
     }
 
-    /** A queued resume cannot clear a newer immediate foreground or Save/Record suspension. */
-    fun setVisibility(foreground: Boolean, discoveryVisible: Boolean,
-        suspensionGeneration: Long = currentSuspensionGeneration()) = synchronized(lock) {
-        require(suspensionGeneration >= 0 && suspensionGeneration <= lifecycleSuspensionGeneration.get())
-        if (suspensionGeneration < appliedLifecycleSuspensionGeneration.get()) return
-        val wasOpen = gateOpen
-        scheduler.visibility(foreground, discoveryVisible)
-        appliedLifecycleSuspensionGeneration.set(suspensionGeneration)
+    private fun reconcileGateTransition(wasOpen: Boolean) {
         if (!gateOpen) { sessionAdmission?.revoke(); cancelAll(endRound = false) }
         else if (!wasOpen && !closed) {
             // Immediate suspension may precede a coalesced UI resume. Retire the cancelled
@@ -270,17 +263,32 @@ class VideoDiscoveryCoordinator(
             pump()
         }
     }
+
+    /** A queued resume cannot clear a newer immediate foreground or Save/Record suspension. */
+    fun setVisibility(foreground: Boolean, discoveryVisible: Boolean,
+        suspensionGeneration: Long = currentSuspensionGeneration()) = synchronized(lock) {
+        require(suspensionGeneration >= 0 && suspensionGeneration <= lifecycleSuspensionGeneration.get())
+        if (suspensionGeneration < appliedLifecycleSuspensionGeneration.get()) return
+        val wasOpen = gateOpen
+        scheduler.visibility(foreground, discoveryVisible)
+        appliedLifecycleSuspensionGeneration.set(suspensionGeneration)
+        reconcileGateTransition(wasOpen)
+    }
     fun setPriority(saveActive: Boolean, recordingActive: Boolean) = synchronized(lock) {
         val wasOpen = gateOpen
         scheduler.priority(saveActive, recordingActive)
-        if (!gateOpen) { sessionAdmission?.revoke(); cancelAll(endRound = false) }
-        else if (!wasOpen && !closed) {
-            // Immediate suspension may precede a coalesced UI resume. Retire the cancelled
-            // operation/accounting before reopening; its late failure is not source health.
-            cancelAll(endRound = false)
-            if (scheduler.roundActive) terminalState = null
-            pump()
-        }
+        reconcileGateTransition(wasOpen)
+    }
+    /** Apply visibility and media-priority atomically so reopening never revokes an active session lease on an intermediate closed gate. */
+    fun setLifecycle(foreground: Boolean, discoveryVisible: Boolean, saveActive: Boolean, recordingActive: Boolean,
+        suspensionGeneration: Long = currentSuspensionGeneration()) = synchronized(lock) {
+        require(suspensionGeneration >= 0 && suspensionGeneration <= lifecycleSuspensionGeneration.get())
+        if (suspensionGeneration < appliedLifecycleSuspensionGeneration.get()) return
+        val wasOpen = gateOpen
+        scheduler.priority(saveActive, recordingActive)
+        scheduler.visibility(foreground, discoveryVisible)
+        appliedLifecycleSuspensionGeneration.set(suspensionGeneration)
+        reconcileGateTransition(wasOpen)
     }
     fun setMode(mode: DiscoveryMode) = synchronized(lock) {
         val previous = scheduler.mode

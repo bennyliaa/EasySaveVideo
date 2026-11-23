@@ -59,6 +59,11 @@ data class DiscoveryUiState(
     val pendingAdmission: Map<String, SourceAdmissionStatus> = emptyMap(),
 ) { override fun toString() = "DiscoveryUiState([redacted])" }
 
+internal fun hasStaleOsSignals(os: DiscoveryOsPowerSnapshot): Boolean =
+    os.state == OsObservationState.OBSERVING &&
+        (os.battery != OsSignalAge.FRESH || os.saver != OsSignalAge.FRESH ||
+            os.thermal != OsSignalAge.FRESH || os.network != OsSignalAge.FRESH)
+
 class AndroidDiscoveryController(context: Context, private val errors: ErrorSink) : AutoCloseable {
     private val store = AndroidDiscoveryStore(context)
     private val appContext = context.applicationContext
@@ -106,6 +111,9 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
     private val desiredPower = AtomicReference(PowerInput(DiscoveryPowerSelection(null,
         DiscoveryPowerSignals(enabled = true)), DiscoveryOsPowerSnapshot()))
     private data class PendingPowerChange(val coordinator: VideoDiscoveryCoordinator?, val revision: Long?, val input: PowerInput)
+    private var latestPowerChange: PendingPowerChange? = null
+    private var appliedPowerCoordinator: VideoDiscoveryCoordinator? = null
+    private var appliedPowerRevision: Long = -1L
     private val powerDelivery = DiscoveryLatestDelivery<PendingPowerChange>(
         enqueue = { action -> if (closed.get()) false else try { io.execute(action); true } catch (_: Exception) { false } },
         consume = { change -> if (!closed.get()) guarded { applyPowerChange(change) } })
@@ -264,6 +272,10 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
                 val c = coordinator ?: return@submit
                 if (!initialized || unavailable || intentGeneration != filterIntentGeneration ||
                     managementRevision != CommonsSourceRegistration.managementRevision || target != currentControlTarget(c) || demo != expected.demo) return@submit
+                ensureFreshOsSignalsForExplicitDemand(c)
+                if (closed.get() || !initialized || unavailable || coordinator !== c || !foreground || !visible ||
+                    intentGeneration != filterIntentGeneration || managementRevision != CommonsSourceRegistration.managementRevision ||
+                    target != currentControlTarget(c) || demo != expected.demo) return@submit
                 pageIndex = 0; pageDemandPending = true; notice = null
                 c.start(SESSION, profile(DiscoveryPresentationPolicy.boundedQuery(expected.query.trim()), filters),
                     allowSessionCandidateVerification = !demo, diagnosticsCapture = diagnosticsCapture)
@@ -335,7 +347,12 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         // A write that fenced the previous/null reference is caught by this recheck.
         if (!configurationCurrent(claim, verification)) { c.suspendSourcesImmediately(); return }
         appliedSourceIntent = expectedIntent
-        val power = desiredPower.get()
+        val power = synchronized(powerLock) {
+            appliedPowerCoordinator = c
+            appliedPowerRevision = 0L
+            latestPowerChange = null
+            desiredPower.get()
+        }
         c.setPowerSignals(power.selection.signals, 0L)
         appliedPowerScenario = power.selection.scenarioId
         appliedOsPower = power.os
@@ -415,8 +432,7 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         val generation = c.currentSuspensionGeneration()
         val saving = saveActive; val recording = recordingActive
         val active = foreground; val shown = visible
-        c.setPriority(saving, recording)
-        c.setVisibility(active, shown, generation)
+        c.setLifecycle(active, shown, saving, recording, generation)
     }
     fun setVisibility(isForeground: Boolean, discoveryVisible: Boolean) {
         if (!isForeground || !discoveryVisible) {
@@ -429,6 +445,7 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         foreground = isForeground; visible = discoveryVisible
         if (!isForeground || !discoveryVisible) coordinator?.suspendImmediately()
         osSignals.setActive(isForeground && discoveryVisible)
+        synchronized(powerLock) { (powerLock as Object).notifyAll() }
         submit {
             coordinator?.let(::applyLifecycle)
             if (!isForeground || !discoveryVisible) nextPageDemand.cancel()
@@ -462,22 +479,73 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
     }
     private fun offerPowerLocked(snapshot: DiscoveryOsPowerSnapshot) {
         val input = PowerInput(simulatedPower ?: DiscoveryPowerSelection(null, snapshot.signals), snapshot)
-        if (desiredPower.getAndSet(input) == input) return
+        if (desiredPower.getAndSet(input) == input) {
+            (powerLock as Object).notifyAll()
+            return
+        }
         thumbnails.withdraw()
         val c = coordinator
         val revision = c?.suspendPowerImmediately()
         // Every changed observation fences immediately, before the bounded executor delivery.
-        powerDelivery.offer(PendingPowerChange(c, revision, input))
+        val pending = PendingPowerChange(c, revision, input)
+        latestPowerChange = pending
+        (powerLock as Object).notifyAll()
+        powerDelivery.offer(pending)
     }
     private fun applyPowerChange(change: PendingPowerChange) {
         val c = coordinator
         if (c != null && change.coordinator === c) {
+            val revision = requireNotNull(change.revision)
+            val alreadyApplied = synchronized(powerLock) {
+                appliedPowerCoordinator === c && revision <= appliedPowerRevision
+            }
+            if (alreadyApplied) return
             pageDemandPending = false
-            c.setPowerSignals(change.input.selection.signals, requireNotNull(change.revision))
+            c.setPowerSignals(change.input.selection.signals, revision)
+            synchronized(powerLock) {
+                if (appliedPowerCoordinator !== c || revision > appliedPowerRevision) {
+                    appliedPowerCoordinator = c
+                    appliedPowerRevision = revision
+                }
+            }
             // No page materialization, setVisibility, new round, or requestMore on relaxation.
             appliedPowerScenario = change.input.selection.scenarioId
             appliedOsPower = change.input.os
             refresh(readOnly = true)
+        }
+    }
+    /** Run only on [io]: renew expired OS signal leases synchronously before starting explicit user demand. */
+    private fun ensureFreshOsSignalsForExplicitDemand(c: VideoDiscoveryCoordinator) {
+        val needsRefresh = synchronized(powerLock) { simulatedPower == null && hasStaleOsSignals(desiredPower.get().os) }
+        if (!needsRefresh) return
+        osSignals.refresh()
+        val deadlineMs = SystemClock.elapsedRealtime() + 1_500L
+        val readyChange = synchronized(powerLock) {
+            while (!closed.get() && foreground && visible && simulatedPower == null &&
+                hasStaleOsSignals(desiredPower.get().os)) {
+                val remaining = deadlineMs - SystemClock.elapsedRealtime()
+                if (remaining <= 0L) break
+                try { (powerLock as Object).wait(remaining) }
+                catch (_: InterruptedException) { Thread.currentThread().interrupt(); break }
+            }
+            latestPowerChange?.takeIf { it.coordinator === c }
+        }
+        if (readyChange != null) {
+            val revision = requireNotNull(readyChange.revision)
+            val shouldApply = synchronized(powerLock) {
+                appliedPowerCoordinator !== c || revision > appliedPowerRevision
+            }
+            if (shouldApply) {
+                c.setPowerSignals(readyChange.input.selection.signals, revision)
+                synchronized(powerLock) {
+                    if (appliedPowerCoordinator !== c || revision > appliedPowerRevision) {
+                        appliedPowerCoordinator = c
+                        appliedPowerRevision = revision
+                    }
+                }
+                appliedPowerScenario = readyChange.input.selection.scenarioId
+                appliedOsPower = readyChange.input.os
+            }
         }
     }
 
@@ -512,6 +580,9 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         submit {
             try {
                 if (!initialized || unavailable) return@submit
+                val c = coordinator ?: return@submit
+                ensureFreshOsSignalsForExplicitDemand(c)
+                if (closed.get() || !initialized || unavailable || coordinator !== c || !foreground || !visible) return@submit
                 pageIndex = 0; pageDemandPending = true; notice = null
                 coordinator?.start(SESSION, profile(bounded, filters), allowSessionCandidateVerification = !demo,
                     diagnosticsCapture = diagnosticsCapture)
@@ -549,6 +620,10 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
                     nextPageDemand.cancel()
                     if (from > 0 && checkpoint.pool.pages.any { it.pageIndex == from - 1 }) pageIndex = from - 1
                 } else {
+                    ensureFreshOsSignalsForExplicitDemand(c)
+                    if (closed.get() || coordinator !== c || target != currentControlTarget(c) || from != pageIndex ||
+                        lifecycle != pageLifecycle.get() || !foreground || !visible ||
+                        managementRevision != CommonsSourceRegistration.managementRevision) return@submit
                     if (!DiscoveryPagerPolicy.canAdvance(from, checkpoint.pool.pages.size, c.status()) ||
                         !nextPageDemand.begin(target, from, lifecycle)) return@submit
                     if (lifecycle != pageLifecycle.get() || !foreground || !visible) {
@@ -595,7 +670,10 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
     fun retry() = submit {
         if (unavailable) { notice = DiscoveryNotice.STORAGE_RETRY_UNAVAILABLE; refresh() }
         else if (nextPageDemand.targetPage(coordinator?.let(::currentControlTarget), pageIndex, pageLifecycle.get()) == null) {
-            pageDemandPending = true; coordinator?.requestMore(); notice = null; refresh()
+            val c = coordinator ?: return@submit
+            ensureFreshOsSignalsForExplicitDemand(c)
+            if (closed.get() || unavailable || !foreground || !visible || coordinator !== c) return@submit
+            pageDemandPending = true; c.requestMore(); notice = null; refresh()
         }
     }
     /** Reads only local counts; never initializes a source, materializes a page, or creates demand. */
@@ -830,6 +908,7 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
     }
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        synchronized(powerLock) { (powerLock as Object).notifyAll() }
         revokeCommonsStageDiagnostics()
         localControlOwner.close()
         thumbnailMaintenanceSubscription.close(); thumbnails.close()
