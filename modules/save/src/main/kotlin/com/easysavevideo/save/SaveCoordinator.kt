@@ -1039,6 +1039,37 @@ class SaveCoordinator(
         } catch (_: Exception) { false } // Exact residue remains pending; success stays success.
     }
 
+    private fun readTerminalCleanupEntries(storage: ControlledDirectStorage): Pair<List<DirectTerminalCleanupEntry>, Boolean>? {
+        val limit = minOf(limits.maxRecoveryEntries, 32)
+        val page = try { storage.terminalCleanupPage(terminalCleanupCursor, limit) }
+            catch (_: Exception) { DirectTerminalCleanupPage.Unreadable }
+        if (page !is DirectTerminalCleanupPage.Readable || page.entries.size > limit) return null
+        val entries = page.entries.toList()
+        if (entries.size > limit || (entries.isEmpty() && page.hasMore)) return null
+        var prior = terminalCleanupCursor
+        for (entry in entries) {
+            if (entry.cursor <= prior) return null
+            prior = entry.cursor
+        }
+        return entries to page.hasMore
+    }
+
+    private fun terminalCleanupCandidate(entry: DirectTerminalCleanupEntry): SaveRecord? =
+        entry.record?.takeIf { it.request.method == TaskMethod.DIRECT && it.task.state.isTerminal && it.artifact != null }
+
+    /** Read-only SQL probe so empty periodic scans never claim media-task priority or suspend discovery. */
+    fun hasTerminalCleanupDue(): Boolean {
+        val storage = controlledDirect?.storage ?: return false
+        if (!terminalCleanupSweeping.compareAndSet(false, true)) return false
+        try {
+            if (resourcesUnreleased()) return false
+            val (entries, hasMore) = readTerminalCleanupEntries(storage) ?: return false
+            val eligible = entries.any { terminalCleanupCandidate(it) != null }
+            if (!eligible) terminalCleanupCursor = if (hasMore) entries.last().cursor else 0L
+            return eligible
+        } finally { terminalCleanupSweeping.set(false) }
+    }
+
     /**
      * One bounded ledger page on the existing control worker. This never creates a Runtime,
      * execution Claim, source lease, native binding or network request. Failed/skipped keys remain
@@ -1050,25 +1081,13 @@ class SaveCoordinator(
         try {
             val bounded = boundedCleanupContext(context)
             if (bounded.stopReason(clock.nowMillis()) != null || resourcesUnreleased()) return
-            val limit = minOf(limits.maxRecoveryEntries, 32)
-            val page = try { storage.terminalCleanupPage(terminalCleanupCursor, limit) }
-                catch (_: Exception) { DirectTerminalCleanupPage.Unreadable }
-            if (page !is DirectTerminalCleanupPage.Readable) return
-            if (page.entries.size > limit) return
-            val entries = page.entries.toList()
-            if (entries.size > limit || (entries.isEmpty() && page.hasMore)) return
-            var prior = terminalCleanupCursor
-            for (entry in entries) {
-                if (entry.cursor <= prior) return
-                prior = entry.cursor
-            }
+            val (entries, hasMore) = readTerminalCleanupEntries(storage) ?: return
             for (entry in entries) {
                 if (bounded.stopReason(clock.nowMillis()) != null || resourcesUnreleased()) return
-                entry.record?.takeIf { it.request.method == TaskMethod.DIRECT && it.task.state.isTerminal && it.artifact != null }
-                    ?.let { cleanupTerminalRecord(it, bounded, typedOnly = true) }
+                terminalCleanupCandidate(entry)?.let { cleanupTerminalRecord(it, bounded, typedOnly = true) }
                 terminalCleanupCursor = entry.cursor
             }
-            if (!page.hasMore) terminalCleanupCursor = 0L
+            if (!hasMore) terminalCleanupCursor = 0L
         } finally { terminalCleanupSweeping.set(false) }
     }
 

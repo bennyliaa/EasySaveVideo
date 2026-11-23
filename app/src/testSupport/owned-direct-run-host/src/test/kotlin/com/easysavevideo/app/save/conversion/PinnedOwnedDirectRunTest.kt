@@ -9,7 +9,9 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.StatsDataSource
 import androidx.media3.exoplayer.source.ProgressiveMediaExtractor
+import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorOutput
+import androidx.media3.extractor.PositionHolder
 import androidx.media3.extractor.TrackOutput
 import androidx.media3.extractor.SeekMap
 import androidx.media3.common.util.ParsableByteArray
@@ -98,6 +100,7 @@ object PinnedOwnedDirectRunTest {
             test("native_unsupported_mapping_editor_$editor") { nativeMapping(editor, PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, TransformerError.UNSUPPORTED_PROFILE) }
             test("unregistered_cause_is_not_original_editor_$editor") { nativeMapping(editor, PlaybackException.ERROR_CODE_IO_UNSPECIFIED, TransformerError.EXECUTION_FAILED) }
         }
+        test("shared_binding_second_pass_matches_probe") { sharedBindingSecondPassMatchesProbe() }
         test("all_host_callbacks_drained") {
             check(HandlerThread.drainAll(5_000)); check(backgroundFailures.isEmpty())
         }
@@ -493,6 +496,40 @@ object PinnedOwnedDirectRunTest {
         }
         override fun endTracks() = Unit
         override fun seekMap(map: SeekMap) = Unit
+    }
+    private fun sharedBindingSecondPassMatchesProbe() {
+        val bytes = F.declaredTimeline(33_333_333, 100.0, false)
+        val owned = object : WebmOwnedInput {
+            override val length: Long = bytes.size.toLong()
+            override fun validateIdentity() = Unit
+            override fun readAt(offset: Long, target: ByteArray, targetOffset: Int, length: Int): Int {
+                val available = (bytes.size.toLong() - offset).coerceAtMost(length.toLong()).toInt()
+                System.arraycopy(bytes, offset.toInt(), target, targetOffset, available)
+                return available
+            }
+        }
+        val binding = WebmInputBinding(owned, WebmProbeLimits(maxIoBytes = bytes.size.toLong() * 8L)) {}
+        fun runPass(): WebmTransportFacts {
+            val parser = WebmExtractorFactory(binding).create()
+            return try {
+                val input = parser.newInput()
+                check(parser.sniff(input))
+                input.resetPeekPosition()
+                parser.init(Discard)
+                val holder = PositionHolder()
+                while (parser.read(input, holder) != Extractor.RESULT_END_OF_INPUT) binding.check()
+                parser.finish()
+            } finally {
+                parser.release()
+            }
+        }
+        val first = runPass()
+        val second = runPass()
+        check(first.checkedHeaders > 0L && first.delegatedPayloads > 0L)
+        check(second.checkedHeaders == first.checkedHeaders && second.delegatedPayloads == first.delegatedPayloads)
+        check(binding.headerChecks == first.checkedHeaders * 2L && binding.payloadDelegations == first.delegatedPayloads * 2L)
+        val attempt = unsafe.allocateInstance(OwnedDirectTranscodeAttempt::class.java) as OwnedDirectTranscodeAttempt
+        check(call<Boolean>(attempt, "sameFinishedTransport", first, second))
     }
     private fun pinned(type: Class<*>, artifact: String) {
         val expected = File(requireNotNull(System.getProperty("esv.webm.output")), "jars/media3-$artifact-1.11.1.jar").canonicalFile

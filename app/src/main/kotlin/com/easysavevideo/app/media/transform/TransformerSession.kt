@@ -4,6 +4,7 @@ import android.media.MediaExtractor
 import android.os.Handler
 import androidx.media3.exoplayer.util.ReleasableExecutor
 import androidx.media3.transformer.Transformer
+import com.easysavevideo.app.save.storage.OwnedDirectTechnicalDiagnostics
 import com.easysavevideo.core.model.OperationStopReason
 import java.util.Collections
 import java.util.concurrent.*
@@ -17,7 +18,15 @@ internal class TransformerSession(
     val limits: TransformerSessionLimits,
     private val callerCheckpoint: () -> Unit,
     private val callerStopReason: () -> OperationStopReason?,
+    private val cancelDispatcher: ((() -> Unit) -> Boolean)? = null,
 ) : TransformerSessionControl {
+    internal class TrackedCodec(
+        private val releaseAction: () -> Unit,
+        private val isReleased: () -> Boolean,
+    ) {
+        fun released(): Boolean = isReleased()
+        fun release() = releaseAction()
+    }
     private val workerEntry = AtomicReference<TransformerWorkerEntry?>()
     private var finishStarted = false
     @Synchronized override fun requireNewInvocation() {
@@ -57,6 +66,16 @@ internal class TransformerSession(
     val processorsReleased = AtomicInteger()
     val executors = Collections.synchronizedList(ArrayList<ThreadPoolExecutor>())
     val retainedObjects = Collections.synchronizedList(ArrayList<Any>())
+    private val trackedCodecs = Collections.synchronizedList(ArrayList<TrackedCodec>())
+    internal fun registerTrackedCodec(codec: TrackedCodec) {
+        synchronized(trackedCodecs) {
+            if (trackedCodecs.size >= limits.maxCodecs) {
+                closeFailed.set(true)
+                throw TransformerFailure(TransformerError.SOURCE_LIMIT)
+            }
+            trackedCodecs.add(codec)
+        }
+    }
     private val readers = LinkedHashMap<TransformerOwnedSource, AutoCloseable>()
     private var releasingSource: TransformerOwnedSource? = null
     @Synchronized fun requireSourceRelease(source: TransformerOwnedSource) {
@@ -172,25 +191,56 @@ internal class TransformerSession(
         val executor = newExecutor("esv-edit-reader", 16)
         return ReleasableExecutor.from(executor) { it.shutdown() }
     }
+    internal fun isStopping(): Boolean = abandoned.get() || cancelPosted.get()
     override fun abandon() { freezeCleanupDeadline(); abandoned.set(true); postCancel() }
     fun postCancel() {
         freezeCleanupDeadline() // The first abandon/cancel and finish share one fixed deadline.
         if (!cancelPosted.compareAndSet(false, true)) return
-        if (!handler.post {
+        val task = {
             try { transformer.getAndSet(null)?.cancel(); cancelReturned.complete(true) }
             catch (_: Throwable) { closeFailed.set(true); cancelReturned.complete(false) }
-        }) { closeFailed.set(true); cancelReturned.complete(false) }
+            Unit
+        }
+        val scheduled = cancelDispatcher?.invoke(task) ?: handler.post(task)
+        if (!scheduled) { closeFailed.set(true); cancelReturned.complete(false) }
     }
-    private fun nativeReleaseConfirmed(): Boolean =
+    private fun nativeReleaseWithoutCodecsConfirmed(): Boolean =
         !closeFailed.get() && synchronized(this) { !writerAcquisitionPending && !writerAcquisitionUnknown } &&
             probeExtractor == null &&
             (!hasTransformer || TransformerSilentDiagnostics.consistent(this)) &&
             (!hasTransformer || (cancelReturned.isDone && cancelReturned.getNow(false))) &&
-            (!muxerCreated || muxerReleased) && codecsCreated.get() == codecsReleased.get() &&
+            (!muxerCreated || muxerReleased) &&
             loadersCreated.get() == loadersReleased.get() && playbackThreads.size >= loadersCreated.get() &&
             processorsCreated.get() == processorsReleased.get() &&
             nativeThreads.none { it.isAlive } && synchronized(executors) { executors.all { it.isTerminated } } &&
             synchronized(openInputs) { openInputs.isEmpty() }
+
+    private fun nativeReleaseConfirmed(): Boolean =
+        nativeReleaseWithoutCodecsConfirmed() && codecsCreated.get() == codecsReleased.get()
+
+    /**
+     * Backstop release for codecs orphaned before Media3 registered their exporter (Media3 1.11.1):
+     * requires Transformer start, cancel() returned, at least one native thread registered, and all
+     * native threads, playback threads, GL processors, muxers, executors and inputs already terminated.
+     */
+    private fun canRunCodecBackstop(): Boolean =
+        hasTransformer && nativeReleaseWithoutCodecsConfirmed() &&
+            codecsCreated.get() > codecsReleased.get() &&
+            nativeThreads.isNotEmpty() &&
+            releaseOrder.allowsCodecRelease()
+
+    private fun runCodecBackstop() {
+        val pending = synchronized(trackedCodecs) { trackedCodecs.filter { !it.released() } }
+        if (pending.isEmpty()) return
+        var attempted = 0
+        var succeeded = 0
+        for (codec in pending) {
+            attempted++
+            try { codec.release(); succeeded++ }
+            catch (_: Throwable) { closeFailed.set(true) }
+        }
+        OwnedDirectTechnicalDiagnostics.activeEvent(OwnedDirectTechnicalDiagnostics.Event.CODEC_BACKSTOP_RELEASE, detail = "attempted:$attempted:succeeded:$succeeded")
+    }
 
     override fun finish(): Boolean {
         val end = synchronized(this) {
@@ -201,9 +251,19 @@ internal class TransformerSession(
             freezeCleanupDeadline()
         }
         if (hasTransformer) postCancel()
+        var backstopAttempted = false
         while (!nativeReleaseConfirmed() && System.nanoTime() < end) {
             if (closeFailed.get()) return false
+            if (!backstopAttempted && canRunCodecBackstop()) {
+                backstopAttempted = true
+                runCodecBackstop()
+                continue
+            }
             try { Thread.sleep(10) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); return false }
+        }
+        if (!nativeReleaseConfirmed() && !backstopAttempted && !closeFailed.get() && canRunCodecBackstop()) {
+            backstopAttempted = true
+            runCodecBackstop()
         }
         if (!nativeReleaseConfirmed()) return false
         // This is the only point that releases native duplicate/source or staging writer fences.

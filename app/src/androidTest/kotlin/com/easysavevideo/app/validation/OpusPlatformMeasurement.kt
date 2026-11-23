@@ -6,8 +6,12 @@ import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import androidx.media3.common.MimeTypes
+import androidx.media3.container.OpusUtil
+import androidx.media3.transformer.EncoderSelector
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -146,14 +150,15 @@ internal object OpusPlatformMeasurement {
      */
     fun chirpOffset(decoded: ShortArray, frames: Int, maxLag: Int = 2_000): JSONObject {
         val from = 4_800; val to = 28_800
+        val ref = DoubleArray(to - from) { chirp(from + it, frames).toDouble() }
         var bestLag = 0; var best = Double.NEGATIVE_INFINITY
         var refEnergy = 0.0
-        for (i in from until to) { val r = chirp(i, frames).toDouble(); refEnergy += r * r }
+        for (r in ref) refEnergy += r * r
         for (lag in -maxLag..maxLag) {
             var sum = 0.0
             for (i in from until to) {
                 val at = i + lag
-                if (at in decoded.indices) sum += decoded[at].toDouble() * chirp(i, frames)
+                if (at in decoded.indices) sum += decoded[at].toDouble() * ref[i - from]
             }
             if (sum > best) { best = sum; bestLag = lag }
         }
@@ -244,6 +249,261 @@ internal object OpusPlatformMeasurement {
         return out to meta
     }
 
+    /** Read-only query of platform AVC encoders and resolution capabilities; never creates a codec. */
+    @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+    fun avcEncoderCapabilities(): JSONArray {
+        val media3Order = try {
+            EncoderSelector.DEFAULT.selectEncoderInfos(MimeTypes.VIDEO_H264).map { it.name }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        val out = JSONArray()
+        for (info in MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos) {
+            if (!info.isEncoder || info.supportedTypes.none { it.equals(MediaFormat.MIMETYPE_VIDEO_AVC, ignoreCase = true) }) continue
+            val vc = try { info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)?.videoCapabilities } catch (_: Throwable) { null }
+            val entry = JSONObject()
+                .put("name", info.name)
+                .put("is_software_only", info.isSoftwareOnly)
+                .put("is_hardware_accelerated", info.isHardwareAccelerated)
+                .put("media3_default_rank", media3Order.indexOf(info.name))
+            if (vc != null) {
+                entry.put("width_range", "${vc.supportedWidths.lower}..${vc.supportedWidths.upper}")
+                    .put("height_range", "${vc.supportedHeights.lower}..${vc.supportedHeights.upper}")
+                    .put("width_alignment", vc.widthAlignment)
+                    .put("height_alignment", vc.heightAlignment)
+                    .put("supports_64x64", vc.isSizeSupported(64, 64))
+                    .put("supports_320x240", vc.isSizeSupported(320, 240))
+                    .put("supports_640x360", vc.isSizeSupported(640, 360))
+            }
+            out.put(entry)
+        }
+        return out
+    }
+
+    /**
+     * Prepare a spec-compliant pipeline-ready copy of the generated synthetic VP8+Opus WebM sample:
+     * patches OpusHead pre_skip, inserts CodecDelay + SeekPreRoll on A_OPUS, sets VP8 DefaultDuration,
+     * normalizes Info Duration, and converts the last Opus SimpleBlock to BlockGroup + DiscardPadding
+     * so totalCodedFrames - preSkip - DiscardPadding == fedAudioFrames.
+     */
+    fun preparePipelineSample(
+        bytes: ByteArray,
+        fps: Int,
+        durationSeconds: Int,
+        fedAudioFrames: Long,
+        codecDelayNs: Long = 6_500_000L,
+        seekPrerollNs: Long = 80_000_000L,
+        preSkip: Int = 312,
+    ): Pair<ByteArray, JSONObject> {
+        fun idBytes(id: Int): ByteArray = when {
+            id > 0xFFFFFF -> byteArrayOf((id ushr 24).toByte(), (id ushr 16).toByte(), (id ushr 8).toByte(), id.toByte())
+            id > 0xFFFF -> byteArrayOf((id ushr 16).toByte(), (id ushr 8).toByte(), id.toByte())
+            id > 0xFF -> byteArrayOf((id ushr 8).toByte(), id.toByte())
+            else -> byteArrayOf(id.toByte())
+        }
+        fun vintBytes(value: Long, minWidth: Int = 1): ByteArray {
+            var width = minWidth
+            while (width < 8 && value >= (1L shl (7 * width)) - 1) width++
+            check(value < (1L shl (7 * width)) - 1) { "VINT_OVERFLOW" }
+            return ByteArray(width).also { out ->
+                for (i in 0 until width) out[i] = ((value ushr (8 * (width - 1 - i))) and 255).toByte()
+                out[0] = (out[0].toInt() or (0x80 shr (width - 1))).toByte()
+            }
+        }
+        fun ebmlEl(id: Int, payload: ByteArray) = idBytes(id) + vintBytes(payload.size.toLong()) + payload
+        fun uintEl(id: Int, value: Long): ByteArray {
+            val raw = ByteBuffer.allocate(8).putLong(value).array()
+            val start = (0 until 7).firstOrNull { raw[it].toInt() != 0 } ?: 7
+            val body = raw.copyOfRange(start, 8)
+            return ebmlEl(id, body)
+        }
+        fun float64El(id: Int, value: Double): ByteArray =
+            ebmlEl(id, ByteBuffer.allocate(8).putDouble(value).array())
+
+        // Splice replacement inside an ordered chain of enclosing masters (outermost -> innermost),
+        // updating vint sizes (widening if a master size grows past its vint capacity) and Segment offsets.
+        fun spliceInSegment(data: ByteArray, at: Int, removeLen: Int, insert: ByteArray, chainIds: List<Long>): ByteArray {
+            val e = Ebml(data)
+            val seg = e.children(0, data.size.toLong()).single { it.id == 0x18538067L }
+            val chain = mutableListOf<Ebml.El>()
+            var parentFrom = 0L; var parentTo = data.size.toLong()
+            for (targetId in chainIds) {
+                val found = e.children(parentFrom, parentTo).first { it.id == targetId && at >= it.dataStart && at + removeLen <= it.dataEnd }
+                chain += found; parentFrom = found.dataStart; parentTo = found.dataEnd
+            }
+            var cur = data.copyOfRange(0, at) + insert + data.copyOfRange(at + removeLen, data.size)
+            var totalDelta = insert.size - removeLen
+            val segDataStart = seg.dataStart
+            val oldEditRel = at - segDataStart
+            // Update masters from innermost to outermost.
+            for (idx in chain.lastIndex downTo 0) {
+                val m = chain[idx]
+                if (m.unknownSize) continue
+                val newSize = m.size + totalDelta
+                val needed = vintBytes(newSize, m.sizeWidth)
+                if (needed.size == m.sizeWidth) {
+                    System.arraycopy(needed, 0, cur, m.sizeAt, needed.size)
+                } else {
+                    // Widen size vint in place and expand totalDelta for enclosing masters.
+                    cur = cur.copyOfRange(0, m.sizeAt) + needed + cur.copyOfRange(m.sizeAt + m.sizeWidth, cur.size)
+                    totalDelta += needed.size - m.sizeWidth
+                }
+            }
+            // Update Segment-relative SeekHead / Cues offsets pointing past edit point.
+            val after = Ebml(cur)
+            val newSeg = after.children(0, cur.size.toLong()).single { it.id == 0x18538067L }
+            val newSegStart = newSeg.dataStart
+            for (child in after.children(newSeg.dataStart, newSeg.dataEnd)) {
+                when (child.id) {
+                    0x114D9B74L -> for (seek in after.children(child.dataStart, child.dataEnd).filter { it.id == 0x4DBBL })
+                        for (pos in after.children(seek.dataStart, seek.dataEnd).filter { it.id == 0x53ACL })
+                            if (after.uint(pos) > oldEditRel) after.setUint(cur, pos, after.uint(pos) + totalDelta)
+                    0x1C53BB6BL -> for (pt in after.children(child.dataStart, child.dataEnd).filter { it.id == 0xBBL })
+                        for (tr in after.children(pt.dataStart, pt.dataEnd).filter { it.id == 0xB7L })
+                            for (pos in after.children(tr.dataStart, tr.dataEnd).filter { it.id == 0xF1L })
+                                if (after.uint(pos) > oldEditRel) after.setUint(cur, pos, after.uint(pos) + totalDelta)
+                }
+            }
+            check(newSegStart == segDataStart || !seg.unknownSize)
+            return cur
+        }
+
+        // Step 1: Patch OpusHead pre_skip.
+        var cur = withPreSkip(bytes, preSkip).first
+
+        // Step 2: Ensure CodecDelay (0x56AA) and SeekPreRoll (0x56BB) on A_OPUS TrackEntry.
+        run {
+            val e = Ebml(cur)
+            val seg = e.children(0, cur.size.toLong()).single { it.id == 0x18538067L }
+            val tracks = e.children(seg.dataStart, seg.dataEnd).single { it.id == 0x1654AE6BL }
+            val opusEntry = e.children(tracks.dataStart, tracks.dataEnd).filter { it.id == 0xAEL }.single { entry ->
+                e.children(entry.dataStart, entry.dataEnd).any { it.id == 0x86L && String(e.payload(it), Charsets.US_ASCII) == "A_OPUS" }
+            }
+            val existing = e.children(opusEntry.dataStart, opusEntry.dataEnd)
+            val extra = ByteArrayOutputStream().apply {
+                if (existing.none { it.id == 0x56AAL }) write(uintEl(0x56AA, codecDelayNs))
+                if (existing.none { it.id == 0x56BBL }) write(uintEl(0x56BB, seekPrerollNs))
+            }.toByteArray()
+            if (extra.isNotEmpty()) {
+                cur = spliceInSegment(cur, opusEntry.dataEnd.toInt(), 0, extra, listOf(0x18538067L, 0x1654AE6BL, 0xAEL))
+            }
+        }
+
+        // Step 3: Set VP8 DefaultDuration (0x23E383) = 1_000_000_000L / fps.
+        val defaultDurationNs = 1_000_000_000L / fps
+        run {
+            val e = Ebml(cur)
+            val seg = e.children(0, cur.size.toLong()).single { it.id == 0x18538067L }
+            val tracks = e.children(seg.dataStart, seg.dataEnd).single { it.id == 0x1654AE6BL }
+            val vp8Entry = e.children(tracks.dataStart, tracks.dataEnd).filter { it.id == 0xAEL }.single { entry ->
+                e.children(entry.dataStart, entry.dataEnd).any { it.id == 0x86L && String(e.payload(it), Charsets.US_ASCII) == "V_VP8" }
+            }
+            val oldDefault = e.children(vp8Entry.dataStart, vp8Entry.dataEnd).firstOrNull { it.id == 0x23E383L }
+            val replacement = uintEl(0x23E383, defaultDurationNs)
+            val at = (oldDefault?.start ?: vp8Entry.dataEnd).toInt()
+            val del = if (oldDefault != null) (oldDefault.dataEnd - oldDefault.start).toInt() else 0
+            cur = spliceInSegment(cur, at, del, replacement, listOf(0x18538067L, 0x1654AE6BL, 0xAEL))
+        }
+
+        // Step 4: Ensure exact Info Duration (0x4489) matching durationSeconds.
+        var timecodeScaleNs = 1_000_000L
+        var infoDurationTicks = 0.0
+        run {
+            val e = Ebml(cur)
+            val seg = e.children(0, cur.size.toLong()).single { it.id == 0x18538067L }
+            val info = e.children(seg.dataStart, seg.dataEnd).single { it.id == 0x1549A966L }
+            val infoChildren = e.children(info.dataStart, info.dataEnd)
+            infoChildren.firstOrNull { it.id == 0x2AD7B1L }?.let { timecodeScaleNs = e.uint(it) }
+            infoDurationTicks = durationSeconds.toDouble() * 1_000_000_000.0 / timecodeScaleNs
+            val oldDur = infoChildren.firstOrNull { it.id == 0x4489L }
+            if (oldDur != null && (oldDur.dataEnd - oldDur.dataStart).toInt() == 4) {
+                val f32 = ByteBuffer.allocate(4).putFloat(infoDurationTicks.toFloat()).array()
+                cur = cur.copyOf()
+                System.arraycopy(f32, 0, cur, oldDur.dataStart.toInt(), 4)
+            } else if (oldDur != null && (oldDur.dataEnd - oldDur.dataStart).toInt() == 8) {
+                val f64 = ByteBuffer.allocate(8).putDouble(infoDurationTicks).array()
+                cur = cur.copyOf()
+                System.arraycopy(f64, 0, cur, oldDur.dataStart.toInt(), 8)
+            } else {
+                val replacement = float64El(0x4489, infoDurationTicks)
+                val at = (oldDur?.start ?: info.dataEnd).toInt()
+                val del = if (oldDur != null) (oldDur.dataEnd - oldDur.dataStart).toInt() + (oldDur.dataStart - oldDur.start).toInt() else 0
+                cur = spliceInSegment(cur, at, del, replacement, listOf(0x18538067L, 0x1549A966L))
+            }
+        }
+
+        // Step 5: Walk all Opus blocks in Clusters, count coded samples, and tag final block with DiscardPadding.
+        var totalCodedFrames = 0L
+        var discardPaddingFrames = 0L
+        var discardPaddingNs = 0L
+        run {
+            val e = Ebml(cur)
+            val seg = e.children(0, cur.size.toLong()).single { it.id == 0x18538067L }
+            val tracks = e.children(seg.dataStart, seg.dataEnd).single { it.id == 0x1654AE6BL }
+            val opusEntry = e.children(tracks.dataStart, tracks.dataEnd).filter { it.id == 0xAEL }.single { entry ->
+                e.children(entry.dataStart, entry.dataEnd).any { it.id == 0x86L && String(e.payload(it), Charsets.US_ASCII) == "A_OPUS" }
+            }
+            val opusTrackNumber = e.uint(e.children(opusEntry.dataStart, opusEntry.dataEnd).single { it.id == 0xD7L })
+            var lastOpusBlock: Ebml.El? = null
+            var lastOpusPayload: ByteArray? = null
+            for (cluster in e.children(seg.dataStart, seg.dataEnd).filter { it.id == 0x1F43B675L }) {
+                for (child in e.children(cluster.dataStart, cluster.dataEnd)) {
+                    val blockEl = when (child.id) {
+                        0xA3L -> child
+                        0xA0L -> e.children(child.dataStart, child.dataEnd).firstOrNull { it.id == 0xA1L }
+                        else -> null
+                    } ?: continue
+                    val rawBlock = e.payload(blockEl)
+                    val first = rawBlock[0].toInt() and 255
+                    val trackWidth = Integer.numberOfLeadingZeros(first) - 23
+                    var tr = (first and (0xFF shr trackWidth)).toLong()
+                    for (k in 1 until trackWidth) tr = (tr shl 8) or (rawBlock[k].toLong() and 255)
+                    if (tr != opusTrackNumber) continue
+                    val hdrLen = trackWidth + 3
+                    val flags = rawBlock[trackWidth + 2].toInt() and 255
+                    check((flags and 0x06) == 0) { "UNEXPECTED_OPUS_LACING" }
+                    val pktCount = OpusUtil.parsePacketAudioSampleCount(ByteBuffer.wrap(rawBlock.copyOfRange(hdrLen, rawBlock.size)))
+                    check(pktCount > 0) { "BAD_OPUS_PACKET" }
+                    totalCodedFrames += pktCount
+                    if (child.id == 0xA3L) {
+                        lastOpusBlock = blockEl
+                        lastOpusPayload = rawBlock
+                    }
+                }
+            }
+            discardPaddingFrames = totalCodedFrames - preSkip - fedAudioFrames
+            check(discardPaddingFrames in 0..5_760) { "UNEXPECTED_DISCARD_PADDING_$discardPaddingFrames" }
+            if (discardPaddingFrames > 0) {
+                check((discardPaddingFrames * 1_000_000_000L) % 48_000L == 0L) { "NON_INTEGER_NS_PADDING_$discardPaddingFrames" }
+                discardPaddingNs = discardPaddingFrames * 1_000_000_000L / 48_000L
+                val blockEl = checkNotNull(lastOpusBlock) { "NO_FINAL_OPUS_SIMPLE_BLOCK" }
+                val rawBlock = checkNotNull(lastOpusPayload).copyOf()
+                val trackWidth = Integer.numberOfLeadingZeros(rawBlock[0].toInt() and 255) - 23
+                rawBlock[trackWidth + 2] = (rawBlock[trackWidth + 2].toInt() and 0x0E).toByte()
+                val discardEl = ebmlEl(0x75A2, ByteBuffer.allocate(8).putLong(discardPaddingNs).array())
+                val blockGroup = ebmlEl(0xA0, ebmlEl(0xA1, rawBlock) + discardEl)
+                cur = spliceInSegment(
+                    cur, blockEl.start.toInt(), (blockEl.dataEnd - blockEl.start).toInt(), blockGroup,
+                    listOf(0x18538067L, 0x1F43B675L),
+                )
+            }
+        }
+
+        val meta = JSONObject()
+            .put("default_duration_ns", defaultDurationNs)
+            .put("info_duration_ticks", infoDurationTicks)
+            .put("timecode_scale_ns", timecodeScaleNs)
+            .put("codec_delay_ns", codecDelayNs)
+            .put("seek_preroll_ns", seekPrerollNs)
+            .put("pre_skip", preSkip)
+            .put("total_coded_frames", totalCodedFrames)
+            .put("discard_padding_frames", discardPaddingFrames)
+            .put("discard_padding_ns", discardPaddingNs)
+            .put("bytes_after", cur.size)
+            .put("sha256", MessageDigest.getInstance("SHA-256").digest(cur).joinToString("") { "%02x".format(it.toInt() and 255) })
+        return cur to meta
+    }
+
     /** Minimal EBML walker over owned bytes: IDs, vint sizes, and children of a known extent. */
     private class Ebml(private val b: ByteArray) {
         class El(val id: Long, val start: Long, val sizeAt: Int, val sizeWidth: Int, val size: Long, val unknownSize: Boolean,
@@ -287,7 +547,11 @@ internal object OpusPlatformMeasurement {
         }
     }
 
-    fun generateStereo(dir: File, seconds: Int = 2): Pair<File, JSONObject> {
+    fun generateStereo(
+        dir: File,
+        seconds: Int = 2,
+        rebasedOut: File? = null,
+    ): Pair<File, JSONObject> {
         val width = 320; val height = 240; val fps = 30; val channels = 2; val rate = 48_000
         val pcmFrames = seconds * rate
         val meta = JSONObject().put("width", width).put("height", height).put("fps", fps)
@@ -297,17 +561,29 @@ internal object OpusPlatformMeasurement {
             .put("signal", "linear chirp 200-2000 Hz, amplitude 8000, R = -L")
         val video = encodeVideo(width, height, fps, seconds * fps, meta)
         val audio = encodeAudio(channels, rate, pcmFrames, meta)
+        fun writeWebm(outFile: File, videoDeltaUs: Long, audioDeltaUs: Long) {
+            val muxer = MediaMuxer(outFile.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM)
+            try {
+                val v = muxer.addTrack(video.first); val a = muxer.addTrack(audio.first)
+                muxer.start()
+                fun copyInfo(src: MediaCodec.BufferInfo, deltaUs: Long) = MediaCodec.BufferInfo().apply {
+                    set(src.offset, src.size, src.presentationTimeUs - deltaUs, src.flags)
+                }
+                val samples = video.second.map { Triple(v, copyInfo(it.first, videoDeltaUs), it.second) } +
+                    audio.second.map { Triple(a, copyInfo(it.first, audioDeltaUs), it.second) }
+                for ((track, info, bytes) in samples.sortedBy { it.second.presentationTimeUs }) {
+                    muxer.writeSampleData(track, ByteBuffer.wrap(bytes), info)
+                }
+                muxer.stop()
+            } finally { muxer.release() }
+        }
         val file = File(dir, "synthetic_stereo_${seconds}s.webm")
-        val muxer = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM)
-        try {
-            val v = muxer.addTrack(video.first); val a = muxer.addTrack(audio.first)
-            muxer.start()
-            val samples = video.second.map { Triple(v, it.first, it.second) } + audio.second.map { Triple(a, it.first, it.second) }
-            for ((track, info, bytes) in samples.sortedBy { it.second.presentationTimeUs }) {
-                muxer.writeSampleData(track, ByteBuffer.wrap(bytes), info)
-            }
-            muxer.stop()
-        } finally { muxer.release() }
+        writeWebm(file, 0L, 0L)
+        rebasedOut?.let { out ->
+            val v0 = video.second.first().first.presentationTimeUs
+            val a0 = audio.second.first().first.presentationTimeUs
+            writeWebm(out, v0, a0)
+        }
         val bytes = file.readBytes()
         meta.put("bytes", bytes.size).put("sha256", MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it.toInt() and 255) })

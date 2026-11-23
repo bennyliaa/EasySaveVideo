@@ -85,28 +85,7 @@ internal class TransformerNativeFactories(
         session.retainedObjects.add(codec)
         val codecName = try { codec.name } catch (_: Throwable) { null }
         OwnedDirectTechnicalDiagnostics.activeEvent(OwnedDirectTechnicalDiagnostics.Event.CODEC_CREATED, diagnosticRole, codecName)
-        val released = AtomicBoolean(false)
-        val tracked = object : Codec by codec {
-            override fun release() {
-                if (released.get()) return
-                if (!TransformerSilentDiagnostics.consistent(session)) session.releaseOrder.glFailed()
-                if (!session.releaseOrder.allowsCodecRelease()) {
-                    session.closeFailed.set(true)
-                    val refused = TransformerFailure(TransformerError.INVALID_STATE)
-                    OwnedDirectTechnicalDiagnostics.activeEvent(OwnedDirectTechnicalDiagnostics.Event.CODEC_RELEASE_FAILED,
-                        diagnosticRole, codecName, refused)
-                    throw refused
-                }
-                try { codec.release(); released.set(true); session.codecsReleased.incrementAndGet() }
-                catch (failure: Throwable) {
-                    session.closeFailed.set(true)
-                    OwnedDirectTechnicalDiagnostics.activeEvent(OwnedDirectTechnicalDiagnostics.Event.CODEC_RELEASE_FAILED,
-                        diagnosticRole, codecName, failure)
-                    throw failure
-                }
-                OwnedDirectTechnicalDiagnostics.activeEvent(OwnedDirectTechnicalDiagnostics.Event.CODEC_RELEASED, diagnosticRole, codecName)
-            }
-        }
+        val tracked = wrapTrackedCodec(codec, session, diagnosticRole, codecName)
         return try {
             when (role) {
                 Role.VIDEO_DECODER -> sourceObserver?.videoDecoder(tracked) ?: tracked
@@ -122,6 +101,39 @@ internal class TransformerNativeFactories(
         }
     }
     private fun reject(): Nothing = throw TransformerFailure(TransformerError.UNSUPPORTED_PROFILE)
+}
+
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+internal fun wrapTrackedCodec(
+    codec: Codec,
+    session: TransformerSession,
+    diagnosticRole: OwnedDirectTechnicalDiagnostics.CodecRole,
+    codecName: String? = null,
+): Codec {
+    val releaseStarted = AtomicBoolean(false)
+    val tracked = object : Codec by codec {
+        override fun release() {
+            if (!releaseStarted.compareAndSet(false, true)) return
+            if (!TransformerSilentDiagnostics.consistent(session)) session.releaseOrder.glFailed()
+            if (!session.releaseOrder.allowsCodecRelease()) {
+                session.closeFailed.set(true)
+                val refused = TransformerFailure(TransformerError.INVALID_STATE)
+                OwnedDirectTechnicalDiagnostics.activeEvent(OwnedDirectTechnicalDiagnostics.Event.CODEC_RELEASE_FAILED,
+                    diagnosticRole, codecName, refused)
+                throw refused
+            }
+            try { codec.release(); session.codecsReleased.incrementAndGet() }
+            catch (failure: Throwable) {
+                session.closeFailed.set(true)
+                OwnedDirectTechnicalDiagnostics.activeEvent(OwnedDirectTechnicalDiagnostics.Event.CODEC_RELEASE_FAILED,
+                    diagnosticRole, codecName, failure)
+                throw failure
+            }
+            OwnedDirectTechnicalDiagnostics.activeEvent(OwnedDirectTechnicalDiagnostics.Event.CODEC_RELEASED, diagnosticRole, codecName)
+        }
+    }
+    session.registerTrackedCodec(TransformerSession.TrackedCodec(tracked::release, releaseStarted::get))
+    return tracked
 }
 
 /** Owns the GL executor/provider; a returning frameProcessor.release only queues native cleanup. */

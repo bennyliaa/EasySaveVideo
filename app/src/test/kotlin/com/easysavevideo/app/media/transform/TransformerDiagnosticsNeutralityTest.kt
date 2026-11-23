@@ -126,7 +126,7 @@ class TransformerDiagnosticsNeutralityTest {
         assertEquals(listOf("PREFLIGHT_STARTED", "CANDIDATE_ADMITTED", "SOURCE_EOS_OBSERVED", "RESOURCES_RELEASED", "SEALED",
             "UNVERIFIED_MAPPING_REJECTED"), OwnedDirectTechnicalDiagnostics.Stage.entries.map { it.name })
         for (path in listOf("media/transform/TransformerSessionExecution.kt", "media/transform/TransformerNativeFactories.kt",
-            "save/storage/OwnedDirectTranscodeAttempt.kt")) {
+            "media/transform/TransformerSession.kt", "save/storage/OwnedDirectTranscodeAttempt.kt")) {
             val source = File(app, "main/kotlin/com/easysavevideo/app/$path").readText()
             // Every call is a statement: no value of the diagnostics object is read back by production code.
             for (line in source.lines().filter { "OwnedDirectTechnicalDiagnostics." in it && ("event(" in it || "activeEvent(" in it) }) {

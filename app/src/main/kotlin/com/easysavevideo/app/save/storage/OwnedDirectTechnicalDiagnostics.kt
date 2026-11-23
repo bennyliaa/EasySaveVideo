@@ -15,14 +15,18 @@ internal object OwnedDirectTechnicalDiagnostics {
      * simple-class / error-code names only: never a message, path, URL or media content.
      */
     enum class Event {
-        TRANSFORMER_SESSION_STARTED, TRANSFORMER_FAILED, TRANSFORMER_RELEASE_CONFIRMED, TRANSFORMER_RELEASE_UNCONFIRMED,
+        TRANSFORMER_SESSION_STARTED, TRANSFORMER_SESSION_ENDED, TRANSFORMER_FAILED,
+        TRANSFORMER_NATIVE_ERROR, FIRST_ORIGINAL_FAILURE,
+        TRANSFORMER_RELEASE_CONFIRMED, TRANSFORMER_RELEASE_UNCONFIRMED,
         WORKER_FINISH_RELEASED, WORKER_FINISH_NOT_RELEASED, WORKER_CLEANUP_FAILED,
-        CODEC_CREATED, CODEC_CREATE_FAILED, CODEC_RELEASED, CODEC_RELEASE_FAILED,
+        CODEC_CREATED, CODEC_CREATE_FAILED, CODEC_RELEASED, CODEC_RELEASE_FAILED, CODEC_BACKSTOP_RELEASE,
     }
     enum class CodecRole { AUDIO_DECODER, VIDEO_DECODER, AUDIO_ENCODER, VIDEO_ENCODER }
+    enum class FailureCategory { INPUT, OUTPUT, CHECKPOINT }
+    enum class ThreadRole { CALLER, WORKER, CONTROL, PLAYBACK, NATIVE, OTHER }
     data class EventRecord(val event: Event, val role: CodecRole? = null, val codecName: String? = null,
         val failure: String? = null, val detail: String? = null)
-    const val MAX_EVENTS = 24
+    const val MAX_EVENTS = 32
     data class Snapshot(val stages: List<Stage>, val observation: TransformerSourceObservation?,
         val events: List<EventRecord> = emptyList(), val droppedEvents: Int = 0)
     private class Capture(val operationId: String, var mask: Int = 0,
@@ -110,3 +114,6 @@ internal object OwnedDirectTechnicalDiagnostics {
             Collections.unmodifiableList(current.events.toList()), current.droppedEvents)
     }
 }
+
+internal typealias DirectDiagnosticFailureCategory = OwnedDirectTechnicalDiagnostics.FailureCategory
+internal typealias DirectDiagnosticThreadRole = OwnedDirectTechnicalDiagnostics.ThreadRole

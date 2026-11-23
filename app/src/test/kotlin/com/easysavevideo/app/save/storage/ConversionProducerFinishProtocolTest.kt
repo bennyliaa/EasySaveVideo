@@ -137,6 +137,31 @@ class ConversionProducerFinishProtocolTest {
         assertEquals(TransformerError.UNSUPPORTED_PROFILE, failure.code)
         staged.assertRetainedNoProof()
     }
+    @Test fun verifiedCodecDelayAudioObservationsProducePolicyRevisionTwoProof() = OwnedTranscodeTestFixture().run { h, _ ->
+        val staged = Staged(h)
+        val header = ByteBuffer.allocate(19).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .put("OpusHead".toByteArray(Charsets.US_ASCII)).put(1.toByte()).put(2.toByte()).putShort(312.toShort())
+            .putInt(48_000).putShort(0.toShort()).put(0.toByte()).array()
+        fun nativeLong(value: Long) = ByteBuffer.allocate(8).order(java.nio.ByteOrder.nativeOrder()).putLong(value).array()
+        val original = staged.transport
+        val transport = WebmTransportFacts(original.inputExtent, original.declaredContainerDurationUs,
+            original.tracks + WebmTrackTransport(2, C.TRACK_TYPE_AUDIO, MimeTypes.AUDIO_OPUS, -1, -1, 48_000, 2,
+                listOf(header, nativeLong(6_500_000), nativeLong(80_000_000)), 5, 0, 80_000, 0, null),
+            original.maximumPhysicalMasterDepth, original.outstandingMastersAtEof, original.actualUnknownEndCallbacks,
+            original.checkedHeaders, original.delegatedPayloads, original.demuxerDurationUs, original.timecodeScaleNs)
+        val heard = TransformerAudioObservation(0, 100_000, 4_800, 4_800, 48_000, 2,
+            codecDelayUs = 6_500, seekPrerollUs = 80_000, discardPaddingUs = 0,
+            headMapping = TransformerOpusHeadMapping.VERIFIED_CODEC_DELAY_ONCE_ZERO_PCM_ORIGIN)
+        set(staged.attempt, "runTransport", transport); set(staged.attempt, "runCompletedTransport", transport)
+        set(staged.attempt, "runOutput", WebmDirectCandidatePolicy.select(transport, staged.attempt.outputMaximum))
+        set(staged.attempt, "actualRunOutcome", TransformerOutcome.Completed(staged.facts.copy(audioSamples = 6,
+            sourceObservation = staged.observation.copy(audio = heard))))
+        staged.finish().use { completion ->
+            completion.requireOwnedBy(h.f.attempts)
+            assertEquals(2, completion.proof.policyRevision)
+            assertEquals(4_800L, completion.proof.expectation.audio?.encoderPcmFrameCount)
+        }
+    }
 
     @Test fun stopDuringFinishIoPreservesStopInsteadOfDerivativeScopeRejection() = OwnedTranscodeTestFixture().run { h, _ ->
         val staged = Staged(h); var stopped = false

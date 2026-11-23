@@ -204,6 +204,42 @@ class ControlledDirectCleanupSweepTest {
         assertTrue(h.store.cleanup.isEmpty()); assertFalse(h.admission.snapshot().busy)
     }
 
+    @Test fun hasTerminalCleanupDueProbesWithoutCleaningOrBlockingEmptyTicksAndReservesCursorForActualWork() {
+        val empty = Harness()
+        assertFalse(empty.coordinator.hasTerminalCleanupDue())
+        assertEquals(listOf(0L), empty.requestedAfter)
+        assertTrue(empty.attempted.isEmpty())
+        assertFalse(empty.coordinator.hasTerminalCleanupDue())
+        assertEquals(listOf(0L, 0L), empty.requestedAfter)
+
+        val paged = Harness()
+        repeat(32) { i -> paged.entries[(i + 1).toLong()] = if (i % 2 == 0) null else paged.seed((i + 1).toLong(), TaskState.RUNNING) }
+        val terminal = paged.seed(33, TaskState.CANCELLED)
+        assertFalse(paged.coordinator.hasTerminalCleanupDue())
+        assertTrue(paged.attempted.isEmpty())
+        assertTrue(paged.coordinator.hasTerminalCleanupDue())
+        assertTrue(paged.attempted.isEmpty())
+        // Once an eligible row is found, the cursor stays before that page so sweepTerminalCleanup cleans it.
+        assertEquals(listOf(0L, 32L), paged.requestedAfter)
+        paged.coordinator.sweepTerminalCleanup(paged.context())
+        assertEquals(listOf(0L, 32L, 32L), paged.requestedAfter)
+        assertEquals(listOf(terminal), paged.cleaned)
+
+        val guarded = Harness(); guarded.seed(1, TaskState.SUCCEEDED)
+        guarded.draining = true
+        assertFalse(guarded.coordinator.hasTerminalCleanupDue())
+        assertTrue(guarded.requestedAfter.isEmpty())
+        guarded.draining = false
+        guarded.page = { _, _ -> DirectTerminalCleanupPage.Unreadable }
+        assertFalse(guarded.coordinator.hasTerminalCleanupDue())
+        guarded.page = { _, _ -> DirectTerminalCleanupPage.Readable(listOf(DirectTerminalCleanupEntry(0, null)), true) }
+        assertFalse(guarded.coordinator.hasTerminalCleanupDue())
+        guarded.page = null
+        assertTrue(guarded.coordinator.hasTerminalCleanupDue())
+        guarded.coordinator.sweepTerminalCleanup(guarded.context())
+        assertEquals(1, guarded.cleaned.size)
+    }
+
     private class Journal(val backing: MemorySaveJournal = MemorySaveJournal()) : ControlledDirectJournal {
         override fun findByIdempotencyKey(key: String) = backing.findByIdempotencyKey(key)
         override fun read(taskId: String) = backing.read(taskId)

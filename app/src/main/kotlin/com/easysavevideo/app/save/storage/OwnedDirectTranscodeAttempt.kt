@@ -18,6 +18,7 @@ import com.easysavevideo.app.save.conversion.WebmAttemptBudget
 import com.easysavevideo.app.save.conversion.WebmOwnedInput
 import com.easysavevideo.app.save.conversion.WebmProbeLimits
 import com.easysavevideo.core.model.OperationContext
+import com.easysavevideo.core.model.OperationStopReason
 import com.easysavevideo.save.DirectNormalizationLimits
 import com.easysavevideo.save.DirectConversionProof
 import com.easysavevideo.save.DirectConversionVideoExpectation
@@ -128,6 +129,7 @@ internal class OwnedDirectTranscodeAttempt private constructor(
     private var runCompletedTransport: WebmTransportFacts? = null
     private var runCompletedTransportStarted = false
     private var runWorker: Thread? = null
+    private var runCallerThread: Thread? = null
     private var actualRunOutcome: TransformerOutcome<TransformerEngineFacts>? = null
     // Only the registered input/output/checkpoint catches below can populate this bounded slot.
     // It never retains payloads or logs messages, and cleanup/retry can never reset it.
@@ -153,6 +155,7 @@ internal class OwnedDirectTranscodeAttempt private constructor(
             // Inventory remains intact; Opus is never silently removed to obtain a video candidate.
             val output = WebmDirectCandidatePolicy.select(transport, outputMaximum)
             OwnedDirectTechnicalDiagnostics.record(context.operationId, OwnedDirectTechnicalDiagnostics.Stage.CANDIDATE_ADMITTED)
+            owner.checkDirectVideoEncoderCapability(this, output)
             val video = transport.tracks.single { it.trackType == C.TRACK_TYPE_VIDEO }
             val timeline = TransformerSourceTimeline(output.durationUs, output.frameRate, video.firstSourceTimestampUs)
             runCheckpoint()
@@ -166,7 +169,9 @@ internal class OwnedDirectTranscodeAttempt private constructor(
                 ::runCheckpoint, { context.stopReason(System.currentTimeMillis()) })
             synchronized(lock) {
                 runSession = session; runOutput = output; runTimeline = timeline; runTransport = transport
+                runCallerThread = Thread.currentThread()
             }
+            val sessionStartedNanos = System.nanoTime()
             OwnedDirectTechnicalDiagnostics.event(context.operationId, OwnedDirectTechnicalDiagnostics.Event.TRANSFORMER_SESSION_STARTED,
                 detail = "${output.width}x${output.height}")
             val returned = runTransformerSession(session) { entered ->
@@ -197,8 +202,11 @@ internal class OwnedDirectTranscodeAttempt private constructor(
                     throw chosen
                 }
             }
+            val sessionElapsedMs = ((System.nanoTime() - sessionStartedNanos).coerceAtLeast(0L)) / 1_000_000L
             // This assignment has exactly one producer: the actual shared runner's return.
             synchronized(lock) { actualRunOutcome = returned }
+            OwnedDirectTechnicalDiagnostics.event(context.operationId, OwnedDirectTechnicalDiagnostics.Event.TRANSFORMER_SESSION_ENDED,
+                detail = "${sessionElapsedMs}ms")
             if (returned is TransformerOutcome.Failed) {
                 // Debug-only bounded observation of the already selected primary and release; it decides nothing.
                 OwnedDirectTechnicalDiagnostics.event(context.operationId, OwnedDirectTechnicalDiagnostics.Event.TRANSFORMER_FAILED,
@@ -249,29 +257,65 @@ internal class OwnedDirectTranscodeAttempt private constructor(
         try { requireRegistered() }
         catch (failure: Throwable) {
             if (owner.matchesTranscodeFailureBoundary(this, synchronized(lock) { runPair }, synchronized(lock) { runSession }))
-                rememberOriginalFailure(failure)
+                rememberOriginalFailure(failure, DirectDiagnosticFailureCategory.CHECKPOINT)
             synchronized(lock) { terminalRunFailure }?.let { throw it }
             throwOriginalFailure()
             throw failure
         }
     }
-    private fun rememberOriginalFailure(failure: Throwable) = synchronized(lock) {
-        if (runPhase != RunPhase.NEW && !originalCaptureClosed && firstOriginalFailure == null) firstOriginalFailure = failure
+    private fun currentThreadRoleLocked(session: TransformerSession?): DirectDiagnosticThreadRole {
+        val current = Thread.currentThread()
+        return when {
+            current === runWorker -> DirectDiagnosticThreadRole.WORKER
+            current === runCallerThread -> DirectDiagnosticThreadRole.CALLER
+            session != null && session.hasTransformer &&
+                try { current === session.handler.looper.thread } catch (_: Throwable) { false } -> DirectDiagnosticThreadRole.CONTROL
+            session != null && session.playbackThreads.contains(current) -> DirectDiagnosticThreadRole.PLAYBACK
+            session != null && session.nativeThreads.contains(current) -> DirectDiagnosticThreadRole.NATIVE
+            else -> DirectDiagnosticThreadRole.OTHER
+        }
+    }
+    private fun isTeardownThreadInterrupt(
+        failure: Throwable,
+        category: DirectDiagnosticFailureCategory,
+        session: TransformerSession?,
+    ): Boolean {
+        if (category != DirectDiagnosticFailureCategory.INPUT && category != DirectDiagnosticFailureCategory.CHECKPOINT) return false
+        val isCancelFailure = (failure is SaveFailure && failure.code == SaveError.CANCELLED) ||
+            (failure is TransformerStopped && failure.reason == OperationStopReason.CANCELLED)
+        if (!isCancelFailure) return false
+        if (context.cancelToken.isCancelled) return false
+        val current = Thread.currentThread()
+        if (!current.isInterrupted) return false
+        return session?.isStopping() == true || (runWorker != null && current !== runWorker && current !== runCallerThread)
+    }
+    private fun rememberOriginalFailure(failure: Throwable, category: DirectDiagnosticFailureCategory) {
+        val role = synchronized(lock) {
+            if (isTeardownThreadInterrupt(failure, category, runSession)) return
+            if (runPhase != RunPhase.NEW && !originalCaptureClosed && firstOriginalFailure == null) {
+                firstOriginalFailure = failure
+                currentThreadRoleLocked(runSession)
+            } else null
+        } ?: return
+        OwnedDirectTechnicalDiagnostics.event(context.operationId, OwnedDirectTechnicalDiagnostics.Event.FIRST_ORIGINAL_FAILURE,
+            failure = failure, detail = "${category.name}:${role.name}")
     }
     private fun throwOriginalFailure() { synchronized(lock) { firstOriginalFailure }?.let { throw it } }
     /** Pull only the registered pair's privately captured catch; never accept a Throwable argument. */
     internal fun captureInputBoundaryFailure(binding: OwnedWebmInputBinding) {
         val session = synchronized(lock) { if (runPair !== binding) return; runSession }
         if (!owner.matchesTranscodeFailureBoundary(this, binding, session)) return
-        binding.boundaryFailureFor(this)?.let(::rememberOriginalFailure)
+        binding.boundaryFailureFor(this)?.let { rememberOriginalFailure(it, DirectDiagnosticFailureCategory.INPUT) }
     }
     private fun captureInputOperationFailure(binding: OwnedWebmInputBinding, failure: Throwable) {
         val session = synchronized(lock) { if (runPair !== binding) return; runSession }
-        if (owner.matchesTranscodeFailureBoundary(this, binding, session)) rememberOriginalFailure(failure)
+        if (owner.matchesTranscodeFailureBoundary(this, binding, session))
+            rememberOriginalFailure(failure, DirectDiagnosticFailureCategory.INPUT)
     }
     private fun captureOutputBoundaryFailure(exact: Target, failure: Throwable) {
         synchronized(lock) { if (target !== exact || runPair !== exact.binding || runSession !== exact.session) return }
-        if (owner.matchesTranscodeFailureBoundary(this, exact.binding, exact.session)) rememberOriginalFailure(failure)
+        if (owner.matchesTranscodeFailureBoundary(this, exact.binding, exact.session))
+            rememberOriginalFailure(failure, DirectDiagnosticFailureCategory.OUTPUT)
     }
     /** First engine operation: exact captured concrete engine, accepted worker and one claim. */
     internal fun claimOwnedDirect(engine: TransformerEngine) {
@@ -332,6 +376,10 @@ internal class OwnedDirectTranscodeAttempt private constructor(
                 terminalRunFailure = it; originalCaptureClosed = true
             }
         }
+        val errorName = androidx.media3.transformer.ExportException.getErrorCodeName(errorCode)
+            .takeUnless { it == "invalid error code" } ?: "CODE_$errorCode"
+        OwnedDirectTechnicalDiagnostics.event(context.operationId, OwnedDirectTechnicalDiagnostics.Event.TRANSFORMER_NATIVE_ERROR,
+            failure = chosen, detail = errorName)
         // CompletableFuture may synchronously invoke dependents. Never run them under attempt lock.
         session.completion.completeExceptionally(chosen)
     }
@@ -345,10 +393,12 @@ internal class OwnedDirectTranscodeAttempt private constructor(
             opening?.ownsOpeningDescriptor(this, outputOpeningClaim, descriptor) == true
         if (!exact) return null
         val original = descriptor.pendingFailureFor(this) ?: return null
-        val chosen = chooseBoundaryFailure(original, descriptor is AndroidNormalizationFiles.AsyncOutputDescriptor)
+        val output = descriptor is AndroidNormalizationFiles.AsyncOutputDescriptor
+        val chosen = chooseBoundaryFailure(original, output)
         val pair = synchronized(lock) { runPair }
         val session = synchronized(lock) { runSession }
-        if (owner.matchesTranscodeFailureBoundary(this, pair, session)) rememberOriginalFailure(chosen)
+        val category = if (output) DirectDiagnosticFailureCategory.OUTPUT else DirectDiagnosticFailureCategory.INPUT
+        if (owner.matchesTranscodeFailureBoundary(this, pair, session)) rememberOriginalFailure(chosen, category)
         return chosen
     }
     internal fun captureOpeningFailure(operation: AndroidNormalizationFiles.Operation, claim: Any): Throwable? {
@@ -356,7 +406,7 @@ internal class OwnedDirectTranscodeAttempt private constructor(
         val original = operation.pendingOpeningFailureFor(this, claim) ?: return null
         val chosen = chooseBoundaryFailure(original, output = true)
         if (owner.matchesTranscodeFailureBoundary(this, synchronized(lock) { runPair }, synchronized(lock) { runSession }))
-            rememberOriginalFailure(chosen)
+            rememberOriginalFailure(chosen, DirectDiagnosticFailureCategory.OUTPUT)
         return chosen
     }
     private fun chooseBoundaryFailure(failure: Throwable, output: Boolean): Throwable {
@@ -499,7 +549,8 @@ internal class OwnedDirectTranscodeAttempt private constructor(
             // The exact output-open boundary precedes failed=true, so a polling checkpoint
             // cannot replace this IO/stop reason with a derivative revoked-state rejection.
             if (synchronized(lock) { runPair === binding && runSession === session } &&
-                owner.matchesTranscodeFailureBoundary(this, binding, session)) rememberOriginalFailure(chosen)
+                owner.matchesTranscodeFailureBoundary(this, binding, session))
+                rememberOriginalFailure(chosen, DirectDiagnosticFailureCategory.OUTPUT)
             failed = true
             synchronized(lock) { outputAbortRequested = true }
             throw chosen
@@ -890,12 +941,13 @@ internal class OwnedDirectTranscodeAttempt private constructor(
             }
     }
     private fun requireVerifiedDirectOpusMapping(heard: TransformerAudioObservation) {
-        // Exhaustive finite policy: there is deliberately no accepted device profile or caller override.
+        // Exhaustive finite policy: only the verified CodecDelay mapping is accepted; no caller override.
         when (heard.headMapping) {
             TransformerOpusHeadMapping.UNVERIFIED_HEAD_REMOVED_ONCE_ZERO_PCM_ORIGIN -> {
                 OwnedDirectTechnicalDiagnostics.record(context.operationId, OwnedDirectTechnicalDiagnostics.Stage.UNVERIFIED_MAPPING_REJECTED)
                 throw TransformerFailure(TransformerError.UNSUPPORTED_PROFILE)
             }
+            TransformerOpusHeadMapping.VERIFIED_CODEC_DELAY_ONCE_ZERO_PCM_ORIGIN -> Unit
         }
     }
     private fun matchesAudioObservation(output: TransformerOutputSpec, heard: TransformerAudioObservation?, encodedSamples: Long): Boolean =
@@ -989,8 +1041,11 @@ internal class OwnedDirectTranscodeAttempt private constructor(
             }
             val chosen = requireNotNull(primary)
             // Preserve the pre-existing blocked-IO stop policy, then publish its exact object.
+            val teardownInterrupt = synchronized(lock) {
+                isTeardownThreadInterrupt(chosen, DirectDiagnosticFailureCategory.INPUT, runSession)
+            }
             captureInputOperationFailure(binding, chosen)
-            if (failure !is LogicalReaderClosed) failed = true
+            if (failure !is LogicalReaderClosed && !teardownInterrupt) failed = true
             throw chosen
         } finally {
             synchronized(lock) {

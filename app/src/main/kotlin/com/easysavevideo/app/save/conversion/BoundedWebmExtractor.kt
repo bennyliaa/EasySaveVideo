@@ -35,6 +35,8 @@ internal class WebmExtractorFactory(private val binding: WebmInputBinding) {
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 internal class BoundedWebmExtractor internal constructor(private val binding: WebmInputBinding) : Extractor {
     private val policy = Policy(binding)
+    private val initialHeaderChecks = binding.headerChecks
+    private val initialPayloadDelegations = binding.payloadDelegations
     private var input: WebmGuardedInput? = null
     private var output: ObservedOutput? = null
     private var readStarted = false
@@ -80,9 +82,12 @@ internal class BoundedWebmExtractor internal constructor(private val binding: We
         val observed = output ?: throw WebmProbeException(WebmProbeFailure.INCOMPLETE)
         requireWebm(eof && exact.position == binding.extent, WebmProbeFailure.INCOMPLETE)
         policy.finish(observed)
+        val checkedHeaders = binding.headerChecks - initialHeaderChecks
+        val delegatedPayloads = binding.payloadDelegations - initialPayloadDelegations
+        requireWebm(checkedHeaders >= 0L && delegatedPayloads >= 0L, WebmProbeFailure.INCOMPLETE)
         return WebmTransportFacts(binding.extent, policy.durationUs, observed.facts(),
             policy.maximumDepth, policy.masters.size, policy.unknownEndCallbacks,
-            binding.headerChecks, binding.payloadDelegations, observed.demuxerDurationUs, policy.timecodeScaleNs)
+            checkedHeaders, delegatedPayloads, observed.demuxerDurationUs, policy.timecodeScaleNs)
     }
 
     private data class Master(val id: Int, val end: Long, val unknown: Boolean)

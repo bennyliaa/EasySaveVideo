@@ -2,9 +2,12 @@ package com.easysavevideo.app.save.storage
 
 import com.easysavevideo.app.save.AndroidDirectExecutionBridge
 import com.easysavevideo.app.save.conversion.OwnedWebmInputBinding
+import com.easysavevideo.app.media.transform.AndroidDirectVideoEncoderCapability
+import com.easysavevideo.app.media.transform.DirectVideoEncoderCapability
 import com.easysavevideo.app.media.transform.TransformerEngine
 import com.easysavevideo.app.media.transform.TransformerFailure
 import com.easysavevideo.app.media.transform.TransformerError
+import com.easysavevideo.app.media.transform.TransformerOutputSpec
 import com.easysavevideo.app.media.transform.TransformerSession
 import com.easysavevideo.app.save.normalization.MovProbeInput
 import com.easysavevideo.app.save.normalization.MovRemuxEvidence
@@ -81,6 +84,7 @@ internal class NormalizationAttemptOwner(
     private val ensureNoCanonicalReaders: (NormalizationOwner) -> Unit = {},
     private val requireTranscodeScope: (AndroidDirectExecutionBridge.Scope) -> Unit = { throw NormalizationRecovery() },
     private val directEngine: TransformerEngine? = null,
+    private val videoEncoderCapability: DirectVideoEncoderCapability = AndroidDirectVideoEncoderCapability,
 ) {
     private val sessions = mutableMapOf<String, OwnedMovRemuxAttempt?>()
     private val transcodes = mutableMapOf<String, OwnedDirectTranscodeAttempt?>()
@@ -380,6 +384,17 @@ internal class NormalizationAttemptOwner(
     internal fun transcodeEngine(attempt: OwnedDirectTranscodeAttempt): TransformerEngine {
         checkTranscodeSnapshot(attempt)
         return directEngine ?: throw TransformerFailure(TransformerError.NOT_ISSUED)
+    }
+    internal fun checkDirectVideoEncoderCapability(attempt: OwnedDirectTranscodeAttempt, output: TransformerOutputSpec) {
+        checkTranscodeSnapshot(attempt)
+        val supported = try {
+            videoEncoderCapability.supportsVideoOutput(output)
+        } catch (_: Throwable) {
+            false
+        }
+        if (!supported) {
+            throw TransformerFailure(TransformerError.UNSUPPORTED_PROFILE)
+        }
     }
     /** Full immutable revalidation belongs at the synchronous run boundaries, never callbacks. */
     internal fun checkTranscodeSnapshot(attempt: OwnedDirectTranscodeAttempt) = synchronized(ownerLock) {

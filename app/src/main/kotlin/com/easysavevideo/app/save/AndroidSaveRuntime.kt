@@ -1645,10 +1645,12 @@ class AndroidSaveRuntime private constructor(context: Context) {
             // Preserve bounded in-memory source expiry even when no media cleanup is due.
             unfinished.forEach { coordinator.sourceForTask(it.task.taskId) }
             lastExpiryCheckMillis = now
-            // Terminal-only residue has no WAITING_USER expiry event; scan it independently.
-            main.post { command(mediaWork = true) {
-                coordinator.sweepTerminalCleanup(operation(2_000))
-            } }
+            // Terminal-only residue has no WAITING_USER expiry event; probe read-only before claiming media priority.
+            if (coordinator.hasTerminalCleanupDue()) {
+                main.post { command(mediaWork = true) {
+                    coordinator.sweepTerminalCleanup(operation(2_000))
+                } }
+            }
             expiryActivity.scheduleIfDue(unfinished.map { it.task }, now,
                 dispatch = { cleanup, rejected ->
                     // Claim main-thread priority before a control worker starts real cleanup.

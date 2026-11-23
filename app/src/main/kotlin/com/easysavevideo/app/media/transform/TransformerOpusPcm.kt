@@ -8,8 +8,21 @@ import com.easysavevideo.app.save.conversion.WebmTransportFacts
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** Fixed, still UNVERIFIED native head/timestamp mapping. This is not acceptance authority. */
-internal enum class TransformerOpusHeadMapping { UNVERIFIED_HEAD_REMOVED_ONCE_ZERO_PCM_ORIGIN }
+/**
+ * Native Opus head/timestamp mapping policy:
+ * - UNVERIFIED_HEAD_REMOVED_ONCE_ZERO_PCM_ORIGIN: never accepted (fail-closed default & tests).
+ * - VERIFIED_CODEC_DELAY_ONCE_ZERO_PCM_ORIGIN: verified on Android API 31+ (Media3 MatroskaExtractor
+ *   populates csd[1] solely from Matroska CodecDelay 0x56AA and platform Opus decoder trims by CodecDelay;
+ *   OpusHead pre_skip is cross-checked for exact equality; trailing padding is trimmed to container
+ *   DiscardPadding in SourcePcmAdapter).
+ * Known limitation (manager 2026-11-10 item 5): when CodecDelay is absent (0 ns) and OpusHead pre_skip
+ * is also 0 (e.g., raw Android MediaMuxer WebM output), the track is accepted with 0 declared delay;
+ * unannounced ~6.5 ms encoder delay cannot be detected and is never guessed.
+ */
+internal enum class TransformerOpusHeadMapping {
+    UNVERIFIED_HEAD_REMOVED_ONCE_ZERO_PCM_ORIGIN,
+    VERIFIED_CODEC_DELAY_ONCE_ZERO_PCM_ORIGIN,
+}
 
 /** Immutable admission snapshot, only derived from the bounded original transport. */
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
@@ -23,7 +36,7 @@ internal class TransformerOpusSourceSpec private constructor(facts: WebmTranspor
     val compressedOriginUs = track.firstSourceTimestampUs
     val timecodeScaleNs = facts.timecodeScaleNs
     val timestampToleranceUs = (timecodeScaleNs + 999) / 1000 + 1
-    val headMapping = TransformerOpusHeadMapping.UNVERIFIED_HEAD_REMOVED_ONCE_ZERO_PCM_ORIGIN
+    val headMapping = TransformerOpusHeadMapping.VERIFIED_CODEC_DELAY_ONCE_ZERO_PCM_ORIGIN
     // A caller cannot substitute observed first PCM/encoder PTS for either fixed source origin.
     val sourceOriginUs = 0L
     val nativePcmOriginUs = 0L

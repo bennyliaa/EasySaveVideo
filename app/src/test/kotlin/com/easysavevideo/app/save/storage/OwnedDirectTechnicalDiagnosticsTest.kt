@@ -109,10 +109,10 @@ class OwnedDirectTechnicalDiagnosticsTest {
         val root = "src/main/kotlin/com/easysavevideo/app/"
         val attempt = File(root + "save/storage/OwnedDirectTranscodeAttempt.kt").readText()
         val references = attempt.lines().filter { it.contains("OwnedDirectTechnicalDiagnostics.") }
-        // Six stage records, plus the manager-approved (2026-11-07) bounded release events: one session start and,
-        // on a Failed outcome, the primary and the release value. Every call is a statement; nothing reads it back.
+        // Six stage records, plus manager-approved bounded B2 diagnostic events (session start/end, first original,
+        // native error, and on Failed outcome, primary and release). Every call is a statement; nothing reads it back.
         assertEquals(6, references.count { it.trim().startsWith("OwnedDirectTechnicalDiagnostics.record(") })
-        assertEquals(3, references.count { it.trim().startsWith("OwnedDirectTechnicalDiagnostics.event(context.operationId,") })
+        assertEquals(6, references.count { it.trim().startsWith("OwnedDirectTechnicalDiagnostics.event(context.operationId,") })
         assertTrue(references.all { line -> line.trim().let { it.startsWith("OwnedDirectTechnicalDiagnostics.record(") ||
             it.startsWith("OwnedDirectTechnicalDiagnostics.event(context.operationId,") ||
             it.startsWith("OwnedDirectTechnicalDiagnostics.Event.") || it.startsWith("else OwnedDirectTechnicalDiagnostics.Event.") } })
@@ -147,8 +147,7 @@ class OwnedDirectTechnicalDiagnosticsTest {
         assertTrue(harness.contains("UNEXPECTED_PREFERENCES"))
         assertEquals(2, Regex("override fun openOrCreateDatabase").findAll(harness).count())
         assertTrue(harness.contains("override fun getApplicationContext(): Context = this"))
-        assertTrue(harness.contains("actual.directConversion == null && actual.directNormalization == null"))
-        assertTrue(harness.contains("actual.verification == null && actual.receipt == null && storage.visibleMedia(100).isEmpty()"))
+        assertTrue(harness.contains("actual.directNormalization == null && actual.verification == null && actual.receipt == null && storage.visibleMedia(100).isEmpty()"))
         assertFalse(harness.contains("deleteRecursively")); assertFalse(harness.contains("getDeclaredField"))
         val releaseAttempt = found(harness, "try { released = claim?.let(admission::release) ?: true }")
         // B2 round 2 adds code-location frames to this same catch; the release and close are still each attempted once.

@@ -66,9 +66,9 @@ class WebmOpusCandidatePolicyTest {
         assertEquals(580_000L, input.tracks.last().lastSourceTimestampUs)
         assertNotNull(output.audio)
     }
-    @Test fun candidateCannotIssueDirectRunOrClaimVerifiedNativeMapping() {
+    @Test fun candidateCannotIssueDirectRunOrClaimUnissuedRun() {
         val input = facts()
-        assertEquals(TransformerOpusHeadMapping.UNVERIFIED_HEAD_REMOVED_ONCE_ZERO_PCM_ORIGIN,
+        assertEquals(TransformerOpusHeadMapping.VERIFIED_CODEC_DELAY_ONCE_ZERO_PCM_ORIGIN,
             TransformerOpusSourceSpec.fromTransport(input).headMapping)
         val failure = assertThrows(TransformerFailure::class.java) {
             requireIssuedTransformerRun(TransformerRunSpec.DirectVp8Opus(TransformerDirectLoaderBinding.Unissued, select(input)))

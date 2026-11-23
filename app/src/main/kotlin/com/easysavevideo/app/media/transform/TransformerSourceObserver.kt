@@ -193,7 +193,8 @@ internal class TransformerSourceObserver(
             private var formatChecked = false
             override fun getInputFormat(): Format = synchronized(this@TransformerSourceObserver) {
                 active(); val format = accepted { codec.inputFormat }
-                checkPcm(format); formatChecked = true
+                val config = accepted { codec.configurationFormat }
+                checkEncoderInputPcm(format, config); formatChecked = true
                 format
             }
             override fun queueInputBuffer(inputBuffer: DecoderInputBuffer) = synchronized(this@TransformerSourceObserver) {
@@ -320,6 +321,9 @@ internal class TransformerSourceObserver(
         private var upstream: PcmTuple? = null
         private var pending: DownstreamPcm? = null
         private var tailResolved = false
+        private var pcmClockMode: PcmClockMode? = null
+        private var pendingClockMode: PcmClockMode? = null
+        private var lastRawPts: Long? = null
         var rawFrames = 0L; private set
         var acceptedFrames = 0L; private set
         var sourceEnded = false; private set
@@ -346,9 +350,8 @@ internal class TransformerSourceObserver(
                     if (!tuple.eos) {
                         val spec = opusSource ?: reject()
                         if (!decoderAudioBound || rawFrames + tuple.frames > opus.durationFrames - spec.headFrames ||
-                            rawFrames + tuple.frames > MAX_OPUS_PCM_FRAMES + MAX_OPUS_TAIL_FRAMES ||
-                            tuple.pts !in 0..1_800_121_000L ||
-                            abs(tuple.pts - spec.nativePcmOriginUs - opusTimeUs(rawFrames)) > spec.timestampToleranceUs) reject()
+                            rawFrames + tuple.frames > MAX_OPUS_PCM_FRAMES + MAX_OPUS_TAIL_FRAMES) reject()
+                        pendingClockMode = resolvePcmClockMode(spec, tuple.pts)
                     }
                 }
                 if (tuple.eos) return@synchronized queueSourceEos()
@@ -359,9 +362,39 @@ internal class TransformerSourceObserver(
                 tail.removeHead(oldRemoved)
                 tail.append(inputStorage, overflow - oldRemoved)
                 rawFrames += tuple.frames
+                pcmClockMode = pendingClockMode
+                lastRawPts = tuple.pts
                 acceptUpstream()
                 true
             } finally { queueInProgress = false }
+        }
+        private fun resolvePcmClockMode(spec: TransformerOpusSourceSpec, pts: Long): PcmClockMode? {
+            if (pts !in 0..1_800_121_000L) reject()
+            lastRawPts?.let { if (pts < it) reject() }
+            val matchesZero = abs(pts - spec.nativePcmOriginUs - opusTimeUs(rawFrames)) <= spec.timestampToleranceUs
+            val matchesCoded = spec.headFrames > 0L &&
+                abs(pts - spec.compressedOriginUs - opusTimeUs(rawFrames + spec.headFrames)) <= spec.timestampToleranceUs
+            return when (pcmClockMode) {
+                PcmClockMode.ZERO_BASED -> {
+                    if (!matchesZero) reject()
+                    PcmClockMode.ZERO_BASED
+                }
+                PcmClockMode.CODED_ORIGIN -> {
+                    if (!matchesCoded) reject()
+                    PcmClockMode.CODED_ORIGIN
+                }
+                null -> when {
+                    rawFrames == 0L -> when {
+                        matchesZero -> if (spec.headFrames == 0L) PcmClockMode.ZERO_BASED else null
+                        matchesCoded -> PcmClockMode.CODED_ORIGIN
+                        else -> reject()
+                    }
+                    matchesZero && matchesCoded -> null
+                    matchesZero -> PcmClockMode.ZERO_BASED
+                    matchesCoded -> PcmClockMode.CODED_ORIGIN
+                    else -> reject()
+                }
+            }
         }
         private fun queueSourceEos(): Boolean {
             if (!tailResolved) {
@@ -431,7 +464,7 @@ internal class TransformerSourceObserver(
         }
         private fun acceptUpstream() {
             input.clear(); input.data = inputStorage; inputStorage.clear()
-            inputIssued = false; upstream = null
+            inputIssued = false; upstream = null; pendingClockMode = null
         }
         fun afterDecoderReleaseReturned() {
             if (downstreamEosAccepted || (!queueInProgress && (inputThread == null || inputThread === Thread.currentThread()))) clear()
@@ -445,7 +478,7 @@ internal class TransformerSourceObserver(
             // A delegate may publish then throw. Never wipe its carrier after a queue attempt.
             // Keep an uncertain reference with this existing run until actual session cleanup.
             if (pending?.acceptanceUnknown != true) pending = null
-            upstream = null; inputIssued = false
+            upstream = null; inputIssued = false; pendingClockMode = null; pcmClockMode = null; lastRawPts = null
         }
     }
 
@@ -458,6 +491,13 @@ internal class TransformerSourceObserver(
         if (format.sampleMimeType != MimeTypes.AUDIO_RAW || format.pcmEncoding != C.ENCODING_PCM_16BIT ||
             format.sampleRate != 48_000 || format.channelCount != expected.channels) reject()
     }
+    private fun checkEncoderInputPcm(inputFormat: Format, configFormat: Format) {
+        val expected = audio ?: reject()
+        val validEncoding = inputFormat.pcmEncoding == C.ENCODING_PCM_16BIT ||
+            (inputFormat.pcmEncoding == Format.NO_VALUE && configFormat.pcmEncoding == C.ENCODING_PCM_16BIT)
+        if (inputFormat.sampleMimeType != MimeTypes.AUDIO_RAW || !validEncoding ||
+            inputFormat.sampleRate != 48_000 || inputFormat.channelCount != expected.channels) reject()
+    }
     private fun pcmTuple(buffer: DecoderInputBuffer, maximumBytes: Int): PcmTuple {
         val expected = audio ?: reject()
         val bytes = buffer.data?.remaining() ?: if (buffer.isEndOfStream) 0 else reject()
@@ -465,6 +505,7 @@ internal class TransformerSourceObserver(
             (buffer.isEndOfStream && bytes != 0) || (!buffer.isEndOfStream && bytes == 0)) reject()
         return PcmTuple(buffer.timeUs, bytes / (2 * expected.channels), buffer.isEndOfStream, buffer.data?.position() ?: 0, buffer.data?.limit() ?: 0)
     }
+    private enum class PcmClockMode { ZERO_BASED, CODED_ORIGIN }
     private data class BufferTuple(val pts: Long, val offset: Int, val size: Int, val flags: Int)
     private data class PendingVideo(val token: Long, val tuple: BufferTuple, var attempted: Boolean = false)
     private data class PcmTuple(val pts: Long, val frames: Int, val eos: Boolean, val position: Int, val limit: Int)

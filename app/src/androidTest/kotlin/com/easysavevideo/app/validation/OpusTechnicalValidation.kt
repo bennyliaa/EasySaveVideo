@@ -10,7 +10,9 @@ import android.database.sqlite.SQLiteDatabase
 import android.os.Build
 import android.os.Bundle
 import com.easysavevideo.app.BuildConfig
+import com.easysavevideo.app.media.transform.TransformerOpusHeadMapping
 import com.easysavevideo.app.save.AndroidDirectExecutionBridge
+import com.easysavevideo.app.save.AndroidLocalMp4Verifier
 import com.easysavevideo.app.save.storage.AndroidSaveStorage
 import com.easysavevideo.app.save.storage.OwnedDirectTechnicalDiagnostics
 import com.easysavevideo.core.model.*
@@ -42,6 +44,7 @@ internal object OpusTechnicalValidation {
             .put("selected_case", only ?: "ALL")
             .put("head_marker_acceptance", "NOT_OBSERVED").put("independent_aac_mapping", "NOT_OBSERVED")
             .put("public_conversion_enabled", false).put("native_codec_identities", "NOT_OBSERVED")
+            .put("avc_encoders", OpusPlatformMeasurement.avcEncoderCapabilities())
             .put("raw_N_and_D", "NOT_OBSERVED").put("sdk", Build.VERSION.SDK_INT)
             .put("build_fingerprint", Build.FINGERPRINT).put("abis", JSONArray(Build.SUPPORTED_ABIS.toList()))
         val rows = JSONArray(); val failures = JSONArray()
@@ -131,7 +134,8 @@ internal object OpusTechnicalValidation {
                 }
             }
             val coordinator = SaveCoordinator(storage, transfer,
-                ArtifactVerifier { _, _, _ -> error("UNEXPECTED_VERIFIER") }, storage, clock, limits,
+                AndroidLocalMp4Verifier(storage::verificationFile, 30_000L, components.normalizedOwner),
+                storage, clock, limits,
                 admission = admission,
                 controlledDirect = ControlledDirectPipeline(gate, components.storage, conversionExecutionEnabled = true)).also { retainedCoordinator = it }
             operationId = OwnedDirectTechnicalDiagnostics.begin(); captureStarted = true
@@ -152,10 +156,10 @@ internal object OpusTechnicalValidation {
             row.put("release_conditions_after_execute", ReleaseProbe.releaseConditions(storage))
             val actual = result ?: error("MISSING_SAVE_RESULT")
             row.put("terminal_state", actual.task.state.name).put("terminal_error", actual.error?.name ?: "NONE")
-            val noProof = actual.directConversion == null && actual.directNormalization == null &&
-                actual.verification == null && actual.receipt == null && storage.visibleMedia(100).isEmpty()
-            row.put("no_proof_or_publication", noProof)
-            check(noProof)
+            val hasConversionProof = actual.directConversion != null
+            val noPublication = actual.directNormalization == null && actual.verification == null && actual.receipt == null && storage.visibleMedia(100).isEmpty()
+            row.put("has_conversion_proof", hasConversionProof).put("no_publication", noPublication)
+            check(noPublication)
         } catch (failure: Throwable) {
             row.put("primary_failure", failure.javaClass.simpleName)
             row.put("primary_failure_frames", ReleaseProbe.frames(failure))
@@ -181,12 +185,27 @@ internal object OpusTechnicalValidation {
                             .put("discard_padding_us", audio.discardPaddingUs).put("head_mapping", audio.headMapping.name))
                     }
                 }
+                val hasConversionProof = row.optBoolean("has_conversion_proof")
+                val preflightRejected = !hasConversionProof &&
+                    snapshot.stages == listOf(OwnedDirectTechnicalDiagnostics.Stage.PREFLIGHT_STARTED, OwnedDirectTechnicalDiagnostics.Stage.CANDIDATE_ADMITTED) &&
+                    snapshot.events.none { it.event == OwnedDirectTechnicalDiagnostics.Event.CODEC_CREATED }
+                val verifiedConversionStoppedAtAac = hasConversionProof &&
+                    snapshot.stages.containsAll(listOf(
+                        OwnedDirectTechnicalDiagnostics.Stage.PREFLIGHT_STARTED,
+                        OwnedDirectTechnicalDiagnostics.Stage.CANDIDATE_ADMITTED,
+                        OwnedDirectTechnicalDiagnostics.Stage.SOURCE_EOS_OBSERVED,
+                        OwnedDirectTechnicalDiagnostics.Stage.RESOURCES_RELEASED,
+                        OwnedDirectTechnicalDiagnostics.Stage.SEALED,
+                    )) &&
+                    snapshot.observation?.audio?.sourcePcmFrames == fixture.getLong("known_source_frames") &&
+                    snapshot.observation?.audio?.headMapping == TransformerOpusHeadMapping.VERIFIED_CODEC_DELAY_ONCE_ZERO_PCM_ORIGIN
                 val expected = if (fixture.getBoolean("candidate_expected")) {
-                    snapshot.stages.containsAll(OwnedDirectTechnicalDiagnostics.Stage.entries) &&
-                        snapshot.observation?.audio?.sourcePcmFrames == fixture.getLong("known_source_frames")
-                } else snapshot.stages == listOf(OwnedDirectTechnicalDiagnostics.Stage.PREFLIGHT_STARTED)
+                    preflightRejected || verifiedConversionStoppedAtAac
+                } else {
+                    snapshot.stages == listOf(OwnedDirectTechnicalDiagnostics.Stage.PREFLIGHT_STARTED) && !hasConversionProof
+                }
                 row.put("expected_technical_result", expected && result?.error == SaveError.UNSUPPORTED_MEDIA &&
-                    row.optBoolean("no_proof_or_publication"))
+                    row.optBoolean("no_publication"))
             }
             } catch (diagnostic: Throwable) {
                 row.put("diagnostic_failure", diagnostic.javaClass.simpleName).put("expected_technical_result", false)
@@ -238,7 +257,8 @@ internal object OpusTechnicalValidation {
         val result = JSONObject()
         try {
             val caseRoot = File(root, "synthetic_stereo").also { check(it.mkdir()) }
-            val (file, meta) = OpusPlatformMeasurement.generateStereo(caseRoot, 2)
+            val pipelineSrcFile = File(caseRoot, "synthetic_stereo_pipeline_src.webm")
+            val (file, meta) = OpusPlatformMeasurement.generateStereo(caseRoot, 2, rebasedOut = pipelineSrcFile)
             result.put("generated", meta)
             val bytes = file.readBytes()
             val fixture = JSONObject().put("id", "synthetic_stereo_2s").put("reference_pcm_sha256", "NONE")
@@ -283,10 +303,15 @@ internal object OpusTechnicalValidation {
             }
             // The real pipeline run needs a clean native/storage state; otherwise it is reported as skipped.
             if (unclosedCase != null) { result.put("pipeline", "SKIPPED_UNRELEASED_EARLIER_CASE"); return result }
+            val (pipelineBytes, preparedMeta) = OpusPlatformMeasurement.preparePipelineSample(
+                pipelineSrcFile.readBytes(), meta.getInt("fps"), meta.getInt("duration_s"), meta.getLong("fed_pcm_frames"),
+            )
+            result.put("pipeline_prepared", preparedMeta)
             val pipelineRoot = File(caseRoot, "pipeline").also { check(it.mkdir()) }
-            result.put("pipeline", runCase(IsolatedOpusContext(instrumentation.targetContext, pipelineRoot), fixture, bytes))
+            result.put("pipeline", runCase(IsolatedOpusContext(instrumentation.targetContext, pipelineRoot), fixture, pipelineBytes))
         } catch (failure: Throwable) {
             result.put("failure", failure.javaClass.simpleName)
+            result.put("failure_frames", ReleaseProbe.frames(failure))
         }
         return result
     }

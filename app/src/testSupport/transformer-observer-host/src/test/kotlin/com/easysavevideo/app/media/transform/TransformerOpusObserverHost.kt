@@ -31,7 +31,7 @@ internal object TransformerOpusObserverHost {
                 check(result.sourcePcmFrames == 48_000L && result.encoderPcmFrames == 48_000L)
                 check(result.sourceEndLocalPtsUs == 1_000_000L)
                 check(f.graph.accepted.toByteArray().contentEquals(pcmBytes(0, 48_000, channels)))
-                check(result.headMapping == TransformerOpusHeadMapping.UNVERIFIED_HEAD_REMOVED_ONCE_ZERO_PCM_ORIGIN)
+                check(result.headMapping == TransformerOpusHeadMapping.VERIFIED_CODEC_DELAY_ONCE_ZERO_PCM_ORIGIN)
             }
         }
         for ((packets, head, tail) in listOf(Triple(51, 312, 312), Triple(3, 312, 0), Triple(8, 0, 5760), Triple(2, 312, 312))) {
@@ -245,11 +245,79 @@ internal object TransformerOpusObserverHost {
             val g = Fixture(1, 0, 0); g.queuePackets(); g.source(960); g.finishSource()
             rejected { g.sourceConsumer.inputBuffer }
         }
+        test("encoder inputFormat NO_VALUE with configurationFormat PCM_16BIT accepts and preserves S and E") {
+            val noValueInput = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW).setSampleRate(48_000).setChannelCount(2).build()
+            val f = Fixture(51, 312, 648, channels = 2, encoderInputOverride = noValueInput)
+            f.queuePackets(); f.source(f.effective); f.finishSource()
+            val result = f.finish()
+            check(result.sourcePcmFrames == 48_000L && result.encoderPcmFrames == 48_000L)
+        }
+        test("encoder inputFormat NO_VALUE with configurationFormat NO_VALUE or PCM_FLOAT rejects") {
+            val noValueFormat = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW).setSampleRate(48_000).setChannelCount(2).build()
+            val floatFormat = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW).setSampleRate(48_000).setChannelCount(2)
+                .setPcmEncoding(C.ENCODING_PCM_FLOAT).build()
+            rejected { Fixture(1, 0, 0, channels = 2, encoderInputOverride = noValueFormat, encoderConfigOverride = noValueFormat) }
+            rejected { Fixture(1, 0, 0, channels = 2, encoderInputOverride = noValueFormat, encoderConfigOverride = floatFormat) }
+        }
+        test("encoder inputFormat PCM_FLOAT with configurationFormat PCM_16BIT rejects") {
+            val floatFormat = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW).setSampleRate(48_000).setChannelCount(2)
+                .setPcmEncoding(C.ENCODING_PCM_FLOAT).build()
+            rejected { Fixture(1, 0, 0, channels = 2, encoderInputOverride = floatFormat) }
+        }
+        test("C2SoftOpusDec coded-origin PCM timestamps with CodecDelay=312 and DiscardPadding=648 accept and preserve zero-based S and E") {
+            val f = Fixture(packets = 101, head = 312, tail = 648, channels = 2)
+            f.queuePackets(quantized = true)
+            f.queuePcm(start = 0, frames = 648, ptsUs = 0L)
+            var offset = 648
+            for (k in 1..100) {
+                f.queuePcm(start = offset, frames = 960, ptsUs = k * 20_000L)
+                offset += 960
+            }
+            check(offset == f.duration - f.head)
+            f.finishSource()
+            val result = f.finish()
+            check(result.sourcePcmFrames == 96_000L && result.encoderPcmFrames == 96_000L)
+            check(result.sourceFirstLocalPtsUs == 0L && result.sourceEndLocalPtsUs == 2_000_000L)
+            check(result.headMapping == TransformerOpusHeadMapping.VERIFIED_CODEC_DELAY_ONCE_ZERO_PCM_ORIGIN)
+            check(f.graph.accepted.toByteArray().contentEquals(pcmBytes(0, 96_000, 2)))
+        }
+        test("PCM clock mode locks once and prevents switching between CODED_ORIGIN and ZERO_BASED") {
+            val f = Fixture(packets = 10, head = 312, tail = 0, channels = 1)
+            f.queuePackets()
+            f.queuePcm(start = 0, frames = 648, ptsUs = 0L)
+            f.queuePcm(start = 648, frames = 960, ptsUs = 20_000L) // Locks CODED_ORIGIN.
+            rejected { f.queuePcm(start = 1608, frames = 960, ptsUs = 33_500L) } // ZERO_BASED PTS must reject.
+
+            val g = Fixture(packets = 10, head = 312, tail = 0, channels = 1)
+            g.queuePackets()
+            g.queuePcm(start = 0, frames = 648, ptsUs = 0L)
+            g.queuePcm(start = 648, frames = 960, ptsUs = 13_500L) // Locks ZERO_BASED.
+            rejected { g.queuePcm(start = 1608, frames = 960, ptsUs = 40_000L) } // CODED_ORIGIN PTS must reject.
+        }
+        test("head=312 with wrong first buffer origin rejects and head=0 still rejects coded offset") {
+            val f = Fixture(packets = 5, head = 312, tail = 0)
+            f.queuePackets()
+            f.preparePcm(start = 0, frames = 648, ptsUs = 20_000L)
+            rejected { f.sourceConsumer.queueInputBuffer() }
+
+            val g = Fixture(packets = 3, head = 0, tail = 0)
+            g.queuePackets()
+            g.preparePcm(start = 0, frames = 960, ptsUs = 20_000L)
+            rejected { g.sourceConsumer.queueInputBuffer() }
+        }
+        test("non-monotonic PCM timestamp within tolerance rejects") {
+            val f = Fixture(packets = 2, head = 0, tail = 0)
+            f.queuePackets()
+            f.queuePcm(start = 0, frames = 48, ptsUs = 1_000L) // Allowed within 0 +/- 1001 us.
+            f.preparePcm(start = 48, frames = 48, ptsUs = 999L) // Within opusTimeUs(48) +/- 1001, but < lastRawPts.
+            rejected { f.sourceConsumer.queueInputBuffer() }
+        }
         println("PASS: $passed actual Opus observer hook cases. Native decode/head/AAC/playback acceptance NOT_RUN.")
     }
 
     private class Fixture(val packets: Int, val head: Int, val tail: Int, val channels: Int = 1,
-        val silence: Int = 0, val emptySupplement: Boolean = false) {
+        val silence: Int = 0, val emptySupplement: Boolean = false,
+        encoderInputOverride: Format? = null, encoderConfigOverride: Format? = null) {
         val duration = packets * 960
         val effective = duration - head - tail
         var cancelled = false
@@ -258,7 +326,10 @@ internal object TransformerOpusObserverHost {
             TransformerOpusSourceSpec.fromTransport(transport)) { if (cancelled) error("cancelled") }
         val nativeDecoder = FakeCodec(channels).apply { configuration = opusFormat() }
         val decoder = observer.audioDecoder(nativeDecoder, opusFormat())
-        val nativeEncoder = FakeCodec(channels)
+        val nativeEncoder = FakeCodec(channels).apply {
+            if (encoderInputOverride != null) inputFormatOverride = encoderInputOverride
+            if (encoderConfigOverride != null) configuration = encoderConfigOverride
+        }
         val encoder = observer.audioEncoder(nativeEncoder).also { it.inputFormat }
         val graph = Graph(channels, encoder, nativeEncoder, silence)
         val sourceConsumer = requireNotNull(observer.sourcePcm(pcmFormat(channels), graph))
@@ -283,11 +354,17 @@ internal object TransformerOpusObserverHost {
             endDecoder()
         }
         fun endDecoder() { decoder.queueInputBuffer(pcmBuffer(0,0,channels,true)); nativeDecoder.ended = true; check(decoder.isEnded) }
-        fun preparePcm(start: Int, frames: Int): DecoderInputBuffer {
+        fun preparePcm(start: Int, frames: Int, ptsUs: Long = opusTimeUs(start.toLong())): DecoderInputBuffer {
             val buffer = requireNotNull(sourceConsumer.inputBuffer)
             buffer.ensureSpaceForWrite(frames * channels * 2)
-            requireNotNull(buffer.data).put(pcmBytes(start, frames, channels)).flip(); buffer.timeUs = opusTimeUs(start.toLong())
+            requireNotNull(buffer.data).put(pcmBytes(start, frames, channels)).flip(); buffer.timeUs = ptsUs
             return buffer
+        }
+        fun queuePcm(start: Int, frames: Int, ptsUs: Long = opusTimeUs(start.toLong())) {
+            preparePcm(start, frames, ptsUs)
+            var attempts = 0
+            while (!sourceConsumer.queueInputBuffer()) check(++attempts < 10)
+            graph.joinWorkers()
         }
         fun source(frames: Int, chunks: List<Int> = listOf(960)) = sourceFrom(0, frames, chunks)
         fun sourceFrom(start: Int, frames: Int, chunks: List<Int> = listOf(960)) {
@@ -365,6 +442,7 @@ internal object TransformerOpusObserverHost {
     private class FakeCodec(val channels: Int) : Codec {
         val info = MediaCodec.BufferInfo()
         var configuration: Format = pcmFormat(channels)
+        var inputFormatOverride: Format? = null
         var hasOutput = false
         var outputData: ByteBuffer? = null
         var ended = false
@@ -378,7 +456,7 @@ internal object TransformerOpusObserverHost {
         override fun maybeDequeueInputBuffer(inputBuffer: DecoderInputBuffer) = true
         override fun queueInputBuffer(inputBuffer: DecoderInputBuffer) { queues++; if (throwQueue) error("synthetic"); inputBuffer.data = null }
         override fun signalEndOfInputStream() = Unit
-        override fun getInputFormat(): Format = pcmFormat(channels)
+        override fun getInputFormat(): Format = inputFormatOverride ?: pcmFormat(channels)
         override fun getOutputFormat(): Format = pcmFormat(channels)
         override fun getOutputBuffer(): ByteBuffer? = outputData
         override fun getOutputBufferInfo(): MediaCodec.BufferInfo? { outputInfoFailure?.let { throw it }; return if (hasOutput) info else null }
