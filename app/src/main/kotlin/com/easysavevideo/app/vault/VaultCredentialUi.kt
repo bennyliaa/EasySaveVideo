@@ -56,7 +56,8 @@ internal fun VaultCredentialDialog(host: VaultProtectedHost, request: VaultCrede
         @Suppress("UNUSED_VARIABLE") val observedRevision = revision.intValue
         val visuals = LocalEsvVisuals.current
         val setup = request.mode == VaultCredentialMode.SETUP
-        val reset = request.mode == VaultCredentialMode.RECOVERY_RESET
+        val repair = request.mode == VaultCredentialMode.REPAIR_WITH_RECOVERY_CODE
+        val reset = request.mode == VaultCredentialMode.RECOVERY_RESET || repair
         val confirmation = request.mode == VaultCredentialMode.RECOVERY_CONFIRM
         val showingCode = request.mode == VaultCredentialMode.RECOVERY_DISPLAY
         CompositionLocalProvider(LocalClipboardManager provides VaultCredentialClipboard,
@@ -75,6 +76,7 @@ internal fun VaultCredentialDialog(host: VaultProtectedHost, request: VaultCrede
                         VaultCredentialMode.RECOVERY_DISPLAY -> R.string.vault_recovery_display_title
                         VaultCredentialMode.RECOVERY_CONFIRM -> R.string.vault_recovery_confirm_title
                         VaultCredentialMode.RECOVERY_RESET -> R.string.vault_recovery_reset_title
+                        VaultCredentialMode.REPAIR_WITH_RECOVERY_CODE -> R.string.vault_repair_with_code_title
                     }), style = visuals.titleTextStyle)
                     EsvText(stringResource(R.string.vault_credential_private), style = visuals.captionTextStyle)
                     if (request.mode in setOf(VaultCredentialMode.BIOMETRIC_ENROLL, VaultCredentialMode.BIOMETRIC_REVOKE))
@@ -109,7 +111,8 @@ internal fun VaultCredentialDialog(host: VaultProtectedHost, request: VaultCrede
                                 }
                                 EsvText(stringResource(R.string.vault_credential_profile), style = visuals.captionTextStyle)
                             }
-                            if (reset) EsvText(stringResource(R.string.vault_recovery_reset_warning), style = visuals.captionTextStyle)
+                            if (repair) EsvText(stringResource(R.string.vault_repair_with_code_warning), style = visuals.captionTextStyle)
+                            else if (reset) EsvText(stringResource(R.string.vault_recovery_reset_warning), style = visuals.captionTextStyle)
                             if (setup) {
                                 EsvText(stringResource(R.string.vault_recovery_choice), style = visuals.bodyTextStyle)
                                 EsvButton(stringResource(if (draft.recoveryChoice == VaultRecoveryChoice.OPTED_IN)
@@ -134,6 +137,7 @@ internal fun VaultCredentialDialog(host: VaultProtectedHost, request: VaultCrede
                             EsvButton(stringResource(when {
                                 setup -> R.string.vault_credential_create
                                 confirmation -> R.string.vault_recovery_verify
+                                repair -> R.string.vault_repair_with_code_submit
                                 reset -> R.string.vault_recovery_reset_submit
                                 request.mode == VaultCredentialMode.RECOVERY_ENROLL -> R.string.vault_recovery_enable
                                 request.mode == VaultCredentialMode.BIOMETRIC_ENROLL -> R.string.vault_biometric_enable
@@ -145,6 +149,10 @@ internal fun VaultCredentialDialog(host: VaultProtectedHost, request: VaultCrede
                                         confirmation -> draft.prepareRecoveryConfirmation()?.let { code ->
                                             try { host.submitRecoveryConfirmation(request, code) }
                                             catch (_: Exception) { code.close(); clear(); host.cancelCredential(request) }
+                                        }
+                                        repair -> draft.prepareRecoveryReset()?.let { submission ->
+                                            try { host.submitRecoveryRepair(request, submission.input, submission.password) }
+                                            catch (_: Exception) { submission.close(); clear(); host.cancelCredential(request) }
                                         }
                                         reset -> draft.prepareRecoveryReset()?.let { submission ->
                                             try { host.submitPasswordReset(request, submission.input, submission.password) }

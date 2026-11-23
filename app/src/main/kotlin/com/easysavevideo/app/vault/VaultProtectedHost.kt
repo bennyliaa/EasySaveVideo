@@ -129,7 +129,9 @@ internal class VaultProtectedHost(
     private var pendingOpen: VaultCredentialOpening? = null
     private var pendingWorkflow: VaultRecoveryWorkflow? = null
     private var pendingBiometricWorkflow: VaultBiometricWorkflow? = null
+    private var pendingRepairWorkflow: VaultRepairWorkflow? = null
     private var pendingSubmission: Pair<VaultCredentialRequest, VaultHostSubmission>? = null
+    private var pendingRepairSubmission: Pair<VaultCredentialRequest, VaultHostSubmission.Reset>? = null
     private val retiredRequests = mutableListOf<VaultCredentialRequest>()
     var revision by mutableLongStateOf(0); private set
     var credentialRequest by mutableStateOf<VaultCredentialRequest?>(null); private set
@@ -453,9 +455,11 @@ internal class VaultProtectedHost(
         selectPhoneFile(request)
     }
     fun lock() { if (captureAction()()) { stopThumbnails(clearViewport = true); retireRequest(true); runtime.lock() } }
+    fun retryVaultInspect() { if (captureAction()() && retireThumbnailsBeforeOperation()) runtime.retryInspectAfterFailure() }
+    fun rollbackIncompleteVault() { if (captureAction()() && retireThumbnailsBeforeOperation()) runtime.rollbackIncompleteInitialization() }
     fun beginCredential(mode: VaultCredentialMode) {
         requireMain()
-        if (!captureAction()() || credentialRequest != null || pendingSubmission != null || pendingOpen != null) return
+        if (!captureAction()() || credentialRequest != null || pendingSubmission != null || pendingRepairSubmission != null || pendingOpen != null) return
         stopThumbnails(clearViewport = true)
         val workflow = when (mode) {
             VaultCredentialMode.RECOVERY_ENROLL -> runtime.beginRecoveryWorkflow(VaultRecoveryWorkflowKind.ENROLL) ?: return
@@ -469,17 +473,23 @@ internal class VaultProtectedHost(
             VaultCredentialMode.BIOMETRIC_REVOKE -> runtime.beginBiometricWorkflow(VaultBiometricWorkflowKind.REVOKE) ?: return
             else -> null
         }
+        val repairWorkflow = if (mode == VaultCredentialMode.REPAIR_WITH_RECOVERY_CODE) {
+            runtime.beginRepairWorkflow() ?: return
+        } else null
         // Finish old native/input cleanup before a new dialog exists. Controlled recovery handoff grants no auth.
         if (workflow != null) {
             if (!runtime.coverForRecoveryHandoff(workflow)) { runtime.cancelRecoveryWorkflow(workflow); return }
         } else if (biometricWorkflow != null) {
             if (!runtime.coverForBiometricHandoff(biometricWorkflow)) { runtime.cancelBiometricWorkflow(biometricWorkflow); return }
+        } else if (repairWorkflow != null) {
+            if (!runtime.coverForRepairHandoff(repairWorkflow)) { runtime.cancelRepairWorkflow(repairWorkflow); return }
         } else runtime.surfaceCovered()
-        pendingOpen = VaultCredentialOpening(mode, generation); pendingWorkflow = workflow; pendingBiometricWorkflow = biometricWorkflow
+        pendingOpen = VaultCredentialOpening(mode, generation); pendingWorkflow = workflow; pendingBiometricWorkflow = biometricWorkflow; pendingRepairWorkflow = repairWorkflow
         hierarchyChanged()
     }
-    private fun publishCredential(mode: VaultCredentialMode, workflow: VaultRecoveryWorkflow?, biometricWorkflow: VaultBiometricWorkflow?) {
+    private fun publishCredential(mode: VaultCredentialMode, workflow: VaultRecoveryWorkflow?, biometricWorkflow: VaultBiometricWorkflow?, repairWorkflow: VaultRepairWorkflow?) {
         if (biometricWorkflow != null && !runtime.biometricWorkflowCurrent(biometricWorkflow)) return
+        if (repairWorkflow != null && !runtime.repairWorkflowCurrent(repairWorkflow)) return
         if (mode == VaultCredentialMode.BIOMETRIC_UNLOCK) {
             val factory = biometricHostBinding() ?: return
             runtime.unlockBiometric(factory(VaultBiometricPurpose.UNLOCK, null))
@@ -488,10 +498,10 @@ internal class VaultProtectedHost(
         if (workflow != null && !runtime.recoveryWorkflowCurrent(workflow)) return
         val display = if (mode == VaultCredentialMode.RECOVERY_DISPLAY)
             runtime.takeRecoveryDisplay(checkNotNull(workflow)) ?: return else null
-        val request = VaultCredentialRequest(mode, workflow, display, biometricWorkflow)
+        val request = VaultCredentialRequest(mode, workflow, display, biometricWorkflow, repairWorkflow)
         credentialRequest = request
         promptDeadline = minOf(SystemClock.elapsedRealtime() + VaultRuntimeLimits.PROMPT_MILLIS,
-            workflow?.let(runtime::recoveryPromptDeadline) ?: biometricWorkflow?.deadlineElapsedMillis ?: Long.MAX_VALUE)
+            workflow?.let(runtime::recoveryPromptDeadline) ?: biometricWorkflow?.deadlineElapsedMillis ?: repairWorkflow?.deadlineElapsedMillis ?: Long.MAX_VALUE)
         main.postDelayed({
             if (credentialRequest === request) cancelCredential(request)
             if (pendingSubmission?.first === request) {
@@ -500,13 +510,19 @@ internal class VaultProtectedHost(
                 request.biometricWorkflow?.let(runtime::cancelBiometricWorkflow)
                 runtime.surfaceCovered()
             }
+            if (pendingRepairSubmission?.first === request) {
+                pendingRepairSubmission?.second?.close(); pendingRepairSubmission = null
+                request.repairWorkflow?.let(runtime::cancelRepairWorkflow)
+                runtime.surfaceCovered()
+            }
         }, (promptDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))
     }
     fun requestCurrent(request: VaultCredentialRequest): Boolean = credentialRequest === request && request.isLive() &&
         attached && !detaching && inVaultRoute() && foreground() && SystemClock.elapsedRealtime() < promptDeadline &&
         !guard.hasContinuousCaptureAuthorization && captureDrained() && !activity.isDestroyed && !activity.isFinishing &&
         (request.workflow == null || runtime.recoveryWorkflowCurrent(request.workflow)) &&
-        (request.biometricWorkflow == null || runtime.biometricWorkflowCurrent(request.biometricWorkflow))
+        (request.biometricWorkflow == null || runtime.biometricWorkflowCurrent(request.biometricWorkflow)) &&
+        (request.repairWorkflow == null || runtime.repairWorkflowCurrent(request.repairWorkflow))
     fun protectForModal(request: Any): Boolean = request is VaultCredentialRequest && requestCurrent(request) &&
         !guard.hasContinuousCaptureAuthorization && guard.installProtectionBarrier()
     fun submitCredential(request: VaultCredentialRequest, input: VaultCredentialInput, recoveryChoice: VaultRecoveryChoice) {
@@ -523,6 +539,22 @@ internal class VaultProtectedHost(
     fun submitPasswordReset(request: VaultCredentialRequest, input: VaultRecoveryInput, password: VaultCredentialInput) {
         if (request.mode != VaultCredentialMode.RECOVERY_RESET) { input.close(); password.close(); return }
         submit(request, VaultHostSubmission.Reset(input, password))
+    }
+    fun submitRecoveryRepair(request: VaultCredentialRequest, input: VaultRecoveryInput, password: VaultCredentialInput) {
+        requireMain()
+        val repair = request.repairWorkflow
+        if (request.mode != VaultCredentialMode.REPAIR_WITH_RECOVERY_CODE || repair == null || !requestCurrent(request)) {
+            input.close(); password.close(); return
+        }
+        credentialRequest = null; request.retire(); retiredRequests += request
+        if (!runtime.coverForRepairHandoff(repair)) {
+            input.close(); password.close(); runtime.cancelRepairWorkflow(repair); return
+        }
+        pendingRepairSubmission = request to VaultHostSubmission.Reset(input, password)
+        invalidateActionsFromAnyThread()
+        guard.installProtectionBarrier()
+        retireRootInput()
+        revision++; hierarchyChanged()
     }
     private fun submit(request: VaultCredentialRequest, submission: VaultHostSubmission) {
         requireMain()
@@ -560,12 +592,16 @@ internal class VaultProtectedHost(
         requireMain()
         if (credentialRequest !== request) return
         retireRequest(true); request.workflow?.let(runtime::cancelRecoveryWorkflow)
-        request.biometricWorkflow?.let(runtime::cancelBiometricWorkflow); runtime.surfaceCovered()
+        request.biometricWorkflow?.let(runtime::cancelBiometricWorkflow)
+        request.repairWorkflow?.let(runtime::cancelRepairWorkflow); runtime.surfaceCovered()
     }
     private fun retireRequest(dropSubmission: Boolean) {
-        pendingOpen = null; pendingWorkflow = null; pendingBiometricWorkflow = null
+        pendingOpen = null; pendingWorkflow = null; pendingBiometricWorkflow = null; pendingRepairWorkflow = null
         credentialRequest?.let { it.retire(); retiredRequests += it }; credentialRequest = null
-        if (dropSubmission) { pendingSubmission?.second?.close(); pendingSubmission = null }
+        if (dropSubmission) {
+            pendingSubmission?.second?.close(); pendingSubmission = null
+            pendingRepairSubmission?.second?.close(); pendingRepairSubmission = null
+        }
     }
     /** Runtime's exact generation. Only current root frame/detach + host resources can complete it. */
     fun cover(value: Long, receipt: () -> Unit) {
@@ -612,12 +648,15 @@ internal class VaultProtectedHost(
             }
             retiredRequests.clear()
             val opening = pendingOpen
-            val mode = opening?.takeReady(generation, hostResourcesRetired(), runtime.hostCleanupComplete(),
+            val cleanupReady = if (pendingRepairWorkflow != null) runtime.repairHostCleanupComplete() else runtime.hostCleanupComplete()
+            val mode = opening?.takeReady(generation, hostResourcesRetired(), cleanupReady,
                 !detaching && inVaultRoute() && foreground() && !guard.hasContinuousCaptureAuthorization && captureDrained())
             if (mode != null && pendingOpen === opening) {
                 val workflow = pendingWorkflow
                 val biometric = pendingBiometricWorkflow
-                pendingOpen = null; pendingWorkflow = null; pendingBiometricWorkflow = null; publishCredential(mode, workflow, biometric)
+                val repair = pendingRepairWorkflow
+                pendingOpen = null; pendingWorkflow = null; pendingBiometricWorkflow = null; pendingRepairWorkflow = null
+                publishCredential(mode, workflow, biometric, repair)
             }
             val pending = pendingSubmission
             if (pending != null && runtime.hostCleanupComplete() && inVaultRoute() && foreground() && !detaching &&
@@ -646,6 +685,19 @@ internal class VaultProtectedHost(
                     }
                     is VaultHostSubmission.Confirmation -> runtime.confirmRecovery(checkNotNull(workflow), submission.input)
                     is VaultHostSubmission.Reset -> runtime.resetPassword(checkNotNull(workflow), submission.input, submission.password)
+                }
+            }
+            val pendingRepair = pendingRepairSubmission
+            if (pendingRepair != null && runtime.repairHostCleanupComplete() && inVaultRoute() && foreground() && !detaching &&
+                !guard.hasContinuousCaptureAuthorization && captureDrained()) {
+                pendingRepairSubmission = null
+                val request = pendingRepair.first
+                val repair = request.repairWorkflow
+                if (SystemClock.elapsedRealtime() >= promptDeadline || repair == null || !runtime.repairWorkflowCurrent(repair)) {
+                    pendingRepair.second.close()
+                    repair?.let(runtime::cancelRepairWorkflow)
+                } else {
+                    runtime.executeRecoveryRepair(repair, pendingRepair.second.input, pendingRepair.second.password)
                 }
             }
             if (detaching && actualHostRetired()) {

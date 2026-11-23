@@ -1,6 +1,8 @@
 package com.easysavevideo.app.vault
 
 import com.easysavevideo.core.model.VaultAttemptIdentity
+import com.easysavevideo.core.model.VaultRepairAction
+import com.easysavevideo.core.model.VaultRepairStage
 import com.easysavevideo.core.model.VaultRetryLedger
 import com.easysavevideo.core.model.VaultRetryPolicy
 import com.easysavevideo.core.model.VaultRetryWrite
@@ -244,6 +246,39 @@ internal enum class VaultBiometricAliasRetirementKind { REVOKED_SLOT, ORPHAN_NON
 internal interface VaultBiometricAliasRetirement : AutoCloseable
 internal enum class VaultBiometricAliasRetirementResult { ABSENT, UNKNOWN }
 
+internal enum class VaultRepairNotice {
+    NONE,
+    REPAIRED_UNLOCK_REQUIRED,
+    RETRY_FAILED,
+    REPAIR_FAILED,
+    INCOMPLETE_ROLLED_BACK,
+}
+
+/** Runtime-owned repair workflow handle; neither repair authority nor a credential. */
+internal class VaultRepairWorkflow internal constructor(
+    val reason: VaultFailureReason,
+    val deadlineElapsedMillis: Long,
+    val context: VaultOperationContext,
+) {
+    override fun toString(): String = "VaultRepairWorkflow(reason=$reason)"
+}
+
+/** Opaque crypto-registered repair mutation. Store validates via authentication owner only. */
+internal interface VaultRepairMutation : AutoCloseable
+
+/** Opaque permission to delete a retired pre-repair device alias after verified commit. */
+internal interface VaultRepairAliasRetirement : AutoCloseable
+
+internal class VaultRepairProposal(
+    val reason: VaultFailureReason,
+    val before: VaultStoredSnapshot,
+    val proposed: VaultStoredSnapshot,
+    val operationId: String,
+    val retiredDeviceKeyAlias: String?,
+) {
+    override fun toString(): String = "VaultRepairProposal(REDACTED)"
+}
+
 internal interface VaultStorePort : AutoCloseable {
     /** Pure nonblocking ledger snapshot, including factories which failed before returning a handle. */
     fun observeMediaDrain(): com.easysavevideo.library.export.ExportRelease = com.easysavevideo.library.export.ExportRelease.RELEASED
@@ -284,6 +319,10 @@ internal interface VaultStorePort : AutoCloseable {
     fun markReady(expected: VaultStoredSnapshot, verification: VaultStagedVerification, context: VaultOperationContext): VaultStoredSnapshot
     fun compareAndSwapRetry(expected: VaultStoredSnapshot, write: VaultRetryWrite,
         authenticatedLedger: VaultCiphertext, context: VaultOperationContext): VaultStoredSnapshot
+    fun compareAndSwapRepair(expected: VaultStoredSnapshot, mutation: VaultRepairMutation,
+        context: VaultOperationContext): VaultStoredSnapshot = throw VaultOperationException(VaultFailure.UNSUPPORTED)
+    fun rollbackIncompleteInitialization(expected: VaultStoredSnapshot?, context: VaultOperationContext): Boolean =
+        throw VaultOperationException(VaultFailure.UNSUPPORTED)
 }
 internal interface VaultAuthenticationPort : AutoCloseable {
 
@@ -368,4 +407,16 @@ internal interface VaultAuthenticationPort : AutoCloseable {
         attempt: VaultAttemptIdentity, context: VaultOperationContext): VaultRootCapability
     fun readEmptyCatalog(root: VaultRootCapability, snapshot: VaultStoredSnapshot,
         context: VaultOperationContext): VaultEmptyCatalog
+    fun prepareRecoveryRepair(snapshot: VaultStoredSnapshot, reason: VaultFailureReason,
+        recoveryCode: VaultRecoveryInput, newPassword: VaultCredentialInput,
+        lastKnownTrustedLedger: VaultRetryLedger?,
+        openMediaFile: ((VaultMediaObjectIdentity) -> VaultOwnedCiphertext)?,
+        gate: VaultMediaPublicationGate, context: VaultOperationContext): VaultRepairMutation =
+        throw VaultOperationException(VaultFailure.UNSUPPORTED)
+    fun validateRepairMutation(expected: VaultStoredSnapshot, mutation: VaultRepairMutation,
+        context: VaultOperationContext): VaultRepairProposal = throw VaultOperationException(VaultFailure.UNSUPPORTED)
+    fun retireRepairedDeviceAlias(committed: VaultStoredSnapshot, mutation: VaultRepairMutation,
+        context: VaultOperationContext): VaultBiometricAliasRetirementResult = VaultBiometricAliasRetirementResult.ABSENT
+    fun retireIncompleteInitializationAliases(identity: VaultPersistentIdentity?,
+        context: VaultOperationContext): VaultBiometricAliasRetirementResult = VaultBiometricAliasRetirementResult.ABSENT
 }

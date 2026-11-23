@@ -88,7 +88,19 @@
     <string name="vault_failure_store_incomplete">Vault initialization or a required stored state is incomplete.</string>
     <string name="vault_failure_unknown">A vault safety check could not be completed. The specific cause is unknown.</string>
     <string name="vault_failure_ciphertext_preserved">Vault stays locked. Encrypted vault data is preserved; this error does not trigger deletion, a replacement vault, or a new device key.</string>
-    <string name="vault_failure_recovery_limits">Recovery-code password reset requires this installation’s working device key and intact installation and retry records. This build has no supported repair for a missing key or damaged records. A recovery code cannot bypass these checks. Recovery after uninstalling or moving to another device is not supported.</string>
+    <string name="vault_failure_recovery_limits">Recovery-code repair supports a missing or invalidated device key or a damaged retry record on this installation and requires setting a new password. Forged or foreign installations cannot be recovered; uninstalling or moving to another device is not supported.</string>
+    <string name="vault_repair_with_code">Repair with recovery code</string>
+    <string name="vault_repair_with_code_title">Repair vault with recovery code</string>
+    <string name="vault_repair_with_code_warning">Works only with the current installation. After repair succeeds, set and unlock with your new password; the used recovery code is revoked and old biometrics are cleared when the device key is replaced.</string>
+    <string name="vault_repair_with_code_submit">Verify code and repair vault</string>
+    <string name="vault_repair_no_recovery_code">Without an enabled recovery code, data in this locked vault cannot be unlocked on this device.</string>
+    <string name="vault_repair_retry">Retry check</string>
+    <string name="vault_repair_check_storage_hint">Check available device storage space before retrying. All encrypted data remains preserved.</string>
+    <string name="vault_repair_rollback_incomplete">Roll back incomplete initialization</string>
+    <string name="vault_repair_notice_repaired">Vault repaired and kept locked. Unlock with your new password and set up a new recovery code if needed.</string>
+    <string name="vault_repair_notice_retry_failed">Retry check did not resolve the vault issue. Encrypted vault data remains preserved.</string>
+    <string name="vault_repair_notice_failed">Vault repair did not complete. Previous encrypted data and lock state remain unchanged.</string>
+    <string name="vault_repair_notice_rolled_back">Incomplete initialization rolled back cleanly. You can set up a new vault.</string>
 
     <!-- Optional biometrics: explicit protected requests only; no recovery guarantee. -->
     <string name="vault_biometric_unlock">Unlock with biometrics</string>

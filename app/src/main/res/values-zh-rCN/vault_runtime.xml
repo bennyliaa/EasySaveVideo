@@ -88,7 +88,19 @@
     <string name="vault_failure_store_incomplete">保险箱初始化或必要的存储状态尚未完成。</string>
     <string name="vault_failure_unknown">无法完成保险箱安全检查，目前无法确认具体原因。</string>
     <string name="vault_failure_ciphertext_preserved">保险箱保持锁定并保留加密数据；此错误不会触发删除、重建空保险箱或创建新设备密钥。</string>
-    <string name="vault_failure_recovery_limits">恢复码重设密码依赖当前安装中可用的设备密钥，以及完整的安装和重试记录。此版本不支持修复缺失的密钥或损坏的记录，恢复码不能绕过这些检查；卸载后或换设备恢复也不受支持。</string>
+    <string name="vault_failure_recovery_limits">仅支持在当前安装中通过恢复码修复缺失或失效的设备密钥及损坏的重试记录，并在修复后重设主密码。不支持伪造或外来安装修复；卸载后或换设备恢复也不受支持。</string>
+    <string name="vault_repair_with_code">使用恢复码修复</string>
+    <string name="vault_repair_with_code_title">使用恢复码修复保险箱</string>
+    <string name="vault_repair_with_code_warning">仅适用于当前安装。修复成功后需使用新设主密码重新解锁；旧恢复码将作废，若替换设备密钥则会同步清除旧生物识别绑定。</string>
+    <string name="vault_repair_with_code_submit">验证恢复码并修复</string>
+    <string name="vault_repair_no_recovery_code">没有启用的恢复码时，此保险箱的数据无法在本机解锁，密文仍将保留。</string>
+    <string name="vault_repair_retry">重试检查</string>
+    <string name="vault_repair_check_storage_hint">请先检查本机可用存储空间，再重试检查。加密数据不会被修改或删除。</string>
+    <string name="vault_repair_rollback_incomplete">回滚未完成的初始化</string>
+    <string name="vault_repair_notice_repaired">保险箱已修复并保持锁定，请使用新密码解锁；如需恢复功能，请在解锁后重新启用新恢复码。</string>
+    <string name="vault_repair_notice_retry_failed">重试检查未能解决当前问题，保险箱仍保持锁定并保留加密数据。</string>
+    <string name="vault_repair_notice_failed">保险箱修复未完成，原有密文与锁定状态保持不变。</string>
+    <string name="vault_repair_notice_rolled_back">已安全回滚未完成的初始化状态，可重新创建保险箱。</string>
 
     <!-- Optional biometrics: explicit protected requests only; no recovery guarantee. -->
     <string name="vault_biometric_unlock">使用生物识别解锁</string>

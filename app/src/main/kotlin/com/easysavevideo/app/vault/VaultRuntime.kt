@@ -1,5 +1,7 @@
 package com.easysavevideo.app.vault
 
+import com.easysavevideo.core.domain.VaultRepairLimits
+import com.easysavevideo.core.domain.VaultRepairPlanner
 import com.easysavevideo.core.domain.VaultSessionReducer
 import com.easysavevideo.core.model.*
 import java.util.UUID
@@ -19,6 +21,7 @@ internal interface VaultPresentationPort {
     fun presentFailure(reason: VaultFailureReason) = presentStatus(VaultRuntimeStatus.UNAVAILABLE)
     fun presentBiometricState(state: VaultBiometricState, notice: VaultBiometricNotice, availability: VaultBiometricAvailability?) = Unit
     fun presentRecoveryState(state: VaultRecoveryState, pendingPassword: Boolean, notice: VaultRecoveryNotice) = Unit
+    fun presentRepairState(actions: List<VaultRepairAction>, stage: VaultRepairStage, notice: VaultRepairNotice) = Unit
 }
 internal enum class VaultRuntimeStatus { LOADING, SETUP_REQUIRED, LOCKED, WORKING, READY_TO_REVEAL, EMPTY, CATALOG, RECOVERY_CODE_READY, RECOVERY_REQUIRED, UNAVAILABLE, DISABLED }
 internal fun interface VaultWakeCancellation { fun cancel() }
@@ -44,6 +47,7 @@ internal class VaultRuntime(
     playbackFactory: VaultPlaybackPlatformFactory? = null,
     playbackHost: VaultPlaybackHostPort? = null,
     thumbnailFactory: VaultThumbnailPlatformFactory? = null,
+    private val repairLog: (VaultRepairLogEvent) -> Unit = {},
 ) : AutoCloseable {
     private val gate = Any()
     private val reducer = VaultSessionReducer(VaultRuntimeLimits.retryPolicy())
@@ -71,6 +75,15 @@ internal class VaultRuntime(
     private var wakeGeneration = 0L
     private var failureSticky = false
     private var failureReason: VaultFailureReason? = null
+    private val repairPlanner = VaultRepairPlanner()
+    private var internalFailureKind: VaultRepairFailureKind? = null
+    private var repairStage: VaultRepairStage = VaultRepairStage.IDLE
+    private var repairNotice: VaultRepairNotice = VaultRepairNotice.NONE
+    private var repairTransientRetries: Int = 0
+    private var lastTrustedLedger: VaultRetryLedger? = null
+    private var repairWorkflow: VaultRepairWorkflow? = null
+    private var repairWake: VaultWakeCancellation? = null
+    private var repairEpoch: Long = 0L
     private var setupRunning = false
     private var route = false
     private var foreground = false
@@ -131,7 +144,7 @@ internal class VaultRuntime(
         val lease = readLease ?: return null
         val root = activeRoot ?: return null
         if (closed || failureSticky || !route || !foreground || !host.isCurrent() || jobs != 0 || effectsInFlight != 0 ||
-            recoveryWorkflow != null || biometricWorkflow != null || biometricOperations.isNotEmpty() || pendingReset != null || credential != null || setupRunning ||
+            repairWorkflow != null || recoveryWorkflow != null || biometricWorkflow != null || biometricOperations.isNotEmpty() || pendingReset != null || credential != null || setupRunning ||
             media?.pending() == true || media?.active() == true || media?.cleanupComplete() == false ||
             retiringRoots.isNotEmpty() || retiringMutations.isNotEmpty() ||
             authentication.observeMediaDrain() != com.easysavevideo.library.export.ExportRelease.RELEASED ||
@@ -143,7 +156,7 @@ internal class VaultRuntime(
             !closed && !failureSticky && route && foreground && host.isCurrent() &&
                 readLease === lease && activeRoot === root && activeRootEpoch == lease.authEpoch &&
                 snapshot == durable && presentationGeneration == lease.generation &&
-                recoveryWorkflow == null && biometricWorkflow == null && biometricOperations.isEmpty() && pendingReset == null &&
+                repairWorkflow == null && recoveryWorkflow == null && biometricWorkflow == null && biometricOperations.isEmpty() && pendingReset == null &&
                 state?.permitsPresentation(tick(), lease.authEpoch, lease.presentationEpoch) == true
         } }.also { it.revealIdentity = lease }
     }
@@ -174,13 +187,13 @@ internal class VaultRuntime(
         val current = state ?: return null
         val durable = snapshot ?: return null
         val root = activeRoot ?: return null
-        if (closed || failureSticky || playback?.occupied() == true || recoveryWorkflow != null || biometricWorkflow != null || biometricOperations.isNotEmpty() || pendingReset != null || jobs != 0 ||
+        if (closed || failureSticky || playback?.occupied() == true || repairWorkflow != null || recoveryWorkflow != null || biometricWorkflow != null || biometricOperations.isNotEmpty() || pendingReset != null || jobs != 0 ||
             !route || !foreground || activeRootEpoch != current.authEpoch ||
             !current.permitsPresentation(tick(), current.authEpoch, current.presentationEpoch)) return null
         val generation = presentationGeneration
         val auth = current.authEpoch; val epoch = current.presentationEpoch
         VaultMediaSession(root, durable) { synchronized(gate) {
-            !closed && !failureSticky && playback?.occupied() != true && route && foreground && recoveryWorkflow == null && biometricWorkflow == null && biometricOperations.isEmpty() && pendingReset == null &&
+            !closed && !failureSticky && playback?.occupied() != true && route && foreground && repairWorkflow == null && recoveryWorkflow == null && biometricWorkflow == null && biometricOperations.isEmpty() && pendingReset == null &&
                 activeRoot === root && activeRootEpoch == auth && presentationGeneration == generation &&
                 state?.permitsPresentation(tick(), auth, epoch) == true
         } }
@@ -217,19 +230,40 @@ internal class VaultRuntime(
             val observed = store.inspect(operation)
             val loaded = when (observed) {
                 VaultStoreObservation.Absent -> {
-                    if (authentication.hasExistingVaultAliases(operation)) throw VaultOperationException(VaultFailure.INCOMPLETE)
+                    if (authentication.hasExistingVaultAliases(operation)) {
+                        synchronized(gate) { internalFailureKind = VaultRepairFailureKind.STORE_INCOMPLETE }
+                        throw VaultOperationException(VaultFailure.INCOMPLETE)
+                    }
                     synchronized(gate) { trustedAbsent = true }
                     VaultLedgerLoad.TrustedFirstUse
                 }
                 is VaultStoreObservation.Present -> {
                     synchronized(gate) { snapshot = observed.snapshot }
-                    if (observed.snapshot.phase != VaultStorePhase.READY) throw VaultOperationException(VaultFailure.INCOMPLETE)
-                    VaultLedgerLoad.Restored(authentication.authenticateLedger(observed.snapshot, operation))
+                    if (observed.snapshot.phase != VaultStorePhase.READY) {
+                        synchronized(gate) { internalFailureKind = VaultRepairFailureKind.STORE_INCOMPLETE }
+                        throw VaultOperationException(VaultFailure.INCOMPLETE)
+                    }
+                    val ledger = authentication.authenticateLedger(observed.snapshot, operation)
+                    synchronized(gate) { lastTrustedLedger = ledger }
+                    VaultLedgerLoad.Restored(ledger)
                 }
-                is VaultStoreObservation.Unavailable -> throw VaultOperationException(when (observed.category) {
-                    VaultFailure.CORRUPT, VaultFailure.UNAVAILABLE -> VaultFailure.STORE_UNREADABLE
-                    else -> observed.category
-                })
+                is VaultStoreObservation.Unavailable -> {
+                    synchronized(gate) {
+                        internalFailureKind = when (observed.category) {
+                            VaultFailure.UNAVAILABLE -> VaultRepairFailureKind.STORE_UNREADABLE_TRANSIENT
+                            VaultFailure.CORRUPT -> VaultRepairFailureKind.STORE_UNREADABLE_PERSISTENT
+                            VaultFailure.INCOMPLETE -> VaultRepairFailureKind.STORE_INCOMPLETE
+                            VaultFailure.DEVICE_KEY_UNAVAILABLE -> VaultRepairFailureKind.DEVICE_KEY_UNAVAILABLE
+                            VaultFailure.INSTALLATION_MISMATCH_OR_CORRUPT -> VaultRepairFailureKind.INSTALLATION_MISMATCH_OR_CORRUPT
+                            VaultFailure.RETRY_LEDGER_UNAVAILABLE_OR_CORRUPT -> VaultRepairFailureKind.RETRY_LEDGER_UNAVAILABLE_OR_CORRUPT
+                            else -> VaultRepairFailureKind.UNKNOWN
+                        }
+                    }
+                    throw VaultOperationException(when (observed.category) {
+                        VaultFailure.CORRUPT, VaultFailure.UNAVAILABLE -> VaultFailure.STORE_UNREADABLE
+                        else -> observed.category
+                    })
+                }
             }
             operation.checkActive()
             val transition = synchronized(gate) {
@@ -266,8 +300,10 @@ internal class VaultRuntime(
                 val identity = VaultPersistentIdentity(UUID.randomUUID().toString(), UUID.randomUUID().toString(), id,
                     "esv.vault.v1.$id.device", "esv.vault.v1.$id.biometric")
                 val initializing = store.beginInitialization(identity, operation.bounded(VaultRuntimeLimits.DATABASE_MILLIS))
+                synchronized(gate) { if (snapshot == null) snapshot = initializing }
                 val prepared = authentication.preparePasswordSetup(identity, input, operation.bounded(VaultRuntimeLimits.KDF_MILLIS))
-                store.stage(initializing, prepared, operation.bounded(VaultRuntimeLimits.DATABASE_MILLIS))
+                val staged = store.stage(initializing, prepared, operation.bounded(VaultRuntimeLimits.DATABASE_MILLIS))
+                synchronized(gate) { if (snapshot?.phase != VaultStorePhase.READY) snapshot = staged }
                 val reread = store.inspect(operation.bounded(VaultRuntimeLimits.DATABASE_MILLIS)) as? VaultStoreObservation.Present
                     ?: throw VaultOperationException(VaultFailure.INCOMPLETE)
                 val proof = authentication.verifyStaged(reread.snapshot, input, operation.bounded(VaultRuntimeLimits.KDF_MILLIS))
@@ -276,8 +312,14 @@ internal class VaultRuntime(
                     store.markReady(reread.snapshot, proof, operation.bounded(VaultRuntimeLimits.DATABASE_MILLIS))
                 } finally { proof.close() }
                 operation.checkActive()
-                synchronized(gate) { snapshot = ready; recoveryNotice = if (recoveryChoice == VaultRecoveryChoice.OPTED_IN)
-                    VaultRecoveryNotice.PASSWORD_CREATED else VaultRecoveryNotice.NONE }
+                synchronized(gate) {
+                    snapshot = ready
+                    lastTrustedLedger = ready.data?.retryLedger
+                    repairNotice = VaultRepairNotice.NONE
+                    repairStage = VaultRepairStage.IDLE
+                    recoveryNotice = if (recoveryChoice == VaultRecoveryChoice.OPTED_IN)
+                        VaultRecoveryNotice.PASSWORD_CREATED else VaultRecoveryNotice.NONE
+                }
                 // Setup never hands its root to a session. A normal reserved unlock follows separately.
                 transition(VaultEvent.ExplicitLock)
             } finally { input.close(); synchronized(gate) { setupRunning = false } }
@@ -299,6 +341,7 @@ internal class VaultRuntime(
                 current?.mode != VaultMode.LOCKED || current.cleanupStatus != VaultCleanupStatus.COMPLETE ||
                 current.retryStatus != VaultRetryStatus.READY || !route || !foreground) false
             else { credential = input
+                repairNotice = VaultRepairNotice.NONE
                 if (workflow != null) recoveryPhase = RecoveryPhase.AUTHENTICATING
                 if (biometric != null) biometricPhase = BiometricPhase.AUTHENTICATING
                 true }
@@ -386,7 +429,7 @@ internal class VaultRuntime(
                 authentication.observeBiometricDrain() != ExportRelease.RELEASED || playback?.occupied() == true ||
                 media?.blocksCredentialRecovery() == true || data?.biometricState != VaultBiometricState.ACTIVE ||
                 current?.mode != VaultMode.LOCKED || current.cleanupStatus != VaultCleanupStatus.COMPLETE || current.retryStatus != VaultRetryStatus.READY) false
-            else { biometricUnlockBinding = host; biometricNotice = VaultBiometricNotice.NONE; true }
+            else { biometricUnlockBinding = host; biometricNotice = VaultBiometricNotice.NONE; repairNotice = VaultRepairNotice.NONE; true }
         }
         if (admitted) transition(VaultEvent.UnlockRequested)
     }
@@ -818,7 +861,7 @@ internal class VaultRuntime(
     }
     /** Explicit foreground reveal intent. Returning to a route does not invoke this automatically. */
     fun revealEmptyCatalog() {
-        if (synchronized(gate) { readLease != null || recoveryWorkflow != null || biometricWorkflow != null || biometricOperations.isNotEmpty() || pendingReset != null || playback?.occupied() == true }) return
+        if (synchronized(gate) { readLease != null || repairWorkflow != null || recoveryWorkflow != null || biometricWorkflow != null || biometricOperations.isNotEmpty() || pendingReset != null || playback?.occupied() == true }) return
         transition(VaultEvent.SurfaceVisible)
         val captured = synchronized(gate) {
             val current = state ?: return
@@ -874,10 +917,12 @@ internal class VaultRuntime(
 
     private fun transition(event: VaultEvent, preserveRecovery: VaultRecoveryWorkflow? = null,
         expectedRecovery: VaultRecoveryWorkflow? = null, externalProtection: Boolean = false,
-        preserveBiometric: VaultBiometricWorkflow? = null, expectedBiometric: VaultBiometricWorkflow? = null) {
+        preserveBiometric: VaultBiometricWorkflow? = null, expectedBiometric: VaultBiometricWorkflow? = null,
+        preserveRepair: VaultRepairWorkflow? = null, expectedRepair: VaultRepairWorkflow? = null) {
         val result = synchronized(gate) {
             if (closed || expectedRecovery != null && recoveryWorkflow !== expectedRecovery ||
-                expectedBiometric != null && biometricWorkflow !== expectedBiometric) return
+                expectedBiometric != null && biometricWorkflow !== expectedBiometric ||
+                expectedRepair != null && repairWorkflow !== expectedRepair) return
             if (state == null) return@synchronized null
             // External loss of a recovery modal must revoke its root, not leave ordinary grace authority.
             // The exact workflow check and core cleanup fence precede releasing this gate.
@@ -887,19 +932,19 @@ internal class VaultRuntime(
             VaultTransition(next.state, first?.effects.orEmpty() + next.effects, next.outcome)
                 .also { state = it.state; effectsInFlight++ }
         }
-        if (externalProtection) protectPresentation()
+        if (externalProtection) protectPresentation(preserveRepair = preserveRepair)
         if (result == null) {
             // Startup can fail before reducer state exists. A later cover must not erase its explanation.
             if (synchronized(gate) { failureSticky }) showStatus()
             return
         }
-        executeEffects(result.effects, preserveRecovery, preserveBiometric)
+        executeEffects(result.effects, preserveRecovery, preserveBiometric, preserveRepair)
         showStatus()
     }
     private fun executeEffects(effects: List<VaultEffect>, preserveRecovery: VaultRecoveryWorkflow? = null,
-        preserveBiometric: VaultBiometricWorkflow? = null) {
+        preserveBiometric: VaultBiometricWorkflow? = null, preserveRepair: VaultRepairWorkflow? = null) {
         try { effects.forEach { effect -> when (effect) {
-            VaultEffect.MaskPrivatePresentation -> protectPresentation(preserveRecovery = preserveRecovery, preserveBiometric = preserveBiometric)
+            VaultEffect.MaskPrivatePresentation -> protectPresentation(preserveRecovery = preserveRecovery, preserveBiometric = preserveBiometric, preserveRepair = preserveRepair)
             VaultEffect.StopPrivatePlaybackAndReaders -> { playback?.revokeAll(); media?.revoke() }
             VaultEffect.ClearPrivateMemory -> synchronized(gate) { credential?.close(); credential = null; recoveryInput?.close(); recoveryInput = null }
             is VaultEffect.RevokeExternalSession -> retireRoots()
@@ -964,12 +1009,14 @@ internal class VaultRuntime(
                         (reset == null || pendingReset !== reset))) throw VaultOperationException(VaultFailure.CANCELLED)
             }
             val actualLedger = authentication.authenticateLedger(before, operation)
+            synchronized(gate) { lastTrustedLedger = actualLedger }
             if (actualLedger.ledgerRevision != write.expectedLedgerRevision) throw VaultOperationException(VaultFailure.CONFLICT)
             val envelope = authentication.sealLedger(before.identity, write.proposedLedger, operation)
             val stored = if (reset == null) store.compareAndSwapRetry(before, write, envelope, operation)
                 else store.compareAndSwapCredentialReset(before, write, envelope, reset.mutation, operation)
             synchronized(gate) {
                 snapshot = stored
+                lastTrustedLedger = stored.data?.retryLedger ?: lastTrustedLedger
                 if (write.kind == VaultRetryWriteKind.RESERVATION) confirmedReservation = write
             }
             operation.checkActive()
@@ -1141,13 +1188,18 @@ internal class VaultRuntime(
     }
 
     private fun protectPresentation(expectedWake: Long? = null, expectedOperation: VaultOperationContext? = null,
-        preserveRecovery: VaultRecoveryWorkflow? = null, preserveBiometric: VaultBiometricWorkflow? = null): Boolean {
+        preserveRecovery: VaultRecoveryWorkflow? = null, preserveBiometric: VaultBiometricWorkflow? = null,
+        preserveRepair: VaultRepairWorkflow? = null): Boolean {
         val generation = synchronized(gate) {
             if (expectedWake != null && (closed || expectedWake != wakeGeneration)) return false
             if (expectedOperation != null && (closed || expectedOperation !in contexts)) return false
             readLease = null; revealedPlaybackRefs = emptyList()
             if (preserveRecovery == null || recoveryWorkflow !== preserveRecovery) clearRecoveryWorkflowLocked()
             if (preserveBiometric == null || biometricWorkflow !== preserveBiometric) clearBiometricWorkflowLocked()
+            if (preserveRepair == null || repairWorkflow !== preserveRepair) {
+                clearRepairWorkflowLocked()
+                repairEpoch++
+            }
             biometricUnlockBinding = null
             contexts.forEach { it.cancel() }
             if (presentationGeneration == Long.MAX_VALUE) { failureSticky = true } else presentationGeneration++
@@ -1250,7 +1302,21 @@ internal class VaultRuntime(
             val reason = category.safeReason()
             if (failureReason == null || failureReason == VaultFailureReason.UNKNOWN && reason != VaultFailureReason.UNKNOWN)
                 failureReason = reason
+            val mappedKind = when (category) {
+                VaultFailure.DEVICE_KEY_UNAVAILABLE -> VaultRepairFailureKind.DEVICE_KEY_UNAVAILABLE
+                VaultFailure.INSTALLATION_MISMATCH_OR_CORRUPT -> VaultRepairFailureKind.INSTALLATION_MISMATCH_OR_CORRUPT
+                VaultFailure.RETRY_LEDGER_UNAVAILABLE_OR_CORRUPT -> VaultRepairFailureKind.RETRY_LEDGER_UNAVAILABLE_OR_CORRUPT
+                VaultFailure.INCOMPLETE -> VaultRepairFailureKind.STORE_INCOMPLETE
+                VaultFailure.CORRUPT -> VaultRepairFailureKind.STORE_UNREADABLE_PERSISTENT
+                VaultFailure.UNAVAILABLE -> VaultRepairFailureKind.STORE_UNREADABLE_TRANSIENT
+                else -> null
+            }
+            if (mappedKind != null && (internalFailureKind == null || internalFailureKind == VaultRepairFailureKind.UNKNOWN ||
+                    reason != VaultFailureReason.UNKNOWN && internalFailureKind == VaultRepairFailureKind.STORE_UNREADABLE_PERSISTENT)) {
+                internalFailureKind = mappedKind
+            }
             failureSticky = true; credential?.close(); credential = null
+            clearRepairWorkflowLocked(); repairEpoch++
         }
         protectPresentation()
         retireRoots()
@@ -1259,13 +1325,19 @@ internal class VaultRuntime(
     }
     private fun showStatus() {
         val generation = synchronized(gate) { presentationGeneration }
+        val capturedRepairEpoch = synchronized(gate) { repairEpoch }
         ui.execute {
             synchronized(gate) {
                 if (generation != presentationGeneration || readLease != null) return@execute
+                if (capturedRepairEpoch != repairEpoch) return@execute
                 presentation.presentBiometricState(snapshot?.data?.biometricState ?: VaultBiometricState.NONE,
                     biometricNotice, biometricAvailability)
                 presentation.presentRecoveryState(snapshot?.data?.recoveryState ?: VaultRecoveryState.NONE,
                     snapshot?.data?.pendingPassword != null, recoveryNotice)
+                val repairActions = if (failureSticky) {
+                    currentRepairPlanLocked().allowedActions.filter { it != VaultRepairAction.NONE }
+                } else emptyList()
+                presentation.presentRepairState(repairActions, repairStage, repairNotice)
                 val status = when {
                     closed || failureSticky -> VaultRuntimeStatus.UNAVAILABLE
                     state == null -> VaultRuntimeStatus.LOADING
@@ -1273,7 +1345,7 @@ internal class VaultRuntime(
                     state?.mode == VaultMode.RECOVERY_REQUIRED -> VaultRuntimeStatus.RECOVERY_REQUIRED
                     state?.mode == VaultMode.UNAVAILABLE -> VaultRuntimeStatus.UNAVAILABLE
                     recoveryPhase == RecoveryPhase.DISPLAY_READY && jobs == 0 && state?.cleanupStatus == VaultCleanupStatus.COMPLETE -> VaultRuntimeStatus.RECOVERY_CODE_READY
-                    setupRunning || state?.activeAttempt != null || recoveryWorkflow != null || biometricWorkflow != null || biometricOperations.isNotEmpty() -> VaultRuntimeStatus.WORKING
+                    setupRunning || state?.activeAttempt != null || repairWorkflow != null || recoveryWorkflow != null || biometricWorkflow != null || biometricOperations.isNotEmpty() -> VaultRuntimeStatus.WORKING
                     state?.mode == VaultMode.SESSION_OPEN && state?.cleanupStatus == VaultCleanupStatus.COMPLETE && activeRoot != null && jobs == 0 -> VaultRuntimeStatus.READY_TO_REVEAL
                     else -> VaultRuntimeStatus.LOCKED
                 }
@@ -1287,6 +1359,435 @@ internal class VaultRuntime(
         !closed && !failureSticky && jobs == 0 && effectsInFlight == 0 && biometricOperations.isEmpty() &&
             authentication.observeBiometricDrain() == ExportRelease.RELEASED && retiringRoots.isEmpty() && retiringMutations.isEmpty() &&
             credential == null && recoveryInput == null && pendingReset == null && pendingRoot == null && readLease == null && playback?.cleanupComplete() != false && media?.cleanupComplete() != false && state?.cleanupStatus == VaultCleanupStatus.COMPLETE
+    }
+    fun repairHostCleanupComplete(): Boolean = synchronized(gate) {
+        !closed && failureSticky && repairWorkflow != null && jobs == 0 && effectsInFlight == 0 &&
+            biometricOperations.isEmpty() && authentication.observeBiometricDrain() == ExportRelease.RELEASED &&
+            retiringRoots.isEmpty() && retiringMutations.isEmpty() && credential == null && recoveryInput == null &&
+            pendingReset == null && pendingRoot == null && readLease == null &&
+            playback?.cleanupComplete() != false && media?.cleanupComplete() != false
+    }
+
+    private fun currentRepairPlanLocked(): VaultRepairPlan {
+        val kind = internalFailureKind ?: when (failureReason) {
+            VaultFailureReason.DEVICE_KEY_UNAVAILABLE -> VaultRepairFailureKind.DEVICE_KEY_UNAVAILABLE
+            VaultFailureReason.RETRY_LEDGER_UNAVAILABLE_OR_CORRUPT -> VaultRepairFailureKind.RETRY_LEDGER_UNAVAILABLE_OR_CORRUPT
+            VaultFailureReason.INSTALLATION_MISMATCH_OR_CORRUPT -> VaultRepairFailureKind.INSTALLATION_MISMATCH_OR_CORRUPT
+            VaultFailureReason.STORE_INCOMPLETE -> VaultRepairFailureKind.STORE_INCOMPLETE
+            VaultFailureReason.STORE_UNREADABLE -> VaultRepairFailureKind.STORE_UNREADABLE_PERSISTENT
+            else -> VaultRepairFailureKind.UNKNOWN
+        }
+        val currentSnap = snapshot
+        val initializedIncomplete = kind == VaultRepairFailureKind.STORE_INCOMPLETE &&
+            currentSnap != null && currentSnap.phase != VaultStorePhase.READY
+        val hasCommitted = currentSnap?.phase == VaultStorePhase.READY
+        return repairPlanner.plan(
+            VaultRepairDecisionInput(
+                failureKind = kind,
+                hasActiveRecoveryCode = currentSnap?.data?.recoveryState == VaultRecoveryState.ACTIVE,
+                transientRetryCount = repairTransientRetries,
+                interruptedStage = repairStage,
+                storeInitializedBeforeReady = initializedIncomplete,
+                hasCommittedMedia = hasCommitted,
+            )
+        )
+    }
+
+    private fun repairCurrentLocked(value: VaultRepairWorkflow): Boolean =
+        !closed && failureSticky && repairWorkflow === value && route && foreground &&
+            clock.elapsedMillis().let { it >= 0 && it < value.deadlineElapsedMillis }
+
+    fun repairWorkflowCurrent(value: VaultRepairWorkflow): Boolean = synchronized(gate) { repairCurrentLocked(value) }
+
+    fun beginRepairWorkflow(): VaultRepairWorkflow? {
+        val created = synchronized(gate) {
+            val snap = snapshot ?: return null
+            if (closed || !failureSticky || !route || !foreground || jobs != 0 || effectsInFlight != 0 ||
+                repairWorkflow != null || recoveryWorkflow != null || biometricWorkflow != null ||
+                biometricOperations.isNotEmpty() || authentication.observeBiometricDrain() != ExportRelease.RELEASED ||
+                playback?.occupied() == true || media?.blocksCredentialRecovery() == true ||
+                snap.phase != VaultStorePhase.READY) return null
+            val plan = currentRepairPlanLocked()
+            if (VaultRepairAction.RECOVER_WITH_CODE !in plan.allowedActions) return null
+            val reason = when (internalFailureKind) {
+                VaultRepairFailureKind.DEVICE_KEY_UNAVAILABLE -> VaultFailureReason.DEVICE_KEY_UNAVAILABLE
+                VaultRepairFailureKind.RETRY_LEDGER_UNAVAILABLE_OR_CORRUPT -> VaultFailureReason.RETRY_LEDGER_UNAVAILABLE_OR_CORRUPT
+                else -> when (failureReason) {
+                    VaultFailureReason.DEVICE_KEY_UNAVAILABLE -> VaultFailureReason.DEVICE_KEY_UNAVAILABLE
+                    VaultFailureReason.RETRY_LEDGER_UNAVAILABLE_OR_CORRUPT -> VaultFailureReason.RETRY_LEDGER_UNAVAILABLE_OR_CORRUPT
+                    else -> return null
+                }
+            }
+            val op = try { context(VaultRuntimeLimits.RECOVERY_WORKFLOW_MILLIS) } catch (_: Exception) { return null }
+            repairEpoch++
+            repairStage = VaultRepairStage.AWAIT_RECOVERY_CODE
+            repairNotice = VaultRepairNotice.NONE
+            VaultRepairWorkflow(reason, op.deadlineElapsedMillis, op).also { repairWorkflow = it }
+        }
+        try {
+            val timer = scheduler.schedule((created.deadlineElapsedMillis - clock.elapsedMillis()).coerceAtLeast(0L)) {
+                cancelRepairWorkflow(created)
+            }
+            synchronized(gate) {
+                if (repairWorkflow === created) repairWake = timer else timer.cancel()
+            }
+        } catch (_: Exception) {
+            cancelRepairWorkflow(created)
+            return null
+        }
+        repairLog(VaultRepairLogEvent(VaultRepairStage.AWAIT_RECOVERY_CODE, VaultRepairLogResult.STARTED, repairLogCategory(created.reason)))
+        showStatus()
+        return created
+    }
+
+    fun coverForRepairHandoff(value: VaultRepairWorkflow): Boolean {
+        val valid = synchronized(gate) { repairCurrentLocked(value) && jobs == 0 }
+        if (!valid) return false
+        if (synchronized(gate) { state == null }) {
+            protectPresentation(preserveRepair = value)
+            showStatus()
+        } else {
+            transition(VaultEvent.SurfaceCovered, externalProtection = true, preserveRepair = value, expectedRepair = value)
+        }
+        return repairWorkflowCurrent(value)
+    }
+
+    fun cancelRepairWorkflow(value: VaultRepairWorkflow) {
+        val matched = synchronized(gate) {
+            if (repairWorkflow !== value) false else {
+                clearRepairWorkflowLocked()
+                repairEpoch++
+                repairStage = VaultRepairStage.FAILED
+                true
+            }
+        }
+        if (!matched) return
+        repairLog(VaultRepairLogEvent(VaultRepairStage.AWAIT_RECOVERY_CODE, VaultRepairLogResult.CANCELLED, VaultRepairLogCategory.NONE))
+        protectPresentation()
+        showStatus()
+    }
+
+    fun executeRecoveryRepair(value: VaultRepairWorkflow, code: VaultRecoveryInput, newPassword: VaultCredentialInput) {
+        try {
+            authentication.validatePasswordInput(newPassword)
+        } catch (_: Exception) {
+            code.close(); newPassword.close()
+            cancelRepairWorkflow(value)
+            return
+        }
+        val admitted = synchronized(gate) {
+            val snap = snapshot
+            if (!repairCurrentLocked(value) || repairStage != VaultRepairStage.AWAIT_RECOVERY_CODE || jobs != 0 ||
+                snap == null || snap.phase != VaultStorePhase.READY ||
+                value.reason !in setOf(VaultFailureReason.DEVICE_KEY_UNAVAILABLE, VaultFailureReason.RETRY_LEDGER_UNAVAILABLE_OR_CORRUPT)) {
+                null
+            } else {
+                repairEpoch++
+                repairStage = VaultRepairStage.PREPARED
+                repairNotice = VaultRepairNotice.NONE
+                snap to lastTrustedLedger
+            }
+        }
+        if (admitted == null) {
+            code.close(); newPassword.close()
+            return
+        }
+        protectPresentation(preserveRepair = value)
+        val before = admitted.first
+        val trustedLedger = admitted.second
+        val repairGate = object : VaultMediaPublicationGate {
+            override fun requireCurrent() {
+                synchronized(gate) {
+                    value.context.checkActive()
+                    if (!repairCurrentLocked(value)) throw VaultOperationException(VaultFailure.CANCELLED)
+                }
+            }
+            override fun admit(): VaultMediaIoPermit = object : VaultMediaIoPermit {
+                override fun publish(scratch: ByteArray, sourceOffset: Int, destination: ByteArray, destinationOffset: Int, length: Int) {
+                    requireCurrent()
+                    System.arraycopy(scratch, sourceOffset, destination, destinationOffset, length)
+                }
+                override fun close() = Unit
+            }
+        }
+        var currentStage = VaultRepairStage.PREPARED
+        repairLog(VaultRepairLogEvent(currentStage, VaultRepairLogResult.STARTED, repairLogCategory(value.reason)))
+        submit(value.context, onFailure = { category ->
+            code.close(); newPassword.close()
+            val mappedResult = when (category) {
+                VaultFailure.CANCELLED, VaultFailure.DEADLINE -> VaultRepairLogResult.CANCELLED
+                VaultFailure.REJECTED -> VaultRepairLogResult.REJECTED
+                else -> VaultRepairLogResult.FAILED
+            }
+            repairLog(VaultRepairLogEvent(currentStage, mappedResult, repairLogCategory(category)))
+            synchronized(gate) {
+                clearRepairWorkflowLocked()
+                repairEpoch++
+                repairStage = VaultRepairStage.FAILED
+                repairNotice = VaultRepairNotice.REPAIR_FAILED
+            }
+            retireRoots()
+        }) {
+            var mutation: VaultRepairMutation? = null
+            try {
+                val actual = (store.inspect(value.context.bounded(VaultRuntimeLimits.DATABASE_MILLIS)) as? VaultStoreObservation.Present)?.snapshot
+                    ?: throw VaultOperationException(VaultFailure.INCOMPLETE)
+                if (actual != before) throw VaultOperationException(VaultFailure.CONFLICT)
+                synchronized(gate) {
+                    if (!repairCurrentLocked(value)) throw VaultOperationException(VaultFailure.CANCELLED)
+                    repairStage = VaultRepairStage.EXECUTING
+                    currentStage = VaultRepairStage.EXECUTING
+                }
+                mutation = authentication.prepareRecoveryRepair(
+                    snapshot = actual,
+                    reason = value.reason,
+                    recoveryCode = code,
+                    newPassword = newPassword,
+                    lastKnownTrustedLedger = trustedLedger,
+                    openMediaFile = { id -> store.openMediaFile(id, value.context.bounded(VaultRuntimeLimits.DATABASE_MILLIS)) },
+                    gate = repairGate,
+                    context = value.context,
+                )
+                synchronized(gate) {
+                    if (!repairCurrentLocked(value)) throw VaultOperationException(VaultFailure.CANCELLED)
+                    repairStage = VaultRepairStage.VERIFIED
+                    currentStage = VaultRepairStage.VERIFIED
+                }
+                repairLog(VaultRepairLogEvent(VaultRepairStage.VERIFIED, VaultRepairLogResult.PASSED, repairLogCategory(value.reason)))
+
+                synchronized(gate) {
+                    if (!repairCurrentLocked(value)) throw VaultOperationException(VaultFailure.CANCELLED)
+                    repairStage = VaultRepairStage.COMMIT_INTENT
+                    currentStage = VaultRepairStage.COMMIT_INTENT
+                }
+                val committed = store.compareAndSwapRepair(actual, mutation, value.context.bounded(VaultRuntimeLimits.DATABASE_MILLIS))
+                synchronized(gate) {
+                    if (!repairCurrentLocked(value)) throw VaultOperationException(VaultFailure.CANCELLED)
+                    repairStage = VaultRepairStage.POINTER_SWITCHED
+                    currentStage = VaultRepairStage.POINTER_SWITCHED
+                }
+                val verifiedStored = (store.inspect(value.context.bounded(VaultRuntimeLimits.DATABASE_MILLIS)) as? VaultStoreObservation.Present)?.snapshot
+                    ?: throw VaultOperationException(VaultFailure.INCOMPLETE)
+                if (verifiedStored != committed) throw VaultOperationException(VaultFailure.CONFLICT)
+
+                if (value.reason == VaultFailureReason.DEVICE_KEY_UNAVAILABLE) {
+                    try {
+                        authentication.retireRepairedDeviceAlias(committed, mutation, value.context.bounded(VaultRuntimeLimits.CLEANUP_MILLIS))
+                    } catch (_: Exception) {
+                        // Best-effort old alias retirement after verified pointer switch; never rolls back committed vault.
+                    }
+                }
+
+                val committedLedger = requireNotNull(committed.data).retryLedger
+                val transition = synchronized(gate) {
+                    if (closed) return@submit
+                    failureSticky = false
+                    failureReason = null
+                    internalFailureKind = null
+                    repairTransientRetries = 0
+                    clearRepairWorkflowLocked()
+                    repairEpoch++
+                    repairStage = VaultRepairStage.COMPLETE
+                    repairNotice = VaultRepairNotice.REPAIRED_UNLOCK_REQUIRED
+                    snapshot = committed
+                    lastTrustedLedger = committedLedger
+                    trustedAbsent = false
+                    val restarted = reducer.start(processInstance, tick(), VaultLedgerLoad.Restored(committedLedger))
+                    val configured = reducer.reduce(restarted.state, VaultEvent.PolicyChanged(configuredAutoLockPolicy), tick())
+                    val present = reducer.reduce(configured.state, VaultEvent.LifecycleObserved(route, foreground), tick())
+                    state = present.state
+                    effectsInFlight++
+                    restarted.effects + configured.effects + present.effects
+                }
+                executeEffects(transition)
+                repairLog(VaultRepairLogEvent(VaultRepairStage.COMPLETE, VaultRepairLogResult.PASSED, repairLogCategory(value.reason)))
+            } finally {
+                code.close()
+                newPassword.close()
+                mutation?.close()
+            }
+        }
+    }
+
+    fun retryInspectAfterFailure() {
+        val admitted = synchronized(gate) {
+            if (closed || !failureSticky || !route || !foreground || jobs != 0 || effectsInFlight != 0 ||
+                repairWorkflow != null || recoveryWorkflow != null || biometricWorkflow != null || biometricOperations.isNotEmpty() ||
+                playback?.occupied() == true || media?.blocksCredentialRecovery() == true) {
+                false
+            } else {
+                val plan = currentRepairPlanLocked()
+                if (VaultRepairAction.RETRY_INSPECT !in plan.allowedActions ||
+                    repairTransientRetries >= VaultRepairLimits.MAX_TRANSIENT_RETRIES) {
+                    false
+                } else {
+                    repairTransientRetries++
+                    repairEpoch++
+                    repairStage = VaultRepairStage.INSPECTING
+                    repairNotice = VaultRepairNotice.NONE
+                    true
+                }
+            }
+        }
+        if (!admitted) return
+        repairLog(VaultRepairLogEvent(VaultRepairStage.INSPECTING, VaultRepairLogResult.STARTED, VaultRepairLogCategory.STORE_TRANSIENT))
+        val op = try { context(VaultRuntimeLimits.DATABASE_MILLIS) } catch (_: Exception) { return }
+        submit(op, onFailure = { category ->
+            synchronized(gate) {
+                repairEpoch++
+                repairStage = VaultRepairStage.FAILED
+                repairNotice = VaultRepairNotice.RETRY_FAILED
+            }
+            repairLog(VaultRepairLogEvent(VaultRepairStage.INSPECTING, VaultRepairLogResult.FAILED, repairLogCategory(category)))
+        }) {
+            val observed = store.inspect(op.bounded(VaultRuntimeLimits.DATABASE_MILLIS))
+            when (observed) {
+                VaultStoreObservation.Absent -> {
+                    if (authentication.hasExistingVaultAliases(op.bounded(VaultRuntimeLimits.DATABASE_MILLIS))) {
+                        synchronized(gate) {
+                            internalFailureKind = VaultRepairFailureKind.STORE_INCOMPLETE
+                            failureReason = VaultFailureReason.STORE_INCOMPLETE
+                            repairStage = VaultRepairStage.FAILED
+                            repairNotice = VaultRepairNotice.RETRY_FAILED
+                            repairEpoch++
+                        }
+                        throw VaultOperationException(VaultFailure.INCOMPLETE)
+                    }
+                    val transition = synchronized(gate) {
+                        if (closed) return@submit
+                        failureSticky = false; failureReason = null; internalFailureKind = null
+                        snapshot = null; trustedAbsent = true; repairTransientRetries = 0
+                        repairEpoch++; repairStage = VaultRepairStage.COMPLETE; repairNotice = VaultRepairNotice.NONE
+                        val restarted = reducer.start(processInstance, tick(), VaultLedgerLoad.TrustedFirstUse)
+                        val configured = reducer.reduce(restarted.state, VaultEvent.PolicyChanged(configuredAutoLockPolicy), tick())
+                        val present = reducer.reduce(configured.state, VaultEvent.LifecycleObserved(route, foreground), tick())
+                        state = present.state; effectsInFlight++
+                        restarted.effects + configured.effects + present.effects
+                    }
+                    executeEffects(transition)
+                }
+                is VaultStoreObservation.Present -> {
+                    if (observed.snapshot.phase != VaultStorePhase.READY) {
+                        synchronized(gate) {
+                            snapshot = observed.snapshot
+                            internalFailureKind = VaultRepairFailureKind.STORE_INCOMPLETE
+                            failureReason = VaultFailureReason.STORE_INCOMPLETE
+                            repairStage = VaultRepairStage.FAILED
+                            repairNotice = VaultRepairNotice.RETRY_FAILED
+                            repairEpoch++
+                        }
+                        throw VaultOperationException(VaultFailure.INCOMPLETE)
+                    }
+                    val ledger = authentication.authenticateLedger(observed.snapshot, op.bounded(VaultRuntimeLimits.DATABASE_MILLIS))
+                    val transition = synchronized(gate) {
+                        if (closed) return@submit
+                        failureSticky = false; failureReason = null; internalFailureKind = null
+                        snapshot = observed.snapshot; lastTrustedLedger = ledger; trustedAbsent = false
+                        repairTransientRetries = 0; repairEpoch++
+                        repairStage = VaultRepairStage.COMPLETE; repairNotice = VaultRepairNotice.NONE
+                        val restarted = reducer.start(processInstance, tick(), VaultLedgerLoad.Restored(ledger))
+                        val configured = reducer.reduce(restarted.state, VaultEvent.PolicyChanged(configuredAutoLockPolicy), tick())
+                        val present = reducer.reduce(configured.state, VaultEvent.LifecycleObserved(route, foreground), tick())
+                        state = present.state; effectsInFlight++
+                        restarted.effects + configured.effects + present.effects
+                    }
+                    executeEffects(transition)
+                }
+                is VaultStoreObservation.Unavailable -> {
+                    synchronized(gate) {
+                        internalFailureKind = when (observed.category) {
+                            VaultFailure.UNAVAILABLE -> VaultRepairFailureKind.STORE_UNREADABLE_TRANSIENT
+                            VaultFailure.CORRUPT -> VaultRepairFailureKind.STORE_UNREADABLE_PERSISTENT
+                            VaultFailure.INCOMPLETE -> VaultRepairFailureKind.STORE_INCOMPLETE
+                            else -> internalFailureKind ?: VaultRepairFailureKind.UNKNOWN
+                        }
+                    }
+                    throw VaultOperationException(observed.category)
+                }
+            }
+            repairLog(VaultRepairLogEvent(VaultRepairStage.INSPECTING, VaultRepairLogResult.PASSED, VaultRepairLogCategory.NONE))
+        }
+    }
+
+    fun rollbackIncompleteInitialization() {
+        val before = synchronized(gate) {
+            if (closed || !failureSticky || !route || !foreground || jobs != 0 || effectsInFlight != 0 ||
+                repairWorkflow != null || recoveryWorkflow != null || biometricWorkflow != null || biometricOperations.isNotEmpty() ||
+                playback?.occupied() == true || media?.blocksCredentialRecovery() == true) {
+                return
+            }
+            val plan = currentRepairPlanLocked()
+            if (VaultRepairAction.ROLLBACK_INCOMPLETE_INIT !in plan.allowedActions) return
+            repairEpoch++
+            repairStage = VaultRepairStage.EXECUTING
+            repairNotice = VaultRepairNotice.NONE
+            snapshot
+        }
+        repairLog(VaultRepairLogEvent(VaultRepairStage.EXECUTING, VaultRepairLogResult.STARTED, VaultRepairLogCategory.STORE_INCOMPLETE))
+        val op = try { context(VaultRuntimeLimits.DATABASE_MILLIS + VaultRuntimeLimits.CLEANUP_MILLIS) } catch (_: Exception) { return }
+        submit(op, onFailure = { category ->
+            synchronized(gate) {
+                repairEpoch++
+                repairStage = VaultRepairStage.FAILED
+                repairNotice = VaultRepairNotice.REPAIR_FAILED
+            }
+            repairLog(VaultRepairLogEvent(VaultRepairStage.EXECUTING, VaultRepairLogResult.FAILED, repairLogCategory(category)))
+        }) {
+            val rolledBack = store.rollbackIncompleteInitialization(before, op.bounded(VaultRuntimeLimits.DATABASE_MILLIS))
+            if (!rolledBack) throw VaultOperationException(VaultFailure.INCOMPLETE)
+            val aliasResult = authentication.retireIncompleteInitializationAliases(
+                before?.identity,
+                op.bounded(VaultRuntimeLimits.CLEANUP_MILLIS),
+            )
+            if (aliasResult != VaultBiometricAliasRetirementResult.ABSENT) {
+                throw VaultOperationException(VaultFailure.INCOMPLETE)
+            }
+            val observed = store.inspect(op.bounded(VaultRuntimeLimits.DATABASE_MILLIS))
+            if (observed != VaultStoreObservation.Absent || authentication.hasExistingVaultAliases(op.bounded(VaultRuntimeLimits.DATABASE_MILLIS))) {
+                throw VaultOperationException(VaultFailure.INCOMPLETE)
+            }
+            val transition = synchronized(gate) {
+                if (closed) return@submit
+                failureSticky = false; failureReason = null; internalFailureKind = null
+                snapshot = null; lastTrustedLedger = null; trustedAbsent = true
+                repairTransientRetries = 0; repairEpoch++
+                repairStage = VaultRepairStage.COMPLETE
+                repairNotice = VaultRepairNotice.INCOMPLETE_ROLLED_BACK
+                val restarted = reducer.start(processInstance, tick(), VaultLedgerLoad.TrustedFirstUse)
+                val configured = reducer.reduce(restarted.state, VaultEvent.PolicyChanged(configuredAutoLockPolicy), tick())
+                val present = reducer.reduce(configured.state, VaultEvent.LifecycleObserved(route, foreground), tick())
+                state = present.state; effectsInFlight++
+                restarted.effects + configured.effects + present.effects
+            }
+            executeEffects(transition)
+            repairLog(VaultRepairLogEvent(VaultRepairStage.COMPLETE, VaultRepairLogResult.PASSED, VaultRepairLogCategory.STORE_INCOMPLETE))
+        }
+    }
+
+    private fun clearRepairWorkflowLocked() {
+        repairWake?.cancel(); repairWake = null
+        repairWorkflow?.context?.cancel()
+        repairWorkflow = null
+    }
+
+    private fun repairLogCategory(reason: VaultFailureReason): VaultRepairLogCategory = when (reason) {
+        VaultFailureReason.DEVICE_KEY_UNAVAILABLE -> VaultRepairLogCategory.DEVICE_KEY
+        VaultFailureReason.INSTALLATION_MISMATCH_OR_CORRUPT -> VaultRepairLogCategory.INSTALLATION
+        VaultFailureReason.RETRY_LEDGER_UNAVAILABLE_OR_CORRUPT -> VaultRepairLogCategory.RETRY_LEDGER
+        VaultFailureReason.STORE_UNREADABLE -> VaultRepairLogCategory.STORE_PERSISTENT
+        VaultFailureReason.STORE_INCOMPLETE -> VaultRepairLogCategory.STORE_INCOMPLETE
+        VaultFailureReason.UNKNOWN -> VaultRepairLogCategory.UNKNOWN
+    }
+
+    private fun repairLogCategory(failure: VaultFailure): VaultRepairLogCategory = when (failure) {
+        VaultFailure.DEVICE_KEY_UNAVAILABLE -> VaultRepairLogCategory.DEVICE_KEY
+        VaultFailure.INSTALLATION_MISMATCH_OR_CORRUPT -> VaultRepairLogCategory.INSTALLATION
+        VaultFailure.RETRY_LEDGER_UNAVAILABLE_OR_CORRUPT -> VaultRepairLogCategory.RETRY_LEDGER
+        VaultFailure.UNAVAILABLE -> VaultRepairLogCategory.STORE_TRANSIENT
+        VaultFailure.CORRUPT -> VaultRepairLogCategory.INTEGRITY
+        VaultFailure.INCOMPLETE -> VaultRepairLogCategory.STORE_INCOMPLETE
+        VaultFailure.REJECTED, VaultFailure.CONFLICT -> VaultRepairLogCategory.POLICY
+        else -> VaultRepairLogCategory.UNKNOWN
     }
     override fun close() {
         synchronized(gate) {

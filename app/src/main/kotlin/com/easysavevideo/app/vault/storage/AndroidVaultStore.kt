@@ -491,6 +491,49 @@ internal class AndroidVaultStore(
         committed
     }
 
+    @Synchronized override fun compareAndSwapRepair(expected: VaultStoredSnapshot, mutation: VaultRepairMutation,
+        context: VaultOperationContext): VaultStoredSnapshot = guard {
+        requireOpen()
+        val before = VaultSnapshotCodec.freeze(expected)
+        context.checkActive()
+        val proposal = authentication.validateRepairMutation(before, mutation, context)
+        val after = VaultRepairMutationValidation.requireValid(before, proposal)
+        if (authentication.authenticateLedger(after, context) != requireNotNull(after.data).retryLedger) {
+            throw VaultOperationException(VaultFailure.CORRUPT)
+        }
+        context.checkActive()
+        val committed = write(before, after, proposal.operationId, context)
+        confirmedReservation = null
+        completedReset = null
+        completedCredentialReset = null
+        committed
+    }
+
+    @Synchronized override fun rollbackIncompleteInitialization(expected: VaultStoredSnapshot?,
+        context: VaultOperationContext): Boolean = guard {
+        requireOpen()
+        context.checkActive()
+        if (expected != null && expected.phase == VaultStorePhase.READY) return@guard false
+        if (database.hasCommittedMediaFiles()) return@guard false
+        pending?.let { unknown ->
+            val result = database.reconcile(unknown)
+            if (result != VaultSqliteWriteResult.DURABLE_EXACT && result != VaultSqliteWriteResult.CONFIRMED_OLD) {
+                return@guard false
+            }
+            if (unknown.proposed.phase >= VaultStorePhase.READY.ordinal + 1) return@guard false
+        }
+        val deleted = database.deleteIncompleteDirectory(expected?.phase != VaultStorePhase.READY)
+        if (deleted) {
+            pending = null
+            pendingContext = null
+            confirmedReservation = null
+            completedReset = null
+            completedCredentialReset = null
+            credentialWrite = null
+        }
+        deleted
+    }
+
     private fun writeCredential(before: VaultStoredSnapshot, after: VaultStoredSnapshot,
                                 proposal: VaultCredentialMutationProposal, mutation: VaultCredentialMutation,
                                 reset: VaultRetryWrite?, context: VaultOperationContext): VaultStoredSnapshot {

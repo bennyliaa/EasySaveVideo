@@ -14,6 +14,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.security.MessageDigest
 import com.easysavevideo.app.vault.VaultOperationContext
+import com.easysavevideo.app.vault.VaultStorePhase
 
 /**
  * The sole app-level SQLite owner. Callers cannot select a path. No helper, migration, fallback,
@@ -54,6 +55,58 @@ internal class AndroidVaultDatabase(context: Context) {
 
     /** An existing directory, even empty, is evidence. It is never a first-use success. */
     @Synchronized fun hasFilesystemEvidence(): Boolean = Files.exists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)
+
+    /** True if any media ciphertext, part file, or unrecognized file exists inside the vault directory. */
+    @Synchronized fun hasCommittedMediaFiles(): Boolean {
+        if (!Files.exists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
+        if (!directory.isDirectory || isSymlink(directory)) return true
+        val entries = directory.listFiles() ?: return true
+        return entries.any { entry ->
+            entry.name !in setOf("vault.db", "vault.db-journal", "owner.lock") || isSymlink(entry)
+        }
+    }
+
+    /**
+     * Rolls back an interrupted pre-READY initialization only when no committed media exists
+     * and any existing database phase is strictly below READY.
+     */
+    @Synchronized fun deleteIncompleteDirectory(expectedPhaseBelowReady: Boolean): Boolean {
+        if (closed || !expectedPhaseBelowReady || hasCommittedMediaFiles()) return false
+        if (!hasFilesystemEvidence()) {
+            creationAttempted = false; pendingUnknown = null; quarantined = false
+            return true
+        }
+        return try {
+            if (Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                val existingRecord = readRecord(openExisting()) ?: throw VaultStoreFault()
+                if (existingRecord.phase >= VaultStorePhase.READY.ordinal + 1) return false
+            }
+            closeForReadback()
+            lifetimeLock?.let { held ->
+                held.release()
+                if (held.isValid) return false
+                lifetimeLock = null
+            }
+            lockChannel?.let { channel ->
+                channel.close()
+                if (channel.isOpen) return false
+                lockChannel = null
+            }
+            for (name in listOf("vault.db", "vault.db-journal", "owner.lock")) {
+                Files.deleteIfExists(File(directory, name).toPath())
+            }
+            Files.deleteIfExists(directory.toPath())
+            syncDirectory(parent)
+            if (!hasFilesystemEvidence()) {
+                creationAttempted = false; pendingUnknown = null; quarantined = false
+                true
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     @Synchronized fun readExisting(): VaultSqliteRecord {
         rejectQuarantine()

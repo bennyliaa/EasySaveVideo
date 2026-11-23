@@ -5,6 +5,8 @@ import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.easysavevideo.core.model.VaultRepairAction
+import com.easysavevideo.core.model.VaultRepairStage
 
 /** App-scoped state; only an attached exact protected Main host can deliver a cover receipt. */
 internal class AndroidVaultPresentationOwner : VaultPresentationPort, VaultPlaybackHostPort {
@@ -146,6 +148,12 @@ internal class AndroidVaultPresentationOwner : VaultPresentationPort, VaultPlayb
     override fun presentRecoveryState(state: VaultRecoveryState, pendingPassword: Boolean, notice: VaultRecoveryNotice) = main {
         synchronized(gate) {
             latest = latest.copy(recoveryState = state, pendingPassword = pendingPassword, recoveryNotice = notice)
+            rendered = latest
+        }
+    }
+    override fun presentRepairState(actions: List<VaultRepairAction>, stage: VaultRepairStage, notice: VaultRepairNotice) = main {
+        synchronized(gate) {
+            latest = latest.copy(repairActions = actions.toList(), repairStage = stage, repairNotice = notice)
             rendered = latest
         }
     }

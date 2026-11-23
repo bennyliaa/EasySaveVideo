@@ -38,6 +38,7 @@ internal object AndroidVaultRuntimeEntry {
         val clock = VaultMonotonicClock(SystemClock::elapsedRealtime)
         val keystore = AndroidVaultKeystore()
         val authentication = AndroidVaultAuthentication(keystore = keystore,
+            deviceKeyExists = keystore::hasDeviceAlias,
             biometric = { binding ->
                 binding.requireCurrent()
                 val activity = binding.platformHost as? Activity ?: throw VaultOperationException(VaultFailure.REJECTED)

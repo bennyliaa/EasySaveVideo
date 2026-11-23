@@ -24,6 +24,8 @@ import com.easysavevideo.app.theme.EsvButton
 import com.easysavevideo.app.theme.EsvText
 import com.easysavevideo.app.theme.LocalEsvVisuals
 import com.easysavevideo.app.ui.LocalPrivateInputAdmission
+import com.easysavevideo.core.model.VaultRepairAction
+import com.easysavevideo.core.model.VaultRepairStage
 
 internal data class VaultMediaRow(val ref: VaultMediaReadRef, val name: String, val bytes: Long)
 
@@ -35,7 +37,10 @@ internal data class VaultRenderedState(val status: VaultRuntimeStatus, val revis
     val playback: VaultPlaybackView = VaultPlaybackView(), val failureReason: VaultFailureReason? = null,
     val biometricState: VaultBiometricState = VaultBiometricState.NONE,
     val biometricNotice: VaultBiometricNotice = VaultBiometricNotice.NONE,
-    val biometricAvailability: VaultBiometricAvailability? = null)
+    val biometricAvailability: VaultBiometricAvailability? = null,
+    val repairActions: List<VaultRepairAction> = emptyList(),
+    val repairStage: VaultRepairStage = VaultRepairStage.IDLE,
+    val repairNotice: VaultRepairNotice = VaultRepairNotice.NONE)
 
 /** Current settings consumer of the single disabled gate; never constructs an auth/store owner. */
 @Composable internal fun VaultRuntimeAvailability(onOpen: (() -> Unit)? = null) {
@@ -92,6 +97,35 @@ internal data class VaultRenderedState(val status: VaultRuntimeStatus, val revis
                     EsvText(stringResource(vaultFailureMessage(state.failureReason ?: VaultFailureReason.UNKNOWN)))
                     EsvText(stringResource(R.string.vault_failure_ciphertext_preserved), style = visuals.captionTextStyle)
                     EsvText(stringResource(R.string.vault_failure_recovery_limits), style = visuals.captionTextStyle)
+                    if (state.failureReason == VaultFailureReason.DEVICE_KEY_UNAVAILABLE &&
+                        state.recoveryState != VaultRecoveryState.ACTIVE) {
+                        EsvText(stringResource(R.string.vault_repair_no_recovery_code), style = visuals.captionTextStyle)
+                    }
+                    if (VaultRepairAction.RECOVER_WITH_CODE in state.repairActions) {
+                        EsvButton(stringResource(R.string.vault_repair_with_code), onClick = {
+                            if (accepts()) host.beginCredential(VaultCredentialMode.REPAIR_WITH_RECOVERY_CODE)
+                        }, enabled = host.credentialRequest == null && !state.playback.occupied)
+                    }
+                    if (VaultRepairAction.RETRY_INSPECT in state.repairActions) {
+                        EsvText(stringResource(R.string.vault_repair_check_storage_hint), style = visuals.captionTextStyle)
+                        EsvButton(stringResource(R.string.vault_repair_retry), onClick = {
+                            if (accepts()) host.retryVaultInspect()
+                        }, enabled = host.credentialRequest == null && !state.playback.occupied)
+                    }
+                    if (VaultRepairAction.ROLLBACK_INCOMPLETE_INIT in state.repairActions) {
+                        EsvButton(stringResource(R.string.vault_repair_rollback_incomplete), onClick = {
+                            if (accepts()) host.rollbackIncompleteVault()
+                        }, enabled = host.credentialRequest == null && !state.playback.occupied)
+                    }
+                }
+                if (state.repairNotice != VaultRepairNotice.NONE) {
+                    EsvText(stringResource(when (state.repairNotice) {
+                        VaultRepairNotice.REPAIRED_UNLOCK_REQUIRED -> R.string.vault_repair_notice_repaired
+                        VaultRepairNotice.RETRY_FAILED -> R.string.vault_repair_notice_retry_failed
+                        VaultRepairNotice.REPAIR_FAILED -> R.string.vault_repair_notice_failed
+                        VaultRepairNotice.INCOMPLETE_ROLLED_BACK -> R.string.vault_repair_notice_rolled_back
+                        VaultRepairNotice.NONE -> R.string.vault_runtime_locked
+                    }), style = visuals.captionTextStyle)
                 }
                 VaultPlaybackControls(host, state.playback, accepts)
                 if (state.status == VaultRuntimeStatus.CATALOG) {

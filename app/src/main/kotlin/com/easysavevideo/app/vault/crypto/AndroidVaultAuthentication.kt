@@ -1,6 +1,7 @@
 package com.easysavevideo.app.vault.crypto
 
 import com.easysavevideo.app.vault.*
+import com.easysavevideo.core.domain.VaultRepairLedgerPolicy
 import com.easysavevideo.core.model.VaultAttemptIdentity
 import com.easysavevideo.core.model.VaultRetryLedger
 import com.google.crypto.tink.Aead
@@ -9,6 +10,7 @@ import java.security.GeneralSecurityException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.IdentityHashMap
+import java.util.UUID
 import java.io.ByteArrayInputStream
 import java.io.DataInputStream
 import java.io.OutputStream
@@ -27,6 +29,10 @@ internal class AndroidVaultAuthentication(
     private val biometric: (VaultBiometricBinding) -> VaultBiometricCryptoLeaf = { throw VaultOperationException(VaultFailure.UNSUPPORTED) },
     private val createBiometricKey: (String) -> Unit = { keystore.createBiometricKey(it); Unit },
     private val biometricText: (VaultBiometricBinding) -> Pair<CharSequence, CharSequence> = { throw VaultOperationException(VaultFailure.UNSUPPORTED) },
+    private val deviceKeyExists: ((String) -> Boolean)? = null,
+    private val createDeviceKey: (String, Boolean) -> Unit = { alias, requireHardware -> keystore.createDeviceKey(alias, requireHardware); Unit },
+    private val deleteDeviceKey: (VaultRepairAliasRetirement, (VaultRepairAliasRetirement) -> String) -> AndroidVaultKeystore.AliasRetirementResult = keystore::deleteDeviceKey,
+    private val deleteIncompleteAliases: (VaultPersistentIdentity?) -> AndroidVaultKeystore.AliasRetirementResult = keystore::deleteIncompleteInitializationAliases,
 ) : VaultAuthenticationPort {
     private val operationLock = Any()
     private val registryLock = Any()
@@ -34,6 +40,8 @@ internal class AndroidVaultAuthentication(
     private val roots = IdentityHashMap<VaultRootCapability, Root>()
     private val proofs = IdentityHashMap<VaultStagedVerification, Proof>()
     private val mutations = IdentityHashMap<VaultCredentialMutation, Mutation>()
+    private val repairMutations = IdentityHashMap<VaultRepairMutation, RepairMutation>()
+    private val repairRetirements = IdentityHashMap<VaultRepairAliasRetirement, RepairAliasRetirement>()
 
     private val biometricOperations = IdentityHashMap<VaultBiometricOperation, BiometricOperation>()
     private val aliasRetirements = IdentityHashMap<VaultBiometricAliasRetirement, AliasRetirement>()
@@ -421,6 +429,17 @@ internal class AndroidVaultAuthentication(
         override fun close() { synchronized(registryLock) { mutations.remove(this); fingerprint.fill(0) } }
         override fun toString() = "VaultCredentialMutation(REDACTED)"
     }
+    private inner class RepairMutation(val fingerprint: ByteArray, val proposal: VaultRepairProposal,
+        val operation: VaultOperationContext) : VaultRepairMutation {
+        var aliasRetired = proposal.retiredDeviceKeyAlias == null
+        override fun close() { synchronized(registryLock) { repairMutations.remove(this); fingerprint.fill(0) } }
+        override fun toString() = "VaultRepairMutation(REDACTED)"
+    }
+    private inner class RepairAliasRetirement(val alias: String) : VaultRepairAliasRetirement {
+        var consumed = false
+        override fun close() { synchronized(registryLock) { repairRetirements.remove(this) } }
+        override fun toString() = "VaultRepairAliasRetirement(REDACTED)"
+    }
 
     private inner class Root(
         var keyset: KeysetHandle?, val identity: VaultPersistentIdentity,
@@ -476,7 +495,7 @@ internal class AndroidVaultAuthentication(
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         passwordAead(input, salt, context).use { password ->
             context.checkActive()
-            keystore.createDeviceKey(identity.deviceKeyAlias, requireHardware = input.kind == VaultCredentialKind.PIN)
+            createDeviceKey(identity.deviceKeyAlias, input.kind == VaultCredentialKind.PIN)
             context.checkActive()
             val device = deviceAead(identity.deviceKeyAlias, input.kind == VaultCredentialKind.PIN)
             val root = VaultTinkKeysets.freshAes256Gcm()
@@ -529,6 +548,11 @@ internal class AndroidVaultAuthentication(
 
     override fun authenticateLedger(snapshot: VaultStoredSnapshot, context: VaultOperationContext): VaultRetryLedger = serial(context) {
         val data = requireData(snapshot)
+        deviceKeyExists?.let { exists ->
+            if (!ledgerCheck { exists(snapshot.identity.deviceKeyAlias) }) {
+                throw VaultOperationException(VaultFailure.DEVICE_KEY_UNAVAILABLE)
+            }
+        }
         // Preserve the trusted stage; a provider/permission failure is not evidence of corrupt bytes.
         val device = ledgerCheck { deviceAead(snapshot.identity.deviceKeyAlias, false) }
         val marker = authenticatedRecord(device, data.installationMarker,
@@ -1149,6 +1173,363 @@ internal class AndroidVaultAuthentication(
         registered.proposal
     }
 
+    override fun prepareRecoveryRepair(
+        snapshot: VaultStoredSnapshot,
+        reason: VaultFailureReason,
+        recoveryCode: VaultRecoveryInput,
+        newPassword: VaultCredentialInput,
+        lastKnownTrustedLedger: VaultRetryLedger?,
+        openMediaFile: ((VaultMediaObjectIdentity) -> VaultOwnedCiphertext)?,
+        gate: VaultMediaPublicationGate,
+        context: VaultOperationContext,
+    ): VaultRepairMutation = serial(context) {
+        if (reason !in setOf(VaultFailureReason.DEVICE_KEY_UNAVAILABLE, VaultFailureReason.RETRY_LEDGER_UNAVAILABLE_OR_CORRUPT)) {
+            throw VaultOperationException(VaultFailure.REJECTED)
+        }
+        validatePasswordInput(newPassword)
+        val data = requireReadyData(snapshot)
+        if (data.recoveryState != VaultRecoveryState.ACTIVE) throw VaultOperationException(VaultFailure.REJECTED)
+        val recoverySlot = data.slots.single { it.kind == VaultSlotKind.RECOVERY }
+
+        if (reason == VaultFailureReason.RETRY_LEDGER_UNAVAILABLE_OR_CORRUPT) {
+            deviceKeyExists?.let { exists ->
+                if (!ledgerCheck { exists(snapshot.identity.deviceKeyAlias) }) {
+                    throw VaultOperationException(VaultFailure.DEVICE_KEY_UNAVAILABLE)
+                }
+            }
+            val device = ledgerCheck { deviceAead(snapshot.identity.deviceKeyAlias, false) }
+            val marker = authenticatedRecord(
+                device,
+                data.installationMarker,
+                VaultCryptoWire.aad(snapshot.identity, VaultAadPurpose.INSTALLATION_MARKER),
+                VaultFailure.INSTALLATION_MISMATCH_OR_CORRUPT,
+            )
+            try {
+                if (!MessageDigest.isEqual(marker, VaultCryptoWire.marker(snapshot.identity))) {
+                    throw VaultOperationException(VaultFailure.INSTALLATION_MISMATCH_OR_CORRUPT)
+                }
+            } finally {
+                marker.fill(0)
+            }
+        } else {
+            val keyMissing = deviceKeyExists?.let { exists -> !ledgerCheck { exists(snapshot.identity.deviceKeyAlias) } } ?: false
+            val confirmedUnavailable = keyMissing || try {
+                val oldDevice = deviceAead(snapshot.identity.deviceKeyAlias, false)
+                val marker = authenticatedRecord(
+                    oldDevice,
+                    data.installationMarker,
+                    VaultCryptoWire.aad(snapshot.identity, VaultAadPurpose.INSTALLATION_MARKER),
+                    VaultFailure.INSTALLATION_MISMATCH_OR_CORRUPT,
+                )
+                marker.fill(0)
+                false
+            } catch (failure: VaultOperationException) {
+                if (failure.category == VaultFailure.DEVICE_KEY_UNAVAILABLE) true else throw failure
+            } catch (_: android.security.keystore.KeyPermanentlyInvalidatedException) {
+                true
+            }
+            if (!confirmedUnavailable) throw VaultOperationException(VaultFailure.CONFLICT)
+        }
+
+        val chars = recoveryCode.copyCharacters()
+        val root = try {
+            try {
+                VaultCryptoProfile.decodeRecovery(chars).fill(0)
+            } catch (_: IllegalArgumentException) {
+                throw VaultOperationException(VaultFailure.REJECTED)
+            }
+            try {
+                VaultRecoverySlot.unwrapPersisted(
+                    snapshot.identity,
+                    recoverySlot.slotId,
+                    recoverySlot.generation,
+                    recoverySlot.envelope,
+                    chars,
+                    context,
+                )
+            } catch (_: GeneralSecurityException) {
+                throw VaultOperationException(VaultFailure.REJECTED)
+            }
+        } finally {
+            chars.fill('\u0000')
+        }
+        val existingCatalog = verifyCatalog(root, snapshot, context)
+        context.checkActive()
+
+        val nextRevision = nextCatalogRevision(snapshot)
+        val newPasswordRequiredHw = newPassword.kind == VaultCredentialKind.PIN
+        val nextIdentity: VaultPersistentIdentity
+        val nextMarker: VaultCiphertext
+        val repairDevice: Aead
+        val retiredAlias: String?
+        if (reason == VaultFailureReason.DEVICE_KEY_UNAVAILABLE) {
+            val opId = UUID.randomUUID().toString()
+            nextIdentity = snapshot.identity.copy(
+                initializationOperationId = opId,
+                deviceKeyAlias = "${VaultCryptoWire.ALIAS_PREFIX}$opId.device",
+                biometricKeyAlias = "${VaultCryptoWire.ALIAS_PREFIX}$opId.biometric",
+            )
+            createDeviceKey(nextIdentity.deviceKeyAlias, newPasswordRequiredHw)
+            context.checkActive()
+            repairDevice = deviceAead(nextIdentity.deviceKeyAlias, newPasswordRequiredHw)
+            nextMarker = VaultCiphertext(
+                repairDevice.encrypt(
+                    VaultCryptoWire.marker(nextIdentity),
+                    VaultCryptoWire.aad(nextIdentity, VaultAadPurpose.INSTALLATION_MARKER),
+                )
+            )
+            retiredAlias = snapshot.identity.deviceKeyAlias
+        } else {
+            nextIdentity = snapshot.identity
+            repairDevice = deviceAead(nextIdentity.deviceKeyAlias, newPasswordRequiredHw)
+            nextMarker = data.installationMarker
+            retiredAlias = null
+        }
+
+        val nextLedger = VaultRepairLedgerPolicy.conservativeNext(
+            observed = data.retryLedger,
+            lastKnownTrusted = lastKnownTrustedLedger,
+            policy = VaultRuntimeLimits.retryPolicy(),
+        )
+        val ledgerPlain = VaultCryptoWire.ledger(nextLedger)
+        val nextLedgerEnvelope = try {
+            VaultCiphertext(
+                repairDevice.encrypt(
+                    ledgerPlain,
+                    VaultCryptoWire.aad(nextIdentity, VaultAadPurpose.RETRY_LEDGER, revision = nextLedger.ledgerRevision),
+                )
+            )
+        } finally {
+            ledgerPlain.fill(0)
+        }
+        val newPasswordSlot = wrapPassword(root, nextIdentity, newPassword, nextRevision, context)
+        val nextBiometricState = if (reason == VaultFailureReason.DEVICE_KEY_UNAVAILABLE) {
+            VaultBiometricState.NONE
+        } else {
+            data.biometricState
+        }
+        val nextSlots = if (reason == VaultFailureReason.DEVICE_KEY_UNAVAILABLE) {
+            listOf(newPasswordSlot)
+        } else {
+            (data.slots.filter { it.kind == VaultSlotKind.BIOMETRIC } + newPasswordSlot).sortedBy { it.kind.ordinal }
+        }
+        val seedData = data.copy(
+            slots = nextSlots,
+            catalogRevision = nextRevision,
+            installationMarker = nextMarker,
+            retryLedger = nextLedger,
+            retryLedgerEnvelope = nextLedgerEnvelope,
+            recoveryState = VaultRecoveryState.NONE,
+            pendingPassword = null,
+            biometricState = nextBiometricState,
+        )
+        val proposedData = resealCatalogForIdentity(
+            root = root,
+            beforeIdentity = snapshot.identity,
+            beforeData = data,
+            nextIdentity = nextIdentity,
+            nextData = seedData,
+            entries = existingCatalog.entries,
+            context = context,
+        )
+        val proposedSnapshot = VaultStoredSnapshot(
+            identity = nextIdentity,
+            phase = VaultStorePhase.READY,
+            storeRevision = snapshot.storeRevision + 1L,
+            data = proposedData,
+        )
+
+        // Mandatory pre-commit VERIFY phase (design §1.1, §2.1(f)): ledger + marker + new password + catalog + media final segment.
+        val verifiedLedger = authenticateLedger(proposedSnapshot, context)
+        if (verifiedLedger != nextLedger) throw VaultOperationException(VaultFailure.CORRUPT)
+        val verifiedRoot = unwrapPassword(proposedSnapshot, newPassword, context)
+        val verifiedCatalog = verifyCatalog(verifiedRoot, proposedSnapshot, context)
+        if (verifiedCatalog.entries != existingCatalog.entries) throw VaultOperationException(VaultFailure.CORRUPT)
+        verifiedCatalog.entries.lastOrNull()?.let { entry ->
+            val opener = openMediaFile ?: throw VaultOperationException(VaultFailure.UNAVAILABLE)
+            verifyRepairedMediaEntry(verifiedRoot, proposedSnapshot, entry, opener, gate, context)
+        }
+
+        val beforeFingerprint = VaultCryptoWire.snapshotFingerprint(snapshot)
+        val proposalDigest = VaultCryptoWire.snapshotFingerprint(proposedSnapshot)
+        val opId = try {
+            "repair_${reason.ordinal}_" + proposalDigest.joinToString("") { "%02x".format(it.toInt() and 255) }
+        } finally {
+            proposalDigest.fill(0)
+        }
+        synchronized(registryLock) {
+            try {
+                requireOpen(); context.checkActive()
+                RepairMutation(
+                    beforeFingerprint,
+                    VaultRepairProposal(reason, snapshot, proposedSnapshot, opId, retiredAlias),
+                    context,
+                ).also { repairMutations[it] = it }
+            } catch (failure: Exception) {
+                beforeFingerprint.fill(0)
+                throw failure
+            }
+        }
+    }
+
+    override fun validateRepairMutation(expected: VaultStoredSnapshot, mutation: VaultRepairMutation,
+        context: VaultOperationContext): VaultRepairProposal = synchronized(registryLock) {
+        requireOpen(); context.checkActive()
+        val registered = repairMutations[mutation] ?: throw VaultOperationException(VaultFailure.REJECTED)
+        requireLineage(registered.operation, context)
+        val actual = VaultCryptoWire.snapshotFingerprint(expected)
+        try {
+            if (expected.phase != VaultStorePhase.READY || !MessageDigest.isEqual(registered.fingerprint, actual)) {
+                throw VaultOperationException(VaultFailure.CONFLICT)
+            }
+        } finally {
+            actual.fill(0)
+        }
+        registered.proposal
+    }
+
+    override fun retireRepairedDeviceAlias(committed: VaultStoredSnapshot, mutation: VaultRepairMutation,
+        context: VaultOperationContext): VaultBiometricAliasRetirementResult = serial(context) {
+        val (targetAlias, registered) = synchronized(registryLock) {
+            requireOpen(); context.checkActive()
+            val reg = repairMutations[mutation] ?: throw VaultOperationException(VaultFailure.REJECTED)
+            requireLineage(reg.operation, context)
+            val actual = VaultCryptoWire.snapshotFingerprint(committed)
+            val expected = VaultCryptoWire.snapshotFingerprint(reg.proposal.proposed)
+            try {
+                if (!MessageDigest.isEqual(actual, expected)) throw VaultOperationException(VaultFailure.CONFLICT)
+            } finally {
+                actual.fill(0); expected.fill(0)
+            }
+            val alias = reg.proposal.retiredDeviceKeyAlias
+            if (alias == null || reg.aliasRetired) {
+                return@serial VaultBiometricAliasRetirementResult.ABSENT
+            }
+            alias to reg
+        }
+        val permission = synchronized(registryLock) {
+            requireOpen(); context.checkActive()
+            RepairAliasRetirement(targetAlias).also { repairRetirements[it] = it }
+        }
+        val result = deleteDeviceKey(permission) { token ->
+            synchronized(registryLock) {
+                val owned = repairRetirements[token] ?: throw VaultOperationException(VaultFailure.REJECTED)
+                if (owned.consumed) throw VaultOperationException(VaultFailure.REJECTED)
+                owned.consumed = true
+                owned.alias
+            }
+        }
+        permission.close()
+        when (result) {
+            AndroidVaultKeystore.AliasRetirementResult.ABSENT -> {
+                synchronized(registryLock) { registered.aliasRetired = true }
+                VaultBiometricAliasRetirementResult.ABSENT
+            }
+            AndroidVaultKeystore.AliasRetirementResult.UNKNOWN -> VaultBiometricAliasRetirementResult.UNKNOWN
+        }
+    }
+
+    override fun retireIncompleteInitializationAliases(identity: VaultPersistentIdentity?,
+        context: VaultOperationContext): VaultBiometricAliasRetirementResult = serial(context) {
+        when (deleteIncompleteAliases(identity)) {
+            AndroidVaultKeystore.AliasRetirementResult.ABSENT -> VaultBiometricAliasRetirementResult.ABSENT
+            AndroidVaultKeystore.AliasRetirementResult.UNKNOWN -> VaultBiometricAliasRetirementResult.UNKNOWN
+        }
+    }
+
+    private fun resealCatalogForIdentity(
+        root: KeysetHandle,
+        beforeIdentity: VaultPersistentIdentity,
+        beforeData: VaultStagedData,
+        nextIdentity: VaultPersistentIdentity,
+        nextData: VaultStagedData,
+        entries: List<VaultMediaEntry>,
+        context: VaultOperationContext,
+    ): VaultStagedData {
+        val catalog = VaultTinkKeysets.unwrap(
+            beforeData.catalogKeysetEnvelope.copyBytes(),
+            VaultTinkKeysets.primitive(root),
+            VaultCryptoWire.aad(beforeIdentity, VaultAadPurpose.ROOT_CATALOG_KEYSET, revision = beforeData.catalogRevision),
+        )
+        context.checkActive()
+        val keysetEnvelope = VaultTinkKeysets.wrap(
+            catalog,
+            VaultTinkKeysets.primitive(root),
+            VaultCryptoWire.aad(nextIdentity, VaultAadPurpose.ROOT_CATALOG_KEYSET, revision = nextData.catalogRevision),
+        )
+        val plain = if (entries.isNotEmpty() || nextData.biometricState != VaultBiometricState.NONE) {
+            VaultMediaCatalogWire.encode(nextIdentity, nextData, entries)
+        } else {
+            VaultCryptoWire.emptyCatalog(nextIdentity, nextData)
+        }
+        val catalogEnvelope = try {
+            VaultTinkKeysets.primitive(catalog).encrypt(
+                plain,
+                VaultCryptoWire.aad(nextIdentity, VaultAadPurpose.CATALOG, revision = nextData.catalogRevision),
+            )
+        } finally {
+            plain.fill(0)
+        }
+        context.checkActive()
+        return nextData.copy(
+            catalogKeysetEnvelope = VaultCiphertext(keysetEnvelope),
+            catalogEnvelope = VaultCiphertext(catalogEnvelope, VaultRuntimeLimits.EMPTY_CATALOG_BYTES),
+        )
+    }
+
+    private fun verifyRepairedMediaEntry(
+        rootKey: KeysetHandle,
+        snapshot: VaultStoredSnapshot,
+        entry: VaultMediaEntry,
+        openMediaFile: (VaultMediaObjectIdentity) -> VaultOwnedCiphertext,
+        gate: VaultMediaPublicationGate,
+        context: VaultOperationContext,
+    ) {
+        val binding = VaultCryptoWire.catalogFingerprint(snapshot)
+        val attempt = VaultAttemptIdentity(1L, 1L, 0L)
+        val tempCap = synchronized(registryLock) {
+            try {
+                requireOpen(); context.checkActive()
+                Root(rootKey, snapshot.identity, attempt, binding, context).also { roots[it] = it }
+            } catch (failure: Exception) {
+                binding.fill(0)
+                throw failure
+            }
+        }
+        val check = { requireRootCurrent(tempCap, rootKey, context) }
+        try {
+            val file = openMediaFile(entry.identity)
+            try {
+                requireFile(file, entry)
+                if (digestCiphertext(file, gate, context, check) != entry.ciphertext) {
+                    throw VaultOperationException(VaultFailure.CORRUPT)
+                }
+                val streaming = unwrapMedia(rootKey, snapshot.identity, entry)
+                val reader = createReader(
+                    tempCap, streaming, snapshot.identity, entry.identity,
+                    entry.plaintext, entry.ciphertext, file, gate, context, check,
+                )
+                val probe = ByteArray(1)
+                try {
+                    val lastCount = reader.readAt(entry.plaintext.bytes - 1L, probe, 0, 1, context)
+                    val eof = reader.readAt(entry.plaintext.bytes, probe, 0, 1, context)
+                    if (lastCount != 1 || eof != -1) throw VaultOperationException(VaultFailure.CORRUPT)
+                } finally {
+                    probe.fill(0)
+                    if (reader.closeAndObserve() != ExportRelease.RELEASED) {
+                        throw VaultOperationException(VaultFailure.RELEASE_UNKNOWN)
+                    }
+                }
+            } finally {
+                if (file.closeAndObserve() != ExportRelease.RELEASED) {
+                    throw VaultOperationException(VaultFailure.RELEASE_UNKNOWN)
+                }
+            }
+        } finally {
+            tempCap.close()
+        }
+    }
+
     private fun registerMutation(snapshot: VaultStoredSnapshot, proposal: VaultStagedData,
         kind: VaultCredentialMutationKind, attempt: VaultAttemptIdentity?, context: VaultOperationContext): VaultCredentialMutation {
         val fingerprint = VaultCryptoWire.snapshotFingerprint(snapshot)
@@ -1342,6 +1723,8 @@ internal class AndroidVaultAuthentication(
             closed = true
             proofs.values.toList().forEach { it.close() }
             mutations.values.toList().forEach { it.close() }
+            repairMutations.values.toList().forEach { it.close() }
+            repairRetirements.values.toList().forEach { it.close() }
             mediaPrepared.values.toList().forEach { it.close() }
             mediaMutations.values.toList().forEach { it.close() }
             mediaProofs.values.toList().forEach { it.close() }
@@ -1371,6 +1754,7 @@ internal fun <T> finishVaultCryptoResult(result: T, context: VaultOperationConte
         if (result is VaultPreparedMediaImport || result is VaultMediaMutation || result is VaultFinalizedMediaProof)
             (result as AutoCloseable).close()
         if (result is VaultRootCapability || result is VaultStagedVerification || result is VaultCredentialMutation ||
+            result is VaultRepairMutation || result is VaultRepairAliasRetirement ||
             result is VaultRecoveryEnrollment || result is VaultRecoveryInput || result is VaultBiometricOperation || result is VaultBiometricAliasRetirement) (result as AutoCloseable).close()
         throw failure
     }

@@ -8,8 +8,11 @@ import com.easysavevideo.app.vault.VaultFailure
 import com.easysavevideo.app.vault.VaultOperationException
 import com.easysavevideo.app.vault.VaultPersistentIdentity
 import com.easysavevideo.app.vault.VaultBiometricAliasRetirement
+import com.easysavevideo.app.vault.VaultRepairAliasRetirement
 import com.google.crypto.tink.Aead
 import java.security.KeyStore
+import java.security.UnrecoverableEntryException
+import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -19,6 +22,7 @@ import javax.crypto.spec.GCMParameterSpec
 /** No load, generation or authentication is performed by construction. No get-or-create path. */
 internal class AndroidVaultKeystore(
     private val biometricAliases: BiometricAliasAccess = PlatformBiometricAliasAccess,
+    private val deviceAliases: DeviceAliasAccess = PlatformDeviceAliasAccess,
 ) {
     enum class AliasRetirementResult { ABSENT, UNKNOWN }
     /** Narrow fake boundary: no enumerate, prefix delete, create, or get-or-create operation. */
@@ -26,10 +30,71 @@ internal class AndroidVaultKeystore(
         fun containsExact(alias: String): Boolean
         fun deleteExact(alias: String)
     }
+    /** Narrow fake boundary for primary device-key existence checks and exact post-commit retirement. */
+    internal interface DeviceAliasAccess {
+        fun containsExact(alias: String): Boolean
+        fun deleteExact(alias: String)
+    }
     private object PlatformBiometricAliasAccess : BiometricAliasAccess {
         private fun store(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         override fun containsExact(alias: String): Boolean = store().containsAlias(alias)
         override fun deleteExact(alias: String) = store().deleteEntry(alias)
+    }
+    private object PlatformDeviceAliasAccess : DeviceAliasAccess {
+        private fun store(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        override fun containsExact(alias: String): Boolean = store().containsAlias(alias)
+        override fun deleteExact(alias: String) = store().deleteEntry(alias)
+    }
+
+    /** Trusted read-only device-alias presence check; never recreates keys. */
+    fun hasDeviceAlias(alias: String): Boolean {
+        requireAlias(alias, biometric = false)
+        return deviceAliases.containsExact(alias)
+    }
+
+    fun hasDeviceAlias(identity: VaultPersistentIdentity): Boolean {
+        VaultCryptoWire.requireIdentity(identity)
+        return hasDeviceAlias(identity.deviceKeyAlias)
+    }
+
+    /** Retires the exact pre-repair device alias only under an authenticated post-commit permit. */
+    fun deleteDeviceKey(
+        permission: VaultRepairAliasRetirement,
+        validate: (VaultRepairAliasRetirement) -> String,
+    ): AliasRetirementResult {
+        val alias = validate(permission)
+        requireAlias(alias, biometric = false)
+        return try {
+            deviceAliases.deleteExact(alias)
+            if (deviceAliases.containsExact(alias)) AliasRetirementResult.UNKNOWN else AliasRetirementResult.ABSENT
+        } catch (_: Exception) {
+            AliasRetirementResult.UNKNOWN
+        }
+    }
+
+    /** Deletes only aliases proven to belong to an interrupted pre-READY initialization. */
+    fun deleteIncompleteInitializationAliases(identity: VaultPersistentIdentity?): AliasRetirementResult {
+        if (identity == null) {
+            return if (try { hasExistingVaultAliases() } catch (_: Exception) { true }) {
+                AliasRetirementResult.UNKNOWN
+            } else {
+                AliasRetirementResult.ABSENT
+            }
+        }
+        VaultCryptoWire.requireIdentity(identity)
+        requireAlias(identity.deviceKeyAlias, biometric = false)
+        requireAlias(identity.biometricKeyAlias, biometric = true)
+        return try {
+            if (deviceAliases.containsExact(identity.deviceKeyAlias)) deviceAliases.deleteExact(identity.deviceKeyAlias)
+            if (biometricAliases.containsExact(identity.biometricKeyAlias)) biometricAliases.deleteExact(identity.biometricKeyAlias)
+            if (deviceAliases.containsExact(identity.deviceKeyAlias) || biometricAliases.containsExact(identity.biometricKeyAlias)) {
+                AliasRetirementResult.UNKNOWN
+            } else {
+                AliasRetirementResult.ABSENT
+            }
+        } catch (_: Exception) {
+            AliasRetirementResult.UNKNOWN
+        }
     }
 
     /** Read-only absence check never authorizes retirement or automatic recreation. */
@@ -140,7 +205,16 @@ internal class AndroidVaultKeystore(
 
     private fun existing(alias: String, biometric: Boolean): SecretKey {
         requireAlias(alias, biometric)
-        val rawEntry = store().getEntry(alias, null)
+        if (!biometric && !deviceAliases.containsExact(alias)) {
+            throw VaultOperationException(VaultFailure.DEVICE_KEY_UNAVAILABLE)
+        }
+        val rawEntry = (try {
+            store().getEntry(alias, null)
+        } catch (_: UnrecoverableKeyException) {
+            null
+        } catch (_: UnrecoverableEntryException) {
+            null
+        })
             ?: throw VaultOperationException(if (biometric) VaultFailure.UNAVAILABLE else VaultFailure.DEVICE_KEY_UNAVAILABLE)
         val entry = rawEntry as? KeyStore.SecretKeyEntry ?: throw VaultOperationException(VaultFailure.UNSUPPORTED)
         val key = entry.secretKey
