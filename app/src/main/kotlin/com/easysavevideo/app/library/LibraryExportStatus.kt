@@ -1,8 +1,12 @@
 package com.easysavevideo.app.library
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import com.easysavevideo.app.BuildConfig
 import com.easysavevideo.app.diagnostics.initializationDiagnosticText
@@ -45,7 +49,23 @@ internal fun LibraryExportStatus(exports: AndroidExportRuntime, foreground: Bool
         if (!foreground) { showingUnverified = false; cleanupConfirmation = null }
         else if (cleanupConfirmation?.let { it !in state.unverified } == true) cleanupConfirmation = null
     }
-    Column(verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+    val urgent = state.busy ||
+        state.directoryConfirmation != null ||
+        state.recoverable > 0 ||
+        state.unverifiedCount > 0 ||
+        state.notice != null ||
+        state.directoryNotice != null ||
+        state.batchResults.isNotEmpty() ||
+        state.batchCleanupPending ||
+        offerExportRecoveryRetry(state.recoveryCheck, state.recoverable)
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(v.cardCorner))
+            .background(if (urgent) v.colors.surface else v.colors.elevated, RoundedCornerShape(v.cardCorner))
+            .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
+            .padding(if (urgent) v.spacingCompact else v.spacingSmall),
+        verticalArrangement = Arrangement.spacedBy(if (urgent) v.spacingSmall else v.spacingExtraSmall),
+    ) {
         if (state.busy) EsvText(stringResource(R.string.lib5_xs_busy), style = v.captionTextStyle)
         state.notice?.let { EsvText(it, style = v.captionTextStyle) }
         initializationDiagnosticText(BuildConfig.DEBUG, state.initializationDiagnostic)?.let {
@@ -110,7 +130,7 @@ internal fun LibraryExportStatus(exports: AndroidExportRuntime, foreground: Bool
             EsvButton(stringResource(R.string.lib5_xs_view_unverified), { showingUnverified = true }, enabled = foreground && !state.busy, modifier = Modifier.fillMaxWidth())
         }
         if (state.canCancel) EsvButton(stringResource(R.string.lib5_xs_cancel), exports::cancel, enabled = foreground, modifier = Modifier.fillMaxWidth())
-        EsvButton(stringResource(R.string.lib5_xs_revoke), exports::revokeShares, enabled = foreground && !state.busy, modifier = Modifier.fillMaxWidth())
+        EsvSecondaryButton(stringResource(R.string.lib5_xs_revoke), exports::revokeShares, enabled = foreground && !state.busy, modifier = Modifier.fillMaxWidth())
         EsvText(stringResource(R.string.lib5_xs_revoke_note), style = v.captionTextStyle, color = v.colors.muted)
     }
     val confirmation = cleanupConfirmation
@@ -135,7 +155,14 @@ internal fun LibraryExportStatus(exports: AndroidExportRuntime, foreground: Bool
             EsvText(stringResource(R.string.lib5_xs_list_note), style = v.captionTextStyle, color = v.colors.muted)
             if (state.unverified.isEmpty()) EsvText(stringResource(R.string.lib5_xs_list_empty), style = v.captionTextStyle)
             state.unverified.forEach { entry ->
-                Column(verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(v.cardCorner))
+                        .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
+                        .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
+                        .padding(v.spacingCompact),
+                    verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
+                ) {
                     EsvText(entry.label, maxLines = 3)
                     EsvText(entry.status, style = v.captionTextStyle, color = v.colors.muted)
                     EsvButton(stringResource(R.string.lib5_xs_list_clean), { cleanupConfirmation = entry },

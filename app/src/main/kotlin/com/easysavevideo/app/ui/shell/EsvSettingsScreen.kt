@@ -1,6 +1,7 @@
 package com.easysavevideo.app.ui.shell
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -20,6 +21,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.easysavevideo.app.BuildConfig
 import com.easysavevideo.app.R
@@ -73,7 +75,7 @@ fun EsvSettingsScreen(settings:AppSettings,onChange:(SettingsEdit)->Unit,onSourc
             }
         } else {
             // One bounded scroll owns the whole compact page, including its heading at low height.
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(v.spacingMedium),
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=v.spacingMedium,vertical=v.spacingSmall),
                 verticalArrangement=Arrangement.spacedBy(v.spacingSmall)) {
                 SettingsHeading(onBack={goBack()}, persistenceWarning=persistenceWarning,loadWarning=loadWarning)
                 if(presentation.groups)SettingsCategories(null){groupKey=it.key}
@@ -85,10 +87,16 @@ fun EsvSettingsScreen(settings:AppSettings,onChange:(SettingsEdit)->Unit,onSourc
 internal const val SETTINGS_SIDE_PANEL_DP = 320f
 @Composable private fun SettingsHeading(onBack:()->Unit,persistenceWarning:Boolean,loadWarning:Boolean) {
     val v=LocalEsvVisuals.current
-    EsvText(stringResource(R.string.ui_settings),style=v.titleTextStyle)
-    TextButton(onClick=onBack){EsvText(stringResource(R.string.ui_back))}
-    if(loadWarning) EsvText(stringResource(R.string.settings_load_warning),style=v.captionTextStyle,color=v.colors.error)
-    if(persistenceWarning) EsvText(stringResource(R.string.settings_persistence_warning),style=v.captionTextStyle,color=v.colors.error)
+    Column(verticalArrangement=Arrangement.spacedBy(v.spacingExtraSmall)) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(v.spacingSmall)) {
+            IconButton(onClick=onBack,modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp)) {
+                Icon(EsvGlyphs.chevronStart,contentDescription=stringResource(R.string.ui_back),modifier=Modifier.size(v.iconSize),tint=v.colors.text)
+            }
+            EsvText(stringResource(R.string.ui_settings),style=v.titleTextStyle)
+        }
+        if(loadWarning) EsvText(stringResource(R.string.settings_load_warning),style=v.captionTextStyle,color=v.colors.error)
+        if(persistenceWarning) EsvText(stringResource(R.string.settings_persistence_warning),style=v.captionTextStyle,color=v.colors.error)
+    }
 }
 @Composable private fun categoryLabel(category:SettingsCategory):String=stringResource(when(category) {
     SettingsCategory.APPEARANCE -> R.string.ui_appearance
@@ -159,7 +167,10 @@ private fun settingsGroupIcon(group:SettingsGroup):ImageVector=when(group) {
 }
 @Composable private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
     val v=LocalEsvVisuals.current
-    Column(Modifier.fillMaxWidth().background(v.colors.surface,RoundedCornerShape(v.cardCorner)).padding(v.spacingMedium),
+    Column(Modifier.fillMaxWidth()
+        .background(v.colors.surface,RoundedCornerShape(v.cardCorner))
+        .border(v.borderWidth,esvCardBorderColor(),RoundedCornerShape(v.cardCorner))
+        .padding(horizontal=v.spacingMedium,vertical=v.spacingCompact),
         verticalArrangement=Arrangement.spacedBy(v.spacingSmall),content=content)
 }
 /** PPT 21 group rows: icon, title, one-line summary and a chevron; selection is announced as a tab. */
@@ -168,14 +179,20 @@ private fun settingsGroupIcon(group:SettingsGroup):ImageVector=when(group) {
     Column(Modifier.selectableGroup(),verticalArrangement=Arrangement.spacedBy(v.spacingSmall)) {
         SettingsGroup.entries.forEach { group ->
             val selected=active==group
-            Row(Modifier.fillMaxWidth().heightIn(min=56.dp).clip(RoundedCornerShape(v.cardCorner))
-                .background(if(selected)v.colors.accent.copy(alpha=.12f) else v.colors.surface,RoundedCornerShape(v.cardCorner))
-                .selectable(selected=selected,role=Role.Tab,onClick={onSelect(group)}).padding(v.spacingMedium),
-                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(v.spacingMedium)) {
-                Icon(settingsGroupIcon(group),null,Modifier.size(v.iconSize),tint=v.colors.accent)
-                Column(Modifier.weight(1f)) {
+            val shape=RoundedCornerShape(v.cardCorner)
+            Row(Modifier.fillMaxWidth().heightIn(min=52.dp).clip(shape)
+                .background(if(selected)v.colors.accent.copy(alpha=.12f) else v.colors.surface,shape)
+                .border(v.borderWidth,esvCardBorderColor(selected),shape)
+                .selectable(selected=selected,role=Role.Tab,onClick={onSelect(group)})
+                .padding(horizontal=v.spacingCompact,vertical=10.dp),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(v.spacingCompact)) {
+                Box(Modifier.size(36.dp).background(v.colors.accent.copy(alpha=0.12f),RoundedCornerShape(v.corner)),
+                    contentAlignment=Alignment.Center) {
+                    Icon(settingsGroupIcon(group),null,Modifier.size(20.dp),tint=v.colors.accent)
+                }
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
                     EsvText(stringResource(settingsGroupTitle(group)),color=v.colors.text, // V7 B2: accent text on the accent tint is below 4.5:1
-                        style=if(selected)v.bodyTextStyle.copy(fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold) else v.bodyTextStyle)
+                        style=esvCompactBodyStyle().copy(fontWeight=if(selected)FontWeight.Bold else FontWeight.SemiBold))
                     EsvText(stringResource(settingsGroupSubtitle(group)),style=v.captionTextStyle,color=v.colors.muted,maxLines=2)
                 }
                 Icon(EsvGlyphs.chevron,null,Modifier.size(v.iconSize),tint=v.colors.muted)
@@ -187,11 +204,20 @@ private fun settingsGroupIcon(group:SettingsGroup):ImageVector=when(group) {
     onSources:()->Unit,diagnostics: @Composable () -> Unit,discoveryEditable:Boolean,browserEditable:Boolean,saveConcurrencyEditable:Boolean,saveMethodsEditable:Boolean,privacy: @Composable (PrivacySection) -> Unit,entitlements: @Composable () -> Unit,saveDestination: @Composable () -> Unit,onVault:(()->Unit)?,onNotices:()->Unit) {
     val v=LocalEsvVisuals.current
     EsvText(stringResource(settingsGroupTitle(group)),style=v.titleTextStyle)
-    if(group==SettingsGroup.PRIVATE_SPACE) privacy(PrivacySection.PRIVATE_SPACE)
+    if(group==SettingsGroup.PRIVATE_SPACE) SettingsCard {
+        if(group==SettingsGroup.PRIVATE_SPACE) privacy(PrivacySection.PRIVATE_SPACE)
+    }
     group.categories.forEach { category ->
-        if(category==SettingsCategory.DIAGNOSTICS) EsvText(stringResource(R.string.set6_no_upload),style=v.captionTextStyle,color=v.colors.muted)
-        SettingsDetail(category,settings,onChange,onSources,diagnostics,discoveryEditable,browserEditable,saveConcurrencyEditable,saveMethodsEditable,privacy,entitlements,saveDestination,onVault,onNotices,
-            showHeading=group.categories.size>1)
+        if (category == SettingsCategory.ENTITLEMENTS) {
+            if (group.categories.size > 1) EsvText(categoryLabel(category),style=v.sectionTextStyle)
+            entitlements()
+        } else {
+            SettingsCard {
+                if(category==SettingsCategory.DIAGNOSTICS) EsvText(stringResource(R.string.set6_no_upload),style=v.captionTextStyle,color=v.colors.muted)
+                SettingsDetail(category,settings,onChange,onSources,diagnostics,discoveryEditable,browserEditable,saveConcurrencyEditable,saveMethodsEditable,privacy,entitlements,saveDestination,onVault,onNotices,
+                    showHeading=group.categories.size>1)
+            }
+        }
     }
     if(group==SettingsGroup.RECORD_EDIT) EsvText(stringResource(R.string.set6_record_unavailable),style=v.captionTextStyle,color=v.colors.muted)
 }
@@ -218,25 +244,28 @@ private fun settingsGroupIcon(group:SettingsGroup):ImageVector=when(group) {
             }
         } }
         SettingsCategory.SOURCES -> {
-            EsvText(stringResource(R.string.ui_settings_sources_description),style=v.captionTextStyle)
-            EsvButton(stringResource(R.string.ui_sources),onSources)
+            EsvText(stringResource(R.string.ui_settings_sources_description),style=v.captionTextStyle,color=v.colors.muted)
+            EsvButton(stringResource(R.string.ui_sources),onSources,modifier=Modifier.fillMaxWidth())
         }
         SettingsCategory.BROWSER -> BrowserSettingsDetail(settings.browser,browserEditable,onChange)
         SettingsCategory.DISCOVERY -> DiscoverySettingsDetail(settings.discovery,discoveryEditable,onChange)
         SettingsCategory.SAVE -> {
             SaveMethodSettingsDetail(settings.save,saveMethodsEditable,onChange)
+            HorizontalDivider(color=v.colors.border.copy(alpha=.18f))
             Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(value=settings.save.wifiOnly,role=Role.Switch,
                 onValueChange={onChange(SettingsEdit.WifiOnly(it))}), verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                 EsvText(stringResource(R.string.ui_save_wifi_only),modifier=Modifier.weight(1f))
                 Switch(checked=settings.save.wifiOnly,onCheckedChange=null)
             }
-            EsvText(stringResource(R.string.ui_save_wifi_description),style=v.captionTextStyle)
+            EsvText(stringResource(R.string.ui_save_wifi_description),style=v.captionTextStyle,color=v.colors.muted)
+            HorizontalDivider(color=v.colors.border.copy(alpha=.18f))
             SaveConcurrencySettingsControl(settings.save.maxConcurrentDirectTasks,saveConcurrencyEditable,onChange)
+            HorizontalDivider(color=v.colors.border.copy(alpha=.18f))
             saveDestination()
         }
         SettingsCategory.EDITOR -> {
             EsvText(stringResource(R.string.ui_editor_default_compression))
-            EsvText(stringResource(R.string.ui_editor_default_compression_description),style=v.captionTextStyle)
+            EsvText(stringResource(R.string.ui_editor_default_compression_description),style=v.captionTextStyle,color=v.colors.muted)
             Column(Modifier.selectableGroup()) { EditorCompressionMode.entries.forEach { mode ->
                 val label=when(mode) {
                     EditorCompressionMode.ORIGINAL_QUALITY -> R.string.ui_editor_original_quality
@@ -253,9 +282,9 @@ private fun settingsGroupIcon(group:SettingsGroup):ImageVector=when(group) {
         SettingsCategory.DIAGNOSTICS -> diagnostics()
         SettingsCategory.ABOUT -> {
             EsvText(stringResource(R.string.set6_version,BuildConfig.VERSION_NAME))
-            EsvButton(stringResource(R.string.ui_licenses),onNotices)
+            EsvSecondaryButton(stringResource(R.string.ui_licenses),onNotices,modifier=Modifier.fillMaxWidth())
             VaultRuntimeAvailability(onVault)
-            EsvText(stringResource(R.string.ui_store_unavailable),style=v.captionTextStyle)
+            EsvText(stringResource(R.string.ui_store_unavailable),style=v.captionTextStyle,color=v.colors.muted)
         }
     }
 }

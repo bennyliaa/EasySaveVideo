@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="discovery_visual_brand_latin">EasySaveVideo</string>
+    <string name="discovery_visual_hero_slogan">让精彩的视频\n触手可及</string>
     <string name="discovery_visual_tagline">搜索你感兴趣的视频内容</string>
     <string name="discovery_visual_address_go">打开输入的网址</string>
     <string name="discovery_visual_address_hint">输入网址</string>

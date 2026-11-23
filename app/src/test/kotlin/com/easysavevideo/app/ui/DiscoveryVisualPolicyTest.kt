@@ -28,6 +28,10 @@ class DiscoveryVisualPolicyTest {
         // Phone width, preference 2: unchanged.
         assertEquals(2, discoveryGridColumns(379f, 1f, 2, 8f, wide = false))
         assertEquals(2, discoveryGridColumns(379f, 1f, 2, 8f, wide = true))
+        // Standard phone width at <= 1.30x font scale keeps 2 columns; 2x accessibility falls back to 1.
+        assertEquals(2, discoveryGridColumns(328f, 1.15f, 2, 8f, wide = false))
+        assertEquals(2, discoveryGridColumns(328f, 1.30f, 2, 8f, wide = false))
+        assertEquals(1, discoveryGridColumns(328f, 2f, 2, 8f, wide = false))
         // Tablet result area (about 880dp next to the sidebar): at least 4 columns of >= 200dp.
         assertEquals(4, discoveryGridColumns(880f, 1f, 2, 8f, wide = true))
         assertEquals(2, discoveryGridColumns(880f, 1f, 2, 8f, wide = false))

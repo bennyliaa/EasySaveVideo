@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="browser_v2_save_video">Save video</string>
+    <string name="browser_v2_third_party_page">Third-party webpage</string>
     <plurals name="browser_v2_tabs">
         <item quantity="one">%1$d open tab</item>
         <item quantity="other">%1$d open tabs</item>
@@ -24,6 +25,7 @@
     <string name="save_v2_open_record">Recording options</string>
     <string name="save_v2_available">Available</string>
     <string name="save_v2_unavailable">Not available now</string>
+    <string name="save_v2_record_pro_required">Requires Save Pro</string>
     <string name="save_v2_issue_storage_title">Not enough storage</string>
     <string name="save_v2_issue_protected_title">Protected content cannot be saved</string>
     <string name="save_v2_issue_audio_title">Internal audio unavailable</string>

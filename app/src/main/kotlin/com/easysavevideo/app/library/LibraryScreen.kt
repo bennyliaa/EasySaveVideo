@@ -24,16 +24,19 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
@@ -44,6 +47,7 @@ import com.easysavevideo.app.R
 import com.easysavevideo.app.editor.EditorInitializationStatus
 import com.easysavevideo.app.editor.editorEntryEnabled
 import com.easysavevideo.app.library.export.AndroidExportRuntime
+import com.easysavevideo.app.library.export.offerExportRecoveryRetry
 import com.easysavevideo.app.library.thumbnail.AndroidLibraryThumbnails
 import com.easysavevideo.app.library.thumbnail.LibraryThumbnail
 import com.easysavevideo.app.library.thumbnail.OrdinaryMediaNativeResources
@@ -81,6 +85,7 @@ fun LibraryScreen(
     var grid by rememberSaveable { mutableStateOf(true) }
     var foldersTab by rememberSaveable { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var footerExpanded by rememberSaveable { mutableStateOf(false) }
     var thumbnailsRequested by remember(thumbnails) { mutableStateOf(false) }
     var multi by remember { mutableStateOf(LibraryMultiSelection.inactive()) }
     val currentMulti = multi.reconcile(state.items)
@@ -173,30 +178,53 @@ fun LibraryScreen(
                         onClear = { runtime.clearSearch(state) })
                 }
                 if (state.move == null && !multi.active) LibraryTabs(foldersTab, { foldersTab = it }, enabled = !state.busy)
+                val urgentExport = exports != null && (
+                    exports.state.busy ||
+                        exports.state.directoryConfirmation != null ||
+                        exports.state.recoverable > 0 ||
+                        exports.state.unverifiedCount > 0 ||
+                        exports.state.notice != null ||
+                        exports.state.directoryNotice != null ||
+                        exports.state.batchResults.isNotEmpty() ||
+                        exports.state.batchCleanupPending ||
+                        offerExportRecoveryRetry(exports.state.recoveryCheck, exports.state.recoverable)
+                    )
+                val showHeader = state.query.folderId != null ||
+                    thumbnailAdmissionFenced ||
+                    (thumbnailsRequested && state.foreground && !thumbnailAdmissionReady) ||
+                    thumbnails == null ||
+                    urgentExport ||
+                    state.move != null ||
+                    state.busy ||
+                    state.loading ||
+                    !state.ready ||
+                    state.notice != null ||
+                    state.batchMoveResults.isNotEmpty() ||
+                    state.batchDeleteResults.isNotEmpty() ||
+                    state.pendingDeleteCount > 0
+                val phoneCompactGrid = !expanded && LocalDensity.current.fontScale <= 1.3f
                 LazyVerticalGrid(
                     state = gridState,
-                    columns = if (!showFolders && grid) GridCells.Adaptive(if (expanded) 200.dp else 150.dp) else GridCells.Fixed(1),
+                    columns = if (!showFolders && grid) GridCells.Adaptive(if (expanded) 200.dp else if (phoneCompactGrid) 104.dp else 150.dp) else GridCells.Fixed(1),
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     contentPadding = PaddingValues(v.spacingSmall),
                     horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
                     verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
                 ) {
-                    item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
+                    if (showHeader) item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
                         Column(verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
                             LibraryLocationRow(state, interactive, onUp = runtime::up, onRoot = { runtime.enterFolder(null) })
-                            // Unchanged release entry: Vault stays disabled (plan V5: the entry stays closed).
-                            EsvButton(stringResource(R.string.flow_libraryscreen_2), onClick = runtime::unavailableVault, enabled = false)
                             if (thumbnailAdmissionFenced) EsvText(stringResource(R.string.flow_libraryscreen_6), style = v.captionTextStyle, color = v.colors.error)
                             else if (thumbnailsRequested && state.foreground && !thumbnailAdmissionReady) EsvText(stringResource(R.string.flow_libraryscreen_7), style = v.captionTextStyle, color = v.colors.muted)
                             if (thumbnails == null) EsvText(stringResource(R.string.thumbnail_module_unavailable), style = v.captionTextStyle, color = v.colors.muted)
-                            exports?.let { LibraryExportStatus(it, state.foreground) { exportRecoveryIsCurrent(it) } }
+                            if (urgentExport) exports?.let { LibraryExportStatus(it, state.foreground) { exportRecoveryIsCurrent(it) } }
                             state.move?.let { move -> LibraryMovePanel(runtime, move, interactive) }
                             if (state.busy) EsvText(stringResource(R.string.flow_libraryscreen_15), color = v.colors.muted)
                             else if (state.loading) EsvText(stringResource(R.string.flow_libraryscreen_16), color = v.colors.muted)
                             else if (!state.ready) EsvText(stringResource(R.string.flow_libraryscreen_17), color = v.colors.muted)
                             state.notice?.let {
                                 EsvText(it, style = v.captionTextStyle)
-                                EsvButton(stringResource(R.string.flow_libraryscreen_18), runtime::dismissNotice)
+                                EsvSecondaryButton(stringResource(R.string.flow_libraryscreen_18), runtime::dismissNotice)
                             }
                             LibraryBatchMoveResults(state)
                             LibraryBatchDeleteResults(state, runtime::dismissBatchDeleteResults)
@@ -207,12 +235,12 @@ fun LibraryScreen(
                     if (showFolders) {
                         item(key = "folder_header", span = { GridItemSpan(maxLineSpan) }) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                EsvText(stringResource(R.string.lib5_folders_heading, state.folders.size), style = v.sectionTextStyle, modifier = Modifier.weight(1f))
+                                EsvText(stringResource(R.string.lib5_folders_heading, state.folders.size), style = esvSubheadingStyle(), modifier = Modifier.weight(1f))
                                 if (state.move == null) LibraryIconAction(EsvGlyphs.plus, stringResource(R.string.flow_libraryscreen_8), runtime::createFolder, enabled = interactive)
                             }
                         }
                         if (state.ready && !state.loading && state.folders.isEmpty()) item(key = "empty_folders", span = { GridItemSpan(maxLineSpan) }) {
-                            EsvText(stringResource(R.string.lib5_no_folders), color = v.colors.muted)
+                            LibraryEmptyStateCard(stringResource(R.string.lib5_no_folders))
                         }
                         items(state.folders.drop(state.folderPage * AndroidLibraryRuntime.FOLDER_PAGE_SIZE).take(AndroidLibraryRuntime.FOLDER_PAGE_SIZE), key = { "folder:${it.folderId}" }, span = { GridItemSpan(maxLineSpan) }) { folder ->
                             LibraryFolderTile(folder, enabled = interactive, manageEnabled = interactive && !multi.active,
@@ -221,8 +249,8 @@ fun LibraryScreen(
                         }
                         if (state.folders.size > AndroidLibraryRuntime.FOLDER_PAGE_SIZE) item(key = "folder_paging", span = { GridItemSpan(maxLineSpan) }) {
                             Row(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                                EsvButton(stringResource(R.string.flow_libraryscreen_24), { runtime.folderPage(state.folderPage - 1) }, enabled = interactive && state.folderPage > 0)
-                                EsvButton(stringResource(R.string.flow_libraryscreen_25), { runtime.folderPage(state.folderPage + 1) }, enabled = interactive && (state.folderPage + 1) * AndroidLibraryRuntime.FOLDER_PAGE_SIZE < state.folders.size)
+                                EsvSecondaryButton(stringResource(R.string.flow_libraryscreen_24), { runtime.folderPage(state.folderPage - 1) }, enabled = interactive && state.folderPage > 0)
+                                EsvSecondaryButton(stringResource(R.string.flow_libraryscreen_25), { runtime.folderPage(state.folderPage + 1) }, enabled = interactive && (state.folderPage + 1) * AndroidLibraryRuntime.FOLDER_PAGE_SIZE < state.folders.size)
                             }
                         }
                     } else {
@@ -231,15 +259,20 @@ fun LibraryScreen(
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
                                 rowItems(state.folders.take(AndroidLibraryRuntime.FOLDER_PAGE_SIZE), key = { "strip:${it.folderId}" }) { folder ->
                                     LibraryFolderTile(folder, enabled = interactive && !multi.active, manageEnabled = false,
-                                        onOpen = { runtime.enterFolder(folder.folderId) }, onManage = null, modifier = Modifier.width(200.dp))
+                                        onOpen = { runtime.enterFolder(folder.folderId) }, onManage = null, modifier = Modifier.width(164.dp))
                                 }
                             }
                         }
                         item(key = "media_header", span = { GridItemSpan(maxLineSpan) }) {
-                            EsvText(stringResource(if (state.query.text.isEmpty()) R.string.lib5_videos_heading else R.string.lib5_search_results), style = v.sectionTextStyle)
+                            val cleanRootVideos = state.query.text.isEmpty() && state.query.folderId == null && !expanded
+                            EsvText(
+                                stringResource(if (state.query.text.isEmpty()) R.string.lib5_videos_heading else R.string.lib5_search_results),
+                                style = if (cleanRootVideos) v.captionTextStyle else esvSubheadingStyle(),
+                                color = if (cleanRootVideos) v.colors.muted else v.colors.text,
+                            )
                         }
                         if (state.ready && !state.loading && state.items.isEmpty()) item(key = "empty_media", span = { GridItemSpan(maxLineSpan) }) {
-                            EsvText(stringResource(if (state.query.text.isEmpty()) R.string.lib5_empty_folder else R.string.flow_library_no_match), color = v.colors.muted)
+                            LibraryEmptyStateCard(stringResource(if (state.query.text.isEmpty()) R.string.lib5_empty_folder else R.string.flow_library_no_match))
                         }
                         items(state.items, key = { "media:${it.itemId}" }) { media ->
                             val selectable = media.lifecycle == MediaLifecycle.READY
@@ -258,18 +291,67 @@ fun LibraryScreen(
                                     else LibraryThumbnailPlaceholder(modifier)
                                 })
                         }
-                        item(key = "media_paging", span = { GridItemSpan(maxLineSpan) }) {
+                        if (state.query.cursor != null || state.nextCursor != null) item(key = "media_paging", span = { GridItemSpan(maxLineSpan) }) {
                             Column(verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                                if (state.query.cursor != null || state.nextCursor != null) {
-                                    EsvText(stringResource(R.string.lib5_page, (state.query.cursor?.offset ?: 0) / state.query.pageSize + 1, state.query.pageSize),
-                                        style = v.captionTextStyle, color = v.colors.muted)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                                        EsvButton(stringResource(R.string.flow_libraryscreen_29), runtime::previousPage, enabled = interactive && state.query.cursor != null)
-                                        EsvButton(stringResource(R.string.flow_libraryscreen_30), runtime::nextPage, enabled = interactive && state.nextCursor != null)
-                                    }
+                                EsvText(stringResource(R.string.lib5_page, (state.query.cursor?.offset ?: 0) / state.query.pageSize + 1, state.query.pageSize),
+                                    style = v.captionTextStyle, color = v.colors.muted)
+                                Row(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                                    EsvSecondaryButton(stringResource(R.string.flow_libraryscreen_29), runtime::previousPage, enabled = interactive && state.query.cursor != null)
+                                    EsvSecondaryButton(stringResource(R.string.flow_libraryscreen_30), runtime::nextPage, enabled = interactive && state.nextCursor != null)
                                 }
-                                EsvText(stringResource(R.string.flow_libraryscreen_4), style = v.captionTextStyle, color = v.colors.muted)
-                                EsvText(stringResource(R.string.flow_libraryscreen_31), style = v.captionTextStyle, color = v.colors.muted)
+                            }
+                        }
+                    }
+                    item(key = "footer_actions", span = { GridItemSpan(maxLineSpan) }) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(top = v.spacingSmall),
+                            verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
+                        ) {
+                            if (!expanded) {
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(v.cardCorner))
+                                        .background(v.colors.elevated, RoundedCornerShape(v.cardCorner))
+                                        .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
+                                        .clickable(role = Role.Button) { footerExpanded = !footerExpanded }
+                                        .padding(horizontal = v.spacingCompact, vertical = v.spacingSmall),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
+                                ) {
+                                    Icon(EsvGlyphs.lock, contentDescription = null, modifier = Modifier.size(18.dp), tint = v.colors.muted)
+                                    EsvText(
+                                        stringResource(R.string.flow_libraryscreen_2) + " · " + stringResource(R.string.lib5_export_heading),
+                                        style = v.captionTextStyle,
+                                        color = v.colors.muted,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                    )
+                                    Icon(
+                                        EsvGlyphs.chevron,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp).rotate(if (footerExpanded) -90f else 90f),
+                                        tint = v.colors.muted,
+                                    )
+                                }
+                            }
+                            if (expanded || footerExpanded) {
+                                if (!urgentExport) {
+                                    exports?.let { LibraryExportStatus(it, state.foreground) { exportRecoveryIsCurrent(it) } }
+                                }
+                                Column(
+                                    Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(v.cardCorner))
+                                        .background(v.colors.elevated, RoundedCornerShape(v.cardCorner))
+                                        .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
+                                        .padding(v.spacingSmall),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    // Unchanged release entry: Vault stays disabled (plan V5: the entry stays closed).
+                                    EsvButton(stringResource(R.string.flow_libraryscreen_2), onClick = runtime::unavailableVault, enabled = false)
+                                    EsvText(stringResource(R.string.flow_libraryscreen_4), style = v.captionTextStyle, color = v.colors.muted)
+                                    EsvText(stringResource(R.string.flow_libraryscreen_31), style = v.captionTextStyle, color = v.colors.muted)
+                                }
                             }
                         }
                     }
@@ -322,6 +404,32 @@ fun LibraryScreen(
 }
 
 @Composable
+private fun LibraryEmptyStateCard(message: String) {
+    val v = LocalEsvVisuals.current
+    Column(
+        Modifier.fillMaxWidth()
+            .padding(vertical = v.spacingMedium)
+            .clip(RoundedCornerShape(v.cardCorner))
+            .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
+            .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
+            .padding(horizontal = v.spacingMedium, vertical = v.spacingLarge),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
+    ) {
+        Box(
+            Modifier.size(48.dp).background(v.colors.accent.copy(alpha = 0.12f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(EsvGlyphs.library, contentDescription = null, modifier = Modifier.size(v.iconSize), tint = v.colors.accent)
+        }
+        Text(
+            message,
+            style = esvCompactBodyStyle().copy(color = v.colors.muted, textAlign = TextAlign.Center),
+        )
+    }
+}
+
+@Composable
 private fun LibraryLocationRow(state: LibraryViewState, interactive: Boolean, onUp: () -> Unit, onRoot: () -> Unit) {
     val v = LocalEsvVisuals.current
     if (state.query.folderId == null) return
@@ -333,15 +441,21 @@ private fun LibraryLocationRow(state: LibraryViewState, interactive: Boolean, on
             style = v.sectionTextStyle, maxLines = 1, modifier = Modifier.weight(1f))
         state.folder?.let { EsvText(pluralStringResource(R.plurals.lib5_video_count, it.itemCount, it.itemCount), style = v.captionTextStyle, color = v.colors.muted) }
     }
-    EsvButton(stringResource(R.string.flow_libraryscreen_10), onRoot, enabled = interactive)
+    EsvSecondaryButton(stringResource(R.string.flow_libraryscreen_10), onRoot, enabled = interactive)
 }
 
 @Composable
 private fun LibraryMovePanel(runtime: AndroidLibraryRuntime, move: LibraryMoveSelection, interactive: Boolean) {
     val v = LocalEsvVisuals.current
     val state = runtime.state
-    Column(Modifier.fillMaxWidth().background(v.colors.surface, RoundedCornerShape(v.cardCorner)).padding(v.spacingMedium),
-        verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(v.cardCorner))
+            .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
+            .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
+            .padding(v.spacingMedium),
+        verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
+    ) {
         EsvText(if (move.batchRefs.isEmpty()) stringResource(R.string.lib5_moving_one, move.target.name)
             else stringResource(R.string.library_batch_move_count, move.batchRefs.size), style = v.sectionTextStyle)
         if (move.batchRefs.isNotEmpty()) EsvText(stringResource(R.string.library_batch_move_partial), style = v.captionTextStyle)
@@ -353,7 +467,8 @@ private fun LibraryMovePanel(runtime: AndroidLibraryRuntime, move: LibraryMoveSe
         EsvText(stringResource(R.string.flow_libraryscreen_12), style = v.captionTextStyle, color = v.colors.muted)
         EsvButton(stringResource(R.string.flow_libraryscreen_13), runtime::confirmMove,
             enabled = interactive && !(move.target is LibrarySelection.Folder && move.target.id == state.query.folderId), modifier = Modifier.fillMaxWidth())
-        EsvButton(stringResource(R.string.flow_libraryscreen_14), runtime::cancelMove, enabled = !state.busy || move.batchRefs.isNotEmpty())
+        EsvSecondaryButton(stringResource(R.string.flow_libraryscreen_14), runtime::cancelMove,
+            modifier = Modifier.fillMaxWidth(), enabled = !state.busy || move.batchRefs.isNotEmpty())
     }
 }
 
@@ -386,15 +501,21 @@ internal fun batchDeleteStatusResource(status: BatchDeleteStatus): Int = when (s
 private fun LibraryBatchDeleteResults(state: LibraryViewState, onDismiss: () -> Unit) {
     val v = LocalEsvVisuals.current
     if (state.batchDeleteResults.isEmpty()) return
-    Column(Modifier.fillMaxWidth().background(v.colors.surface, RoundedCornerShape(v.cardCorner)).padding(v.spacingMedium),
-        verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(v.cardCorner))
+            .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
+            .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
+            .padding(v.spacingMedium),
+        verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+    ) {
         EsvText(stringResource(R.string.lib5_batch_delete_results), style = v.sectionTextStyle)
         state.batchDeleteResults.forEachIndexed { index, result ->
             EsvText(stringResource(R.string.library_batch_move_item, index + 1, state.batchDeleteNames.getOrNull(index) ?: "") + " · " +
                 stringResource(batchDeleteStatusResource(result.status)), style = v.captionTextStyle,
                 color = if (result.status == BatchDeleteStatus.DELETED) v.colors.text else v.colors.error)
         }
-        EsvButton(stringResource(R.string.flow_libraryscreen_18), onDismiss)
+        EsvSecondaryButton(stringResource(R.string.flow_libraryscreen_18), onDismiss)
     }
 }
 
@@ -413,11 +534,11 @@ private fun ColumnScope.SelectedDetailContent(runtime: AndroidLibraryRuntime, on
         selected == null -> EsvText(stringResource(R.string.library_detail_select), color = v.colors.muted)
         state.loading || state.busy || !state.ready -> {
             EsvText(stringResource(R.string.library_detail_waiting), color = v.colors.muted)
-            EsvButton(stringResource(R.string.flow_libraryscreen_43), runtime::dismissSelection)
+            EsvSecondaryButton(stringResource(R.string.flow_libraryscreen_43), runtime::dismissSelection, modifier = Modifier.fillMaxWidth())
         }
         current == null -> {
             EsvText(stringResource(R.string.library_detail_missing), color = v.colors.muted)
-            EsvButton(stringResource(R.string.flow_libraryscreen_43), runtime::dismissSelection)
+            EsvSecondaryButton(stringResource(R.string.flow_libraryscreen_43), runtime::dismissSelection, modifier = Modifier.fillMaxWidth())
         }
         else -> DetailContent(runtime, current, onPreview, onExport, onMoveToVault, onEdit, editorInitialization, editorDiagnostic)
     }
@@ -433,14 +554,15 @@ private fun ColumnScope.DetailContent(runtime: AndroidLibraryRuntime, selection:
             val playLabel = stringResource(R.string.lib5_detail_play)
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(v.cardCorner))
                 .background(v.colors.accent.copy(alpha = .12f))
+                .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
                 .clickable(onClickLabel = playLabel, role = Role.Button) { runtime.takeSelectedReadRef(selection)?.let(onPreview) }
                 .semantics { contentDescription = playLabel }, contentAlignment = Alignment.Center) {
                 Box(Modifier.size(56.dp).background(v.colors.bg.copy(alpha = .8f), CircleShape), contentAlignment = Alignment.Center) {
                     Icon(EsvGlyphs.play, null, Modifier.size(28.dp), tint = v.colors.accent)
                 }
                 Box(Modifier.align(Alignment.BottomStart).padding(v.spacingSmall)
-                    .background(v.colors.bg.copy(alpha = .86f), RoundedCornerShape(v.corner)).padding(horizontal = v.spacingExtraSmall)) {
-                    EsvText(durationLabel(media.durationMillis), style = v.captionTextStyle)
+                    .background(esvDurationPillBg(), RoundedCornerShape(v.corner)).padding(horizontal = v.spacingSmall, vertical = 2.dp)) {
+                    EsvText(durationLabel(media.durationMillis), style = v.captionTextStyle, color = esvDurationPillFg())
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -502,7 +624,7 @@ private fun ColumnScope.DetailContent(runtime: AndroidLibraryRuntime, selection:
     }
     LibraryActionRow(EsvGlyphs.trash, stringResource(if (selection is LibrarySelection.Folder) R.string.lib5_delete_folder else R.string.lib5_delete_media),
         runtime::requestDelete, destructive = true)
-    EsvButton(stringResource(R.string.flow_libraryscreen_43), runtime::dismissSelection, modifier = Modifier.fillMaxWidth())
+    EsvSecondaryButton(stringResource(R.string.flow_libraryscreen_43), runtime::dismissSelection, modifier = Modifier.fillMaxWidth())
     runtime.state.notice?.let { EsvText(it, style = v.captionTextStyle) }
 }
 
@@ -515,7 +637,7 @@ private fun NameDialog(runtime: AndroidLibraryRuntime, editor: LibraryNameEditor
         EsvText(stringResource(R.string.flow_libraryscreen_44), style = v.captionTextStyle, color = v.colors.muted)
         libraryNameError(editor.name)?.let { EsvText(stringResource(it.resource), style = v.captionTextStyle, color = v.colors.error) }
         EsvButton(stringResource(R.string.flow_libraryscreen_45), runtime::submitName, enabled = libraryNameError(editor.name) == null && !runtime.state.busy, modifier = Modifier.fillMaxWidth())
-        EsvButton(stringResource(R.string.flow_libraryscreen_46), runtime::cancelEditor, modifier = Modifier.fillMaxWidth())
+        EsvSecondaryButton(stringResource(R.string.flow_libraryscreen_46), runtime::cancelEditor, modifier = Modifier.fillMaxWidth())
         runtime.state.notice?.let { EsvText(it, style = v.captionTextStyle) }
     }
 }
@@ -532,8 +654,8 @@ private fun DeleteDialog(runtime: AndroidLibraryRuntime, confirmation: LibraryDe
             EsvText(stringResource(R.string.flow_libraryscreen_48), color = v.colors.error)
             EsvText(stringResource(R.string.flow_libraryscreen_49), style = v.captionTextStyle, color = v.colors.muted)
         } else EsvText(stringResource(R.string.flow_libraryscreen_50), style = v.captionTextStyle)
-        EsvButton(stringResource(R.string.flow_libraryscreen_51), { runtime.confirmDelete(confirmation) }, enabled = !runtime.state.busy, modifier = Modifier.fillMaxWidth())
-        EsvButton(stringResource(R.string.flow_libraryscreen_52), runtime::cancelDelete, modifier = Modifier.fillMaxWidth())
+        EsvDestructiveButton(stringResource(R.string.flow_libraryscreen_51), { runtime.confirmDelete(confirmation) }, modifier = Modifier.fillMaxWidth(), enabled = !runtime.state.busy)
+        EsvSecondaryButton(stringResource(R.string.flow_libraryscreen_52), runtime::cancelDelete, modifier = Modifier.fillMaxWidth())
     }
 }
 
@@ -546,8 +668,8 @@ private fun BatchDeleteDialog(runtime: AndroidLibraryRuntime, confirmation: Libr
         confirmation.names.forEachIndexed { index, name -> EsvText(stringResource(R.string.library_batch_move_item, index + 1, name), maxLines = 2) }
         EsvText(stringResource(R.string.lib5_batch_delete_body), color = v.colors.error)
         EsvText(stringResource(R.string.flow_libraryscreen_49), style = v.captionTextStyle, color = v.colors.muted)
-        EsvButton(stringResource(R.string.lib5_batch_delete_confirm), { runtime.confirmDeleteBatch(confirmation) }, enabled = !runtime.state.busy, modifier = Modifier.fillMaxWidth())
-        EsvButton(stringResource(R.string.flow_libraryscreen_52), runtime::cancelDeleteBatch, modifier = Modifier.fillMaxWidth())
+        EsvDestructiveButton(stringResource(R.string.lib5_batch_delete_confirm), { runtime.confirmDeleteBatch(confirmation) }, modifier = Modifier.fillMaxWidth(), enabled = !runtime.state.busy)
+        EsvSecondaryButton(stringResource(R.string.flow_libraryscreen_52), runtime::cancelDeleteBatch, modifier = Modifier.fillMaxWidth())
     }
 }
 
@@ -556,7 +678,10 @@ internal fun LibraryDialog(onDismiss: () -> Unit, content: @Composable ColumnSco
     val v = LocalEsvVisuals.current
     EsvDialog(onDismissRequest = onDismiss) {
         Column(Modifier.widthIn(max = 680.dp).fillMaxWidth().heightIn(max = 720.dp)
-            .background(v.colors.elevated, RoundedCornerShape(v.sheetCorner)).verticalScroll(rememberScrollState()).padding(v.spacingLarge),
+            .clip(RoundedCornerShape(v.sheetCorner))
+            .background(v.colors.elevated, RoundedCornerShape(v.sheetCorner))
+            .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.sheetCorner))
+            .verticalScroll(rememberScrollState()).padding(v.spacingLarge),
             verticalArrangement = Arrangement.spacedBy(v.spacingMedium), content = content)
     }
 }
@@ -569,7 +694,7 @@ private fun LibraryField(value: String, onValueChange: (String) -> Unit, label: 
         EsvText(label, style = v.captionTextStyle, color = v.colors.muted)
         BasicTextField(value = value, onValueChange = onValueChange, singleLine = true, enabled = enabled,
             modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp)
-                .border(v.borderWidth, v.colors.border, RoundedCornerShape(v.corner))
+                .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.corner))
                 .background(v.colors.surface, RoundedCornerShape(v.corner)).padding(v.spacingMedium)
                 .semantics { contentDescription = label },
             textStyle = v.bodyTextStyle.copy(color = v.colors.text), cursorBrush = SolidColor(v.colors.accent),

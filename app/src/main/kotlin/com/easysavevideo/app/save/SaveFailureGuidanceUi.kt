@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.easysavevideo.app.R
 import com.easysavevideo.app.ui.LocalPrivateInputAdmission
 import com.easysavevideo.app.theme.*
@@ -47,14 +48,17 @@ internal fun SaveFailureGuidance(record: SaveRecord, runtime: AndroidSaveRuntime
 @Composable
 internal fun SaveStopCard(advice: SaveFailureAdvice, actions: @Composable ColumnScope.() -> Unit) {
     val v = LocalEsvVisuals.current
-    Column(Modifier.fillMaxWidth().border(v.borderWidth, v.colors.error, RoundedCornerShape(v.cardCorner))
+    Column(Modifier.fillMaxWidth().border(v.borderWidth, v.colors.error.copy(alpha = 0.50f), RoundedCornerShape(v.cardCorner))
         .background(v.colors.surface, RoundedCornerShape(v.cardCorner)).padding(v.spacingMedium),
         verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-            Icon(Icons.Default.Warning, contentDescription = null, Modifier.size(v.iconSize), tint = v.colors.error)
-            EsvText(stringResource(saveFailureIssueTitle(advice)), style = v.sectionTextStyle)
+            Box(Modifier.size(32.dp).background(v.colors.error.copy(alpha = 0.12f), RoundedCornerShape(v.corner)),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Warning, contentDescription = null, Modifier.size(v.iconSize), tint = v.colors.error)
+            }
+            EsvText(stringResource(saveFailureIssueTitle(advice)), style = esvSubheadingStyle())
         }
-        EsvText(stringResource(R.string.save_failure_next), style = v.bodyTextStyle)
+        EsvText(stringResource(R.string.save_failure_next), style = esvCompactBodyStyle())
         EsvText(stringResource(saveFailureAdviceResource(advice)), style = v.captionTextStyle)
         actions()
     }

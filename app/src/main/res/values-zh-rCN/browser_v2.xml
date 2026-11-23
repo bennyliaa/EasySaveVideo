@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="browser_v2_save_video">保存视频</string>
+    <string name="browser_v2_third_party_page">第三方原网页</string>
     <plurals name="browser_v2_tabs">
         <item quantity="other">%1$d 个标签页</item>
     </plurals>
@@ -23,6 +24,7 @@
     <string name="save_v2_open_record">录制选项</string>
     <string name="save_v2_available">可用</string>
     <string name="save_v2_unavailable">当前不可用</string>
+    <string name="save_v2_record_pro_required">需要 Save Pro 权益</string>
     <string name="save_v2_issue_storage_title">存储空间不足</string>
     <string name="save_v2_issue_protected_title">内容受保护，无法保存</string>
     <string name="save_v2_issue_audio_title">内部音频不可用</string>

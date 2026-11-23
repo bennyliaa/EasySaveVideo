@@ -35,7 +35,7 @@ class DiscoveryNavigationSourceContractTest {
         assertEquals(1, Regex("onOpen\\(openRequest\\)").findAll(card).count())
         assertTrue(card.contains("cardOpenRejected = !onOpen(openRequest)"))
         assertEquals(2, Regex("onClick = openCard").findAll(card).count())
-        assertTrue(card.contains("TextButton(onClick = openCard, enabled = openEnabled, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = v.spacingSmall)) { Text(openLabel, style = v.captionTextStyle, maxLines = 1) }"))
+        assertTrue(card.contains("TextButton(onClick = openCard, enabled = openEnabled, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = if (paneLayout.split) v.spacingSmall else 4.dp)) { Text(openLabel, style = v.captionTextStyle, maxLines = 1) }"))
     }
     @Test fun primaryRegionAndFooterKeepTheSameEnabledAndCurrentInteractionFences() {
         val card = card()
@@ -69,7 +69,7 @@ class DiscoveryNavigationSourceContractTest {
         val beforePrimary = card.substringBefore("Column(Modifier.fillMaxWidth().clickable")
         assertFalse(beforePrimary.contains(".clickable("))
         val primary = card.substringAfter("role = Role.Button, onClick = openCard), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {")
-            .substringBefore("RightsPresentationPolicy.summary")
+            .substringBefore("if (paneLayout.split || columns < 2)")
         for (required in listOf("EsvThemeIcon(", "EsvText(result.title", "EsvText(result.sourceName",
             "result.provenance.any", "EsvText(result.durationMs")) assertTrue(required, primary.contains(required))
         assertFalse(primary.contains("EsvButton("))
@@ -79,10 +79,12 @@ class DiscoveryNavigationSourceContractTest {
         assertTrue(primary.trimEnd().endsWith("}"))
         // UI V1 (PPT 7): secondary actions are compact text buttons, still after and outside the primary region.
         assertTrue(card.contains("""                            }
-                            RightsPresentationPolicy.summary(result.rights, rightsCopy).take(2).forEach { EsvText(it, style = v.captionTextStyle, color = v.colors.muted, maxLines = 1) }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = { rightsDetails = result }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = v.spacingSmall)) { Text(stringResource(R.string.discovery_visual_card_rights), style = v.captionTextStyle, maxLines = 1) }
-                                TextButton(onClick = openCard, enabled = openEnabled, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = v.spacingSmall)) { Text(openLabel, style = v.captionTextStyle, maxLines = 1) }"""))
+                            if (paneLayout.split || columns < 2) Column(Modifier.fillMaxWidth().padding(horizontal = v.spacingSmall)) {
+                                RightsPresentationPolicy.summary(result.rights, rightsCopy).take(2).forEach { EsvText(it, style = v.captionTextStyle, color = v.colors.muted, maxLines = 1) }
+                            }
+                            Row(Modifier.fillMaxWidth().padding(horizontal = if (paneLayout.split) v.spacingSmall else 2.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { rightsDetails = result }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = if (paneLayout.split) v.spacingSmall else 4.dp)) { Text(stringResource(R.string.discovery_visual_card_rights), style = v.captionTextStyle, maxLines = 1) }
+                                TextButton(onClick = openCard, enabled = openEnabled, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = if (paneLayout.split) v.spacingSmall else 4.dp)) { Text(openLabel, style = v.captionTextStyle, maxLines = 1) }"""))
     }
     @Test fun cardAffordancesAddNoAlternateNavigationSaveSeenOrRecordingAuthority() {
         val card = card()
@@ -103,7 +105,7 @@ class DiscoveryNavigationSourceContractTest {
     }
     @Test fun recoveryButtonsAreWiredOnlyToExistingUiDestinations() {
         val screen = source("ui/DiscoveryScreen.kt")
-        val block = screen.substringAfter("discoveryBodyRecovery(bodyState)?.let").substringBefore("EsvButton(stringResource(R.string.flow_discoveryscreen_14)")
+        val block = screen.substringAfter("discoveryBodyRecovery(bodyState)?.let").substringBefore("EsvSecondaryButton(stringResource(R.string.flow_discoveryscreen_14)")
         assertTrue(block.contains("dispatchDiscoveryBodyRecovery(recovery, state, controller.state"))
         assertTrue(block.contains("cardNavigationLifecycle, controller.cardNavigationLifecycle"))
         assertTrue(block.contains("openSources = { options = false; onManageProviders() }"))

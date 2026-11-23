@@ -1,14 +1,20 @@
 package com.easysavevideo.app.ui.shell
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.easysavevideo.app.R
 import com.easysavevideo.app.entitlements.*
@@ -59,6 +65,7 @@ internal fun plannedModuleIcon(module: PlannedEntitlementModule): ImageVector = 
 }
 
 /** No purchasing, restoration, grant changes, account details or externally fetched prices. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun EntitlementSettingsDetail(generation: Long, simulated: Boolean,
     canRead: () -> Boolean, readSnapshot: () -> EntitlementSnapshot) {
     val v = LocalEsvVisuals.current
@@ -77,20 +84,39 @@ internal fun plannedModuleIcon(module: PlannedEntitlementModule): ImageVector = 
     EsvText(stringResource(R.string.set6_ent_sub), style = v.captionTextStyle, color = v.colors.muted)
     if (simulated) EsvText(stringResource(R.string.entitlements_debug_notice), style = v.captionTextStyle, color = v.colors.error)
     // PPT 24: free foundation first.
+    val freeItems = listOf(
+        Triple(EsvGlyphs.discover, R.string.set6_free_browser, R.string.set6_free_browser_sub),
+        Triple(EsvGlyphs.download, R.string.set6_free_direct, R.string.set6_free_direct_sub),
+        Triple(EsvGlyphs.library, R.string.set6_free_library, R.string.set6_free_library_sub),
+        Triple(EsvGlyphs.lock, R.string.set6_free_vault, R.string.set6_free_vault_sub),
+    )
     EntitlementCard {
         EsvText(stringResource(R.string.entitlements_free_title), style = v.sectionTextStyle)
         EsvText(stringResource(R.string.entitlements_free_available), style = v.captionTextStyle, color = v.colors.muted)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-            for ((icon, title, sub) in listOf(
-                Triple(EsvGlyphs.discover, R.string.set6_free_browser, R.string.set6_free_browser_sub),
-                Triple(EsvGlyphs.download, R.string.set6_free_direct, R.string.set6_free_direct_sub),
-                Triple(EsvGlyphs.library, R.string.set6_free_library, R.string.set6_free_library_sub),
-                Triple(EsvGlyphs.lock, R.string.set6_free_vault, R.string.set6_free_vault_sub))) {
-                Column(Modifier.weight(1f).background(v.colors.bg.copy(alpha = .55f), RoundedCornerShape(v.corner)).padding(v.spacingSmall),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
-                    Icon(icon, null, Modifier.size(v.iconSize), tint = v.colors.accent)
-                    EsvText(stringResource(title), style = v.captionTextStyle, maxLines = 2)
-                    EsvText(stringResource(sub), style = v.captionTextStyle, color = v.colors.muted, maxLines = 2)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val stackGrid = maxWidth < 260.dp || LocalDensity.current.fontScale > 1.3f
+            val compactTile = maxWidth < 520.dp
+            if (stackGrid) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                    freeItems.chunked(2).forEach { pair ->
+                        Row(
+                            Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                            horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)
+                        ) {
+                            pair.forEach { (icon, title, sub) ->
+                                FreeFeatureTile(icon, title, sub, Modifier.weight(1f).fillMaxHeight(), compact = compactTile)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(if (compactTile) 4.dp else v.spacingSmall)
+                ) {
+                    freeItems.forEach { (icon, title, sub) ->
+                        FreeFeatureTile(icon, title, sub, Modifier.weight(1f).fillMaxHeight(), compact = compactTile)
+                    }
                 }
             }
         }
@@ -103,39 +129,138 @@ internal fun plannedModuleIcon(module: PlannedEntitlementModule): ImageVector = 
     PlannedEntitlementModule.entries.forEach { module ->
         EntitlementCard {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                Icon(plannedModuleIcon(module), null, Modifier.size(v.iconSize), tint = v.colors.accent)
-                EsvText(stringResource(plannedModuleTitle(module)), style = v.sectionTextStyle, color = v.colors.accent)
+                Box(
+                    Modifier.size(32.dp).background(v.colors.accent.copy(alpha = 0.12f), RoundedCornerShape(v.corner)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(plannedModuleIcon(module), null, Modifier.size(18.dp), tint = v.colors.accent)
+                }
+                EsvText(
+                    stringResource(plannedModuleTitle(module)),
+                    style = esvSubheadingStyle(),
+                    color = v.colors.accent,
+                    maxLines = 2,
+                    modifier = Modifier.weight(1f)
+                )
             }
-            module.features.forEach { feature ->
+            module.features.forEachIndexed { index, feature ->
+                if (index > 0) HorizontalDivider(color = v.colors.border.copy(alpha = 0.15f))
                 val status = observation?.features?.firstOrNull { it.feature == feature }?.entitlement ?: FeatureEntitlementExplanation.UNKNOWN
-                Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-                    EsvText(stringResource(explainedFeatureTitle(feature)), style = v.bodyTextStyle, modifier = Modifier.weight(1f))
-                    EsvText(stringResource(entitlementCardStatus(status, simulated, observation?.sourceState)),
-                        style = v.captionTextStyle, color = if (simulated) v.colors.error else v.colors.muted)
+                val statusText = stringResource(entitlementCardStatus(status, simulated, observation?.sourceState))
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(vertical = v.spacingExtraSmall),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)
+                ) {
+                    EsvText(stringResource(explainedFeatureTitle(feature)), style = esvCompactBodyStyle(), modifier = Modifier.weight(1f))
+                    Box(
+                        Modifier.widthIn(max = 168.dp)
+                            .background(v.colors.elevated, RoundedCornerShape(v.sheetCorner))
+                            .border(
+                                v.borderWidth,
+                                if (simulated) v.colors.error.copy(alpha = 0.35f) else esvCardBorderColor(),
+                                RoundedCornerShape(v.sheetCorner)
+                            )
+                            .padding(horizontal = v.spacingSmall, vertical = v.spacingExtraSmall)
+                    ) {
+                        EsvText(
+                            statusText,
+                            style = esvChipStyle(),
+                            color = if (simulated) v.colors.error else v.colors.muted,
+                            maxLines = 2
+                        )
+                    }
                 }
             }
             if (module == PlannedEntitlementModule.VIDEO_TOOLS_PRO)
                 EsvText(stringResource(R.string.entitlements_recording_dependency), style = v.captionTextStyle, color = v.colors.muted)
         }
     }
-    EsvText(stringResource(R.string.entitlements_store_unconfigured), style = v.captionTextStyle)
-    EsvText(stringResource(R.string.set6_price_note), style = v.captionTextStyle, color = v.colors.muted)
+    Column(
+        Modifier.fillMaxWidth()
+            .background(v.colors.elevated, RoundedCornerShape(v.cardCorner))
+            .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
+            .padding(v.spacingCompact),
+        verticalArrangement = Arrangement.spacedBy(v.spacingSmall)
+    ) {
+        EsvText(stringResource(R.string.entitlements_store_unconfigured), style = v.captionTextStyle)
+        EsvText(stringResource(R.string.set6_price_note), style = v.captionTextStyle, color = v.colors.muted)
+    }
     // Restoring needs a configured store; this build has none, so the control is shown disabled with its reason.
-    Row(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall), verticalAlignment = Alignment.CenterVertically) {
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
+        verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
+        itemVerticalAlignment = Alignment.CenterVertically
+    ) {
         EsvButton(stringResource(R.string.set6_restore), onClick = {}, enabled = false)
-        EsvText(stringResource(R.string.set6_bundle), style = v.captionTextStyle, color = v.colors.muted)
+        Box(
+            Modifier.background(v.colors.elevated, RoundedCornerShape(v.sheetCorner))
+                .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.sheetCorner))
+                .padding(horizontal = v.spacingCompact, vertical = v.spacingSmall)
+        ) {
+            EsvText(stringResource(R.string.set6_bundle), style = esvChipStyle(), color = v.colors.muted)
+        }
     }
     EsvText(stringResource(R.string.set6_restore_unavailable), style = v.captionTextStyle, color = v.colors.muted)
     EsvText(stringResource(R.string.entitlements_operation_scope), style = v.captionTextStyle, color = v.colors.muted)
     EsvText(stringResource(R.string.entitlements_readonly_scope), style = v.captionTextStyle, color = v.colors.muted)
-    EsvButton(stringResource(R.string.entitlements_read_again), onClick = {
+    EsvSecondaryButton(stringResource(R.string.entitlements_read_again), onClick = {
         if (canRead()) refresh++
-    }, enabled = active)
+    }, enabled = active, modifier = Modifier.fillMaxWidth())
+}
+
+@Composable
+private fun FreeFeatureTile(icon: ImageVector, titleRes: Int, subRes: Int, modifier: Modifier = Modifier, compact: Boolean = false) {
+    val v = LocalEsvVisuals.current
+    Column(
+        modifier
+            .background(v.colors.elevated, RoundedCornerShape(v.corner))
+            .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.corner))
+            .padding(
+                horizontal = if (compact) 2.dp else v.spacingSmall,
+                vertical = if (compact) 8.dp else v.spacingCompact,
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)
+    ) {
+        Box(
+            Modifier.size(if (compact) 28.dp else 32.dp).background(v.colors.accent.copy(alpha = 0.12f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, Modifier.size(if (compact) 16.dp else 18.dp), tint = v.colors.accent)
+        }
+        EsvText(
+            stringResource(titleRes),
+            style = if (compact) esvChipStyle().copy(
+                fontSize = v.captionTextStyle.fontSize * 0.92f,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+            ) else esvCompactBodyStyle().copy(fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
+            maxLines = if (compact) 2 else 3
+        )
+        EsvText(
+            stringResource(subRes),
+            style = if (compact) v.captionTextStyle.copy(
+                fontSize = v.captionTextStyle.fontSize * 0.85f,
+                lineHeight = v.captionTextStyle.lineHeight * 0.85f,
+                textAlign = TextAlign.Center,
+            ) else v.captionTextStyle.copy(textAlign = TextAlign.Center),
+            color = v.colors.muted,
+            maxLines = if (compact) 2 else 3
+        )
+    }
 }
 
 @Composable
 private fun EntitlementCard(content: @Composable ColumnScope.() -> Unit) {
     val v = LocalEsvVisuals.current
-    Column(Modifier.fillMaxWidth().background(v.colors.surface, RoundedCornerShape(v.cardCorner)).padding(v.spacingMedium),
-        verticalArrangement = Arrangement.spacedBy(v.spacingSmall), content = content)
+    Column(
+        Modifier.fillMaxWidth()
+            .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
+            .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
+            .padding(v.spacingCompact),
+        verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
+        content = content
+    )
 }

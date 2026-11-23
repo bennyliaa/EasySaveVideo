@@ -8,24 +8,32 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.DialogProperties
 import com.easysavevideo.app.ui.responsivePaneLayout
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
@@ -83,47 +91,30 @@ fun SaveTaskScreen(
     CompositionLocalProvider(LocalPrivateInputAdmission provides taskAdmission) {
     BackHandler(onBack = { actions.run(onBack) })
     val header: @Composable () -> Unit = {
-        Column(verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
-            // PPT 12: title, then one compact row of the existing exits instead of three full-width buttons.
-            EsvText(stringResource(R.string.flow_savetaskscreen_0), style = v.titleTextStyle)
-            // Wraps instead of scrolling so no exit is pushed off narrow screens (V3 acceptance).
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
-                TextButton(onClick = { actions.run(onBack) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(com.easysavevideo.app.ui.EsvGlyphs.chevronStart, contentDescription = null, Modifier.size(v.iconSize))
-                    Text(stringResource(R.string.flow_savetaskscreen_1))
-                }
-                onLibrary?.let { open -> TextButton(onClick = { actions.run(open) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(com.easysavevideo.app.ui.EsvGlyphs.library, contentDescription = null, Modifier.size(v.iconSize))
-                    Text(stringResource(R.string.flow_savetaskscreen_2), modifier = Modifier.padding(start = v.spacingExtraSmall))
-                } }
-                onRecord?.let { open -> TextButton(onClick = { actions.run(open) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(com.easysavevideo.app.ui.EsvGlyphs.record, contentDescription = null, Modifier.size(v.iconSize))
-                    Text(stringResource(R.string.flow_savetaskscreen_3), modifier = Modifier.padding(start = v.spacingExtraSmall))
-                } }
-            }
-            // The free/access note stays one tap away with the other limits.
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
-                TextButton(onClick = { actions.run { showLimits = !showLimits } }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(stringResource(if (showLimits) R.string.flow_limits_hide else R.string.flow_limits_show))
-                }
-                // The copy history is folded by default so the task list starts near the top; a pending notice keeps it open.
-                if (runtime.destinations != null) TextButton(onClick = { actions.run { historyOpen = !historyOpen } }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(stringResource(R.string.ordinary_destination_history_title))
-                }
-            }
-            if (showLimits) EsvText(stringResource(R.string.flow_savetaskscreen_4), style = v.captionTextStyle, color = v.colors.muted)
-            if (showLimits) {
-            EsvText(stringResource(R.string.flow_savetaskscreen_5), style = v.captionTextStyle, color = v.colors.muted)
-            EsvText(stringResource(R.string.flow_savetaskscreen_6), style = v.captionTextStyle, color = v.colors.muted)
-            EsvText(stringResource(R.string.flow_savetaskscreen_7), style = v.captionTextStyle, color = v.colors.muted)
-            EsvText(stringResource(R.string.flow_savetaskscreen_8), style = v.captionTextStyle, color = v.colors.muted)
-            EsvText(stringResource(R.string.flow_savetaskscreen_9), style = v.captionTextStyle, color = v.colors.muted)
+        Column(verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+            // PPT 12: title + settings entry on one row; secondary quick links move below the task list on phones.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                EsvText(stringResource(R.string.flow_savetaskscreen_0), style = v.titleTextStyle, modifier = Modifier.weight(1f))
+                com.easysavevideo.app.ui.DiscoverySettingsButton()
             }
             if (runtime.draining) EsvText(if (runtime.networkDraining) stringResource(R.string.final_copy_46)
                 else stringResource(R.string.final_copy_47), color = v.colors.error)
             runtime.notice?.let { text ->
-                EsvText(saveRuntimeNoticeText(text), color = v.colors.error)
-                EsvButton(stringResource(R.string.flow_savetaskscreen_10), onClick = { actions.run(runtime::dismissNotice) })
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(v.colors.surface, RoundedCornerShape(v.corner))
+                        .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.corner))
+                        .padding(start = v.spacingCompact, end = v.spacingExtraSmall, top = v.spacingExtraSmall, bottom = v.spacingExtraSmall),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        EsvText(saveRuntimeNoticeText(text), color = v.colors.error)
+                    }
+                    TextButton(onClick = { actions.run(runtime::dismissNotice) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(stringResource(R.string.flow_savetaskscreen_10), style = esvChipStyle(), maxLines = 1)
+                    }
+                }
             }
             SaveMethodAlternativeFeedback(runtime)
             // Independent of records/counts: a failed journal snapshot must not hide local repair.
@@ -134,57 +125,167 @@ fun SaveTaskScreen(
                 EsvText(stringResource(R.string.save_recovery_failed, ticket.taskId.take(8)), color = v.colors.error)
                 EsvButton(stringResource(R.string.save_recovery_retry), onClick = { actions.run { recoveryAction.invoke(ticket) } },
                     enabled = ticket.taskId !in runtime.pendingCommands)
-                EsvButton(stringResource(R.string.flow_savetaskscreen_21), onClick = { actions.run { recoveryAction.cancel(ticket.taskId, runtime::cancel) } },
+                EsvSecondaryButton(stringResource(R.string.flow_savetaskscreen_21), onClick = { actions.run { recoveryAction.cancel(ticket.taskId, runtime::cancel) } },
                     enabled = ticket.taskId !in runtime.pendingCommands)
             }
             runtime.recoveryCancelTaskIds.forEach { taskId ->
                 EsvText(stringResource(R.string.save_recovery_cancel_pending, taskId.take(8)), color = v.colors.error)
-                EsvButton(stringResource(R.string.flow_savetaskscreen_21), onClick = { actions.run { recoveryAction.cancel(taskId, runtime::cancel) } },
+                EsvSecondaryButton(stringResource(R.string.flow_savetaskscreen_21), onClick = { actions.run { recoveryAction.cancel(taskId, runtime::cancel) } },
                     enabled = taskId !in runtime.pendingCommands)
             }
             runtime.destinations?.let { destinations ->
                 if (historyOpen || destinations.notice != null) OrdinaryDestinationHistory(destinations)
             }
-            if (!runtime.ready) EsvText(stringResource(R.string.flow_savetaskscreen_11))
-            else if (runtime.records.isEmpty()) EsvText(stringResource(R.string.flow_savetaskscreen_12))
+        }
+    }
+    val taskUtilities: @Composable () -> Unit = {
+        val actionPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+        Column(verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                TextButton(onClick = { actions.run(onBack) }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = actionPadding) {
+                    Icon(com.easysavevideo.app.ui.EsvGlyphs.chevronStart, contentDescription = null, Modifier.size(18.dp))
+                    Text(stringResource(R.string.flow_savetaskscreen_1), style = esvChipStyle(), maxLines = 1)
+                }
+                onLibrary?.let { open -> TextButton(onClick = { actions.run(open) }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = actionPadding) {
+                    Icon(com.easysavevideo.app.ui.EsvGlyphs.library, contentDescription = null, Modifier.size(18.dp))
+                    Text(stringResource(R.string.flow_savetaskscreen_2), modifier = Modifier.padding(start = v.spacingExtraSmall), style = esvChipStyle(), maxLines = 1)
+                } }
+                onRecord?.let { open -> TextButton(onClick = { actions.run(open) }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = actionPadding) {
+                    Icon(com.easysavevideo.app.ui.EsvGlyphs.record, contentDescription = null, Modifier.size(18.dp))
+                    Text(stringResource(R.string.flow_savetaskscreen_3), modifier = Modifier.padding(start = v.spacingExtraSmall), style = esvChipStyle(), maxLines = 1)
+                } }
+                // The free/access note stays one tap away with the other limits.
+                TextButton(onClick = { actions.run { showLimits = !showLimits } }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = actionPadding) {
+                    Text(stringResource(if (showLimits) R.string.flow_limits_hide else R.string.flow_limits_show), style = esvChipStyle(), maxLines = 1)
+                }
+                // The copy history is folded by default so the task list starts near the top; a pending notice keeps it open.
+                if (runtime.destinations != null) TextButton(onClick = { actions.run { historyOpen = !historyOpen } }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = actionPadding) {
+                    Text(stringResource(R.string.ordinary_destination_history_title), style = esvChipStyle(), maxLines = 1)
+                }
+            }
+            if (showLimits) {
+                EsvText(stringResource(R.string.flow_savetaskscreen_4), style = v.captionTextStyle, color = v.colors.muted)
+                EsvText(stringResource(R.string.flow_savetaskscreen_5), style = v.captionTextStyle, color = v.colors.muted)
+                EsvText(stringResource(R.string.flow_savetaskscreen_6), style = v.captionTextStyle, color = v.colors.muted)
+                EsvText(stringResource(R.string.flow_savetaskscreen_7), style = v.captionTextStyle, color = v.colors.muted)
+                EsvText(stringResource(R.string.flow_savetaskscreen_8), style = v.captionTextStyle, color = v.colors.muted)
+                EsvText(stringResource(R.string.flow_savetaskscreen_9), style = v.captionTextStyle, color = v.colors.muted)
+            }
         }
     }
     EsvBackdrop(Modifier.fillMaxSize()) {
-      BoxWithConstraints(Modifier.fillMaxSize().imePadding().padding(v.spacingMedium)) {
+      BoxWithConstraints(Modifier.fillMaxSize().imePadding().padding(horizontal = v.spacingMedium, vertical = v.spacingSmall)) {
         val layout = responsivePaneLayout(maxWidth.value, maxHeight.value, LocalDensity.current.fontScale, v.spacingMedium.value)
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
           // Phones open one task's details in place of the list (PPT 13); wide windows show both (PPT 14).
           val phoneDetail = !layout.split && detail != null
           BackHandler(enabled = phoneDetail) { actions.run { selectedTaskId = null } }
-          if (!phoneDetail) Column(Modifier.fillMaxWidth().heightIn(max = layout.headerMaxHeightDp.dp).verticalScroll(headerScroll)) { header() }
+          if (!phoneDetail) Column(Modifier.fillMaxWidth().heightIn(max = layout.headerMaxHeightDp.dp).verticalScroll(headerScroll)) {
+            header()
+            if (layout.split) taskUtilities()
+          }
           Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
             val listModifier = if (layout.split) Modifier.width(layout.sideWidthDp.dp).fillMaxHeight() else Modifier.fillMaxSize()
             val activeCount = runtime.records.count { taskIsActive(it.task.state) }
             val shown = runtime.records.filter { taskIsActive(it.task.state) == showActive }
             if (phoneDetail) Column(Modifier.fillMaxSize().verticalScroll(detailScroll), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-              TextButton(onClick = { actions.run { selectedTaskId = null } }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Icon(com.easysavevideo.app.ui.EsvGlyphs.chevronStart, contentDescription = null, Modifier.size(v.iconSize))
-                Text(stringResource(R.string.task_v3_back_to_list))
+              Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+                TextButton(onClick = { actions.run { selectedTaskId = null } }, modifier = Modifier.heightIn(min = 48.dp)) {
+                  Icon(com.easysavevideo.app.ui.EsvGlyphs.chevronStart, contentDescription = null, Modifier.size(v.iconSize))
+                  Text(stringResource(R.string.task_v3_back_to_list), style = esvCompactBodyStyle())
+                }
+                Text(
+                  stringResource(R.string.task_detail_heading),
+                  style = esvSubheadingStyle(),
+                  color = v.colors.text,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  textAlign = TextAlign.Center,
+                  modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(48.dp))
               }
               SaveTaskDetail(detail!!, runtime, browser, onRecord, onPreview, onBrowser, canOpenBrowserForAuthentication)
             } else LazyColumn(listModifier, state = listState, verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
               // PPT 12 tabs: in progress versus finished; counts come from the repository records.
               item(key = "esv:task-tabs") {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                  FilterChip(selected = showActive, onClick = { actions.run { tabChoice = true } }, modifier = Modifier.heightIn(min = 48.dp),
-                    label = { Text(stringResource(R.string.task_v3_tab_active, activeCount)) },
-                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = v.colors.accent, selectedLabelColor = v.colors.onAccent))
-                  FilterChip(selected = !showActive, onClick = { actions.run { tabChoice = false } }, modifier = Modifier.heightIn(min = 48.dp),
-                    label = { Text(stringResource(R.string.task_v3_tab_done, runtime.records.size - activeCount)) },
-                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = v.colors.accent, selectedLabelColor = v.colors.onAccent))
+                Box(Modifier.fillMaxWidth()) {
+                  Box(
+                    Modifier.matchParentSize()
+                      .padding(vertical = v.spacingExtraSmall)
+                      .background(v.colors.elevated, RoundedCornerShape(v.sheetCorner))
+                  )
+                  Row(
+                    Modifier.fillMaxWidth()
+                      .padding(horizontal = v.spacingExtraSmall)
+                      .selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    TaskSegmentTab(stringResource(R.string.task_v3_tab_active, activeCount), showActive, onClick = { actions.run { tabChoice = true } }, Modifier.weight(1f))
+                    TaskSegmentTab(stringResource(R.string.task_v3_tab_done, runtime.records.size - activeCount), !showActive, onClick = { actions.run { tabChoice = false } }, Modifier.weight(1f))
+                  }
+                }
+              }
+              if (!runtime.ready) item(key = "esv:task-loading") {
+                EsvText(stringResource(R.string.flow_savetaskscreen_11), style = v.captionTextStyle, color = v.colors.muted)
+              } else if (runtime.records.isEmpty()) item(key = "esv:task-empty-root") {
+                Column(
+                  Modifier
+                    .fillMaxWidth()
+                    .padding(top = v.spacingSmall)
+                    .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
+                    .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
+                    .padding(v.spacingLarge),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
+                ) {
+                  Box(
+                    Modifier.size(48.dp).background(v.colors.accent.copy(alpha = 0.12f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Icon(com.easysavevideo.app.ui.EsvGlyphs.tasks, contentDescription = null, Modifier.size(v.iconSize), tint = v.colors.accent)
+                  }
+                  Text(
+                    stringResource(R.string.flow_savetaskscreen_12),
+                    style = esvCompactBodyStyle().copy(color = v.colors.muted),
+                    textAlign = TextAlign.Center,
+                  )
                 }
               }
               if (runtime.ready && runtime.records.isNotEmpty() && shown.isEmpty()) item(key = "esv:task-empty") {
-                EsvText(stringResource(R.string.task_v3_empty_tab), style = v.captionTextStyle, color = v.colors.muted)
+                Box(
+                  Modifier
+                    .fillMaxWidth()
+                    .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
+                    .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
+                    .padding(v.spacingMedium),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Text(
+                    stringResource(R.string.task_v3_empty_tab),
+                    style = esvCompactBodyStyle().copy(color = v.colors.muted),
+                    textAlign = TextAlign.Center,
+                  )
+                }
               }
               items(shown, key = { it.task.taskId }) { record ->
                 TaskListCard(record, selected = record.task.taskId == selectedTaskId,
                   onSelect = { actions.run { selectedTaskId = record.task.taskId } })
+              }
+              if (!layout.split) item(key = "esv:task-utilities") {
+                Column(
+                  Modifier.fillMaxWidth()
+                    .background(v.colors.elevated, RoundedCornerShape(v.cardCorner))
+                    .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
+                    .padding(horizontal = v.spacingSmall, vertical = v.spacingExtraSmall),
+                ) {
+                  taskUtilities()
+                }
               }
             }
             if (layout.split) Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(detailScroll), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
@@ -206,13 +307,45 @@ private fun SaveTaskDetail(record: SaveRecord, runtime: AndroidSaveRuntime, brow
     canOpenBrowserForAuthentication: () -> Boolean) {
     val admission = LocalPrivateInputAdmission.current
     val v = LocalEsvVisuals.current
-    Column(Modifier.fillMaxWidth().background(v.colors.surface, RoundedCornerShape(v.cardCorner)).padding(v.spacingMedium),
+    val failed = record.task.state == TaskState.FAILED
+    val methodBodyRes = when (record.request.method) {
+        TaskMethod.DIRECT -> R.string.save_v2_method_direct_body
+        TaskMethod.STREAM -> R.string.save_v2_method_stream_body
+        TaskMethod.RECORD -> R.string.save_v2_method_record_body
+        else -> null
+    }
+    Column(Modifier.fillMaxWidth()
+        .border(v.borderWidth, v.colors.border.copy(alpha = 0.18f), RoundedCornerShape(v.cardCorner))
+        .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
+        .padding(v.spacingMedium),
         verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-        EsvText("${stringResource(taskMethodTextResource(record.request.method))} · ${stringResource(taskStateTextResource(record))}", style = v.titleTextStyle)
-        EsvText(stringResource(R.string.flow_task_id, record.task.taskId.take(8)), style = v.captionTextStyle, color = v.colors.muted)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+            TaskVisualThumbnail(record.request.method, failed, Modifier.size(width = 76.dp, height = 54.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+                EsvText("${stringResource(taskMethodTextResource(record.request.method))} · ${stringResource(taskStateTextResource(record))}", style = esvSubheadingStyle())
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                    EsvText(stringResource(R.string.flow_task_id, record.task.taskId.take(8)), style = v.captionTextStyle, color = v.colors.muted)
+                    Box(Modifier.background(v.colors.elevated, RoundedCornerShape(v.corner))
+                        .padding(horizontal = v.spacingSmall, vertical = 2.dp)) {
+                        EsvText(stringResource(taskStateTextResource(record)), style = v.captionTextStyle,
+                            color = if (failed) v.colors.error else v.colors.muted)
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().background(v.colors.elevated, RoundedCornerShape(v.corner))
+            .padding(v.spacingSmall),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+            Icon(taskMethodGlyph(record.request.method), contentDescription = null, Modifier.size(v.iconSize), tint = v.colors.accent)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                EsvText(stringResource(taskMethodTextResource(record.request.method)), style = esvCompactBodyStyle().copy(fontWeight = FontWeight.Medium))
+                if (methodBodyRes != null) EsvText(stringResource(methodBodyRes), style = v.captionTextStyle, color = v.colors.muted)
+            }
+        }
         // PPT 13: download -> verify -> add to library, then the repository-reported progress.
         TaskStageList(record)
-        TaskProgressBlock(record)
         if (record.task.state == TaskState.SUCCEEDED) {
             runtime.discoverySaveOutcomes[record.task.taskId]?.let { outcome ->
                 EsvText(stringResource(saveDiscoveryOutcomeResource(outcome.history)), style = v.captionTextStyle, color = v.colors.muted)
@@ -228,17 +361,26 @@ private fun SaveTaskDetail(record: SaveRecord, runtime: AndroidSaveRuntime, brow
             if (evidence != null) EsvText(stringResource(R.string.save_display_verified,
                 saveSizeText(evidence.sizeBytes), saveResolutionText(evidence.width, evidence.height),
                 saveSecondsText(evidence.durationMillis / 1000), saveAudioTracksText(evidence.audioTrackCount)), style = v.captionTextStyle)
-            onPreview?.let { preview -> EsvButton(stringResource(R.string.flow_savetaskscreen_16), onClick = { if (admission()) preview(record) }, enabled = disposition == MediaLifecycle.READY && runtime.currentRecordingId == null && !runtime.draining) }
+            onPreview?.let { preview -> EsvCompactPrimaryButton(stringResource(R.string.flow_savetaskscreen_16), onClick = { if (admission()) preview(record) }, enabled = disposition == MediaLifecycle.READY && runtime.currentRecordingId == null && !runtime.draining) }
             EsvText(stringResource(R.string.flow_savetaskscreen_17), style = v.captionTextStyle, color = v.colors.muted)
         } else if (record.task.state in setOf(TaskState.RUNNING, TaskState.WAITING_USER, TaskState.QUEUED)) {
-            val checkpoint = record.checkpoint
-            val bytes = record.transfer?.bytesOnDisk
-            EsvText(if (bytes != null) {
-                    stringResource(R.string.flow_output_pending, saveSizeText(bytes))
-                }
-                else if (checkpoint != null) stringResource(R.string.flow_transfer_progress, saveSizeText(checkpoint.offset), saveSizeText(checkpoint.totalBytes))
-                else if (record.request.method == TaskMethod.RECORD) stringResource(R.string.flow_record_progress)
-                else stringResource(R.string.flow_progress_unknown), style = v.captionTextStyle)
+            Column(Modifier.fillMaxWidth().background(v.colors.elevated, RoundedCornerShape(v.corner))
+                .padding(v.spacingSmall), verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+                val checkpoint = record.checkpoint
+                val bytes = record.transfer?.bytesOnDisk
+                EsvText(if (bytes != null) {
+                        stringResource(R.string.flow_output_pending, saveSizeText(bytes))
+                    }
+                    else if (checkpoint != null) stringResource(R.string.flow_transfer_progress, saveSizeText(checkpoint.offset), saveSizeText(checkpoint.totalBytes))
+                    else if (record.request.method == TaskMethod.RECORD) stringResource(R.string.flow_record_progress)
+                    else stringResource(R.string.flow_progress_unknown), style = v.captionTextStyle)
+                TaskProgressBlock(record)
+            }
+        } else if (!record.task.state.isTerminal) {
+            Column(Modifier.fillMaxWidth().background(v.colors.elevated, RoundedCornerShape(v.corner))
+                .padding(v.spacingSmall), verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+                TaskProgressBlock(record)
+            }
         }
         record.transfer?.recordingExpectation?.let { recording ->
             EsvText(stringResource(R.string.save_display_recording,
@@ -248,7 +390,7 @@ private fun SaveTaskDetail(record: SaveRecord, runtime: AndroidSaveRuntime, brow
             EsvText(stringResource(recordingStopReasonResource(recording.stopReason)), style = v.captionTextStyle)
         }
         if (record.request.method == TaskMethod.RECORD && !record.task.state.isTerminal) onRecord?.let { open ->
-            EsvButton(stringResource(R.string.flow_savetaskscreen_19), onClick = { if (admission()) open() })
+            EsvCompactPrimaryButton(stringResource(R.string.flow_savetaskscreen_19), onClick = { if (admission()) open() })
         }
         record.error?.let { EsvText(stringResource(saveFailureTextResource(it)), color = v.colors.error, style = v.captionTextStyle) }
         SaveFailureGuidance(record, runtime, onBrowser)
@@ -268,10 +410,10 @@ private fun SaveTaskDetail(record: SaveRecord, runtime: AndroidSaveRuntime, brow
         if (record.task.taskId in runtime.pendingCommands) EsvText(stringResource(R.string.flow_savetaskscreen_20), style = v.captionTextStyle)
         Column(verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
             if (record.task.state == TaskState.WAITING_USER &&
-                (record.request.method != TaskMethod.RECORD || record.transfer != null)) EsvButton(stringResource(if (record.request.method == TaskMethod.RECORD) R.string.flow_reverify else R.string.flow_resume), onClick = { if (admission()) runtime.resume(record.task.taskId, browser) },
-                enabled = !runtime.draining && record.task.taskId !in runtime.pendingCommands)
-            if (!record.task.state.isTerminal) EsvButton(stringResource(R.string.flow_savetaskscreen_21), onClick = { if (admission()) runtime.cancel(record.task.taskId) },
-                enabled = record.task.taskId !in runtime.pendingCommands)
+                (record.request.method != TaskMethod.RECORD || record.transfer != null)) EsvCompactPrimaryButton(stringResource(if (record.request.method == TaskMethod.RECORD) R.string.flow_reverify else R.string.flow_resume), onClick = { if (admission()) runtime.resume(record.task.taskId, browser) },
+                modifier = Modifier.fillMaxWidth(), enabled = !runtime.draining && record.task.taskId !in runtime.pendingCommands)
+            if (!record.task.state.isTerminal) EsvDestructiveButton(stringResource(R.string.flow_savetaskscreen_21), onClick = { if (admission()) runtime.cancel(record.task.taskId) },
+                modifier = Modifier.fillMaxWidth(), enabled = record.task.taskId !in runtime.pendingCommands)
         }
     }
 }
@@ -284,8 +426,13 @@ fun SaveSelectionDialog(runtime: AndroidSaveRuntime, browser: SystemBrowserHost)
         return
     }
     if (runtime.selection == null) return
-    EsvAppDialog(request, { runtime.currentSelectionPresentationIdentity === request }, runtime::dismissSelection) {
-        SaveSelectionPanel(runtime, browser, Modifier.heightIn(max = 680.dp), SaveSelectionPresentation.FLOATING)
+    val v = LocalEsvVisuals.current
+    EsvAppDialog(request, { runtime.currentSelectionPresentationIdentity === request }, runtime::dismissSelection,
+        properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().padding(horizontal = v.spacingSmall, vertical = v.spacingSmall),
+            contentAlignment = Alignment.BottomCenter) {
+            SaveSelectionPanel(runtime, browser, Modifier.heightIn(max = 680.dp), SaveSelectionPresentation.FLOATING)
+        }
     }
 
 }
@@ -307,14 +454,30 @@ fun SaveSelectionPanel(runtime: AndroidSaveRuntime, browser: SystemBrowserHost, 
     val panel = saveSelectionVisuals(v, presentation)
     Column(modifier.fillMaxWidth().background(panel.background, RoundedCornerShape(panel.corner))
         .verticalScroll(rememberScrollState()).padding(panel.padding), verticalArrangement = Arrangement.spacedBy(v.spacingCompact)) {
-        EsvText(stringResource(R.string.flow_savetaskscreen_22), style = v.titleTextStyle)
+        if (presentation == SaveSelectionPresentation.FLOATING) Box(
+            Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.size(width = 36.dp, height = 4.dp).background(v.colors.border.copy(alpha = 0.35f), CircleShape))
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+            EsvText(stringResource(R.string.flow_savetaskscreen_22), style = esvSubheadingStyle(), modifier = Modifier.weight(1f))
+            IconButton(onClick = { if (ownsSelection()) runtime.dismissSelection() },
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+                Icon(com.easysavevideo.app.ui.EsvGlyphs.close,
+                    contentDescription = stringResource(R.string.flow_savetaskscreen_32), tint = v.colors.muted)
+            }
+        }
         // One line by default; the full candidate and access notes stay one tap away.
         var notesOpen by remember(selection) { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             EsvText(stringResource(R.string.save_v2_disclaimer_short), style = v.captionTextStyle, color = v.colors.muted,
                 modifier = Modifier.weight(1f))
-            TextButton(onClick = { notesOpen = !notesOpen }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(if (notesOpen) R.string.save_v2_learn_less else R.string.save_v2_learn_more))
+            TextButton(onClick = { notesOpen = !notesOpen }, modifier = Modifier.heightIn(min = 48.dp),
+                contentPadding = PaddingValues(horizontal = v.spacingSmall)) {
+                Text(stringResource(if (notesOpen) R.string.save_v2_learn_less else R.string.save_v2_learn_more),
+                    style = esvChipStyle(), maxLines = 1)
             }
         }
         if (notesOpen) {
@@ -323,23 +486,40 @@ fun SaveSelectionPanel(runtime: AndroidSaveRuntime, browser: SystemBrowserHost, 
         }
         // PPT 10: one card per detected media; each states its method, Free / Save Pro, and that size is unknown.
         selection.candidates.forEach { candidate ->
-            Column(Modifier.fillMaxWidth().border(v.borderWidth, v.colors.border, RoundedCornerShape(v.cardCorner))
+            Column(Modifier.fillMaxWidth().border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
                 .background(v.colors.surface, RoundedCornerShape(v.cardCorner)).padding(v.spacingSmall),
                 verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                    Icon(if (candidate.method == TaskMethod.STREAM) com.easysavevideo.app.ui.EsvGlyphs.link else com.easysavevideo.app.ui.EsvGlyphs.download,
-                        contentDescription = null, Modifier.size(v.iconSize), tint = v.colors.accent)
-                    EsvText(pageSaveCandidateLabel(candidate.displayIndices), style = v.bodyTextStyle, modifier = Modifier.weight(1f))
-                    SaveTierBadge(candidate.method)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                    Box(Modifier.size(width = 76.dp, height = 46.dp)
+                        .background(v.colors.accent.copy(alpha = 0.12f), RoundedCornerShape(v.corner)),
+                        contentAlignment = Alignment.Center) {
+                        Icon(if (candidate.method == TaskMethod.STREAM) com.easysavevideo.app.ui.EsvGlyphs.link else com.easysavevideo.app.ui.EsvGlyphs.play,
+                            contentDescription = null, Modifier.size(v.iconSize), tint = v.colors.accent)
+                        candidate.durationMillis?.let { durationMs ->
+                            Box(Modifier.align(Alignment.BottomEnd).padding(2.dp)
+                                .background(esvDurationPillBg(), RoundedCornerShape(v.corner))
+                                .padding(horizontal = v.spacingExtraSmall)) {
+                                EsvText(saveDurationText(durationMs * 1000L), style = v.captionTextStyle, color = esvDurationPillFg(), maxLines = 1)
+                            }
+                        }
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                            EsvText(pageSaveCandidateLabel(candidate.displayIndices), style = esvCompactBodyStyle().copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f))
+                            SaveTierBadge(candidate.method)
+                        }
+                        EsvText(stringResource(R.string.save_display_candidate,
+                            URI(candidate.url.value).host ?: stringResource(R.string.final_copy_54),
+                            if (candidate.width != null && candidate.height != null) saveResolutionText(candidate.width, candidate.height)
+                                else stringResource(R.string.final_copy_55),
+                            candidate.durationMillis?.let { saveSecondsText(it / 1000) } ?: stringResource(R.string.final_copy_56)),
+                            style = v.captionTextStyle, color = v.colors.muted)
+                        EsvText(stringResource(R.string.save_v2_size_unknown), style = v.captionTextStyle, color = v.colors.muted)
+                    }
                 }
-                EsvText(stringResource(R.string.save_display_candidate,
-                    URI(candidate.url.value).host ?: stringResource(R.string.final_copy_54),
-                    if (candidate.width != null && candidate.height != null) saveResolutionText(candidate.width, candidate.height)
-                        else stringResource(R.string.final_copy_55),
-                    candidate.durationMillis?.let { saveSecondsText(it / 1000) } ?: stringResource(R.string.final_copy_56)),
-                    style = v.captionTextStyle, color = v.colors.muted)
-                EsvText(stringResource(R.string.save_v2_size_unknown), style = v.captionTextStyle, color = v.colors.muted)
-                EsvButton(when {
+                EsvCompactPrimaryButton(when {
                     candidate.protected -> stringResource(R.string.final_copy_57)
                     !candidate.supported -> stringResource(R.string.final_copy_58)
                     runtime.isSaveMethodDisabled(candidate.method) -> stringResource(R.string.save_runtime_notice_method_disabled)
@@ -349,30 +529,41 @@ fun SaveSelectionPanel(runtime: AndroidSaveRuntime, browser: SystemBrowserHost, 
                     else -> stringResource(R.string.final_copy_61)
                 },
                     onClick = { if (ownsSelection() && selection.isCurrent()) runtime.choose(candidate, browser) },
+                    modifier = Modifier.fillMaxWidth(),
                     enabled = candidate.supported && !candidate.protected && runtime.canStartSave(candidate.method) && ownsSelection() && selection.isCurrent(),
-                    modifier = Modifier.fillMaxWidth())
+                    icon = if (candidate.method == TaskMethod.DIRECT && candidate.supported && !candidate.protected && runtime.canStartSave(candidate.method)) com.easysavevideo.app.ui.EsvGlyphs.download else null)
             }
         }
         // The destination is chosen by the existing picker after a method starts; this row only says so.
-        Row(Modifier.fillMaxWidth().padding(vertical = v.spacingExtraSmall), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.fillMaxWidth()
+            .background(v.colors.surface, RoundedCornerShape(v.corner))
+            .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.corner))
+            .padding(v.spacingSmall), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
             Icon(com.easysavevideo.app.ui.EsvGlyphs.library, contentDescription = null, Modifier.size(v.iconSize), tint = v.colors.muted)
             Column(Modifier.weight(1f)) {
-                EsvText(stringResource(R.string.save_v2_destination_title), style = v.bodyTextStyle)
+                EsvText(stringResource(R.string.save_v2_destination_title), style = esvCompactBodyStyle().copy(fontWeight = FontWeight.Medium))
                 EsvText(stringResource(R.string.save_v2_destination_body), style = v.captionTextStyle, color = v.colors.muted)
             }
         }
-        EsvText(stringResource(R.string.save_v2_methods_title), style = v.sectionTextStyle)
+        EsvText(stringResource(R.string.save_v2_methods_title), style = esvSubheadingStyle())
         listOf(TaskMethod.DIRECT, TaskMethod.STREAM, TaskMethod.RECORD).forEach { method ->
             val available = !runtime.isSaveMethodDisabled(method) && runtime.canSave(method)
-            Row(Modifier.fillMaxWidth().border(v.borderWidth, v.colors.border, RoundedCornerShape(v.corner)).padding(v.spacingSmall),
+            Row(Modifier.fillMaxWidth()
+                .background(v.colors.surface, RoundedCornerShape(v.corner))
+                .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.corner))
+                .padding(horizontal = v.spacingSmall, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                Box(Modifier.size(32.dp).background(v.colors.accent.copy(alpha = 0.12f), RoundedCornerShape(v.corner)),
+                    contentAlignment = Alignment.Center) {
+                    Icon(taskMethodGlyph(method), contentDescription = null, Modifier.size(18.dp), tint = v.colors.accent)
+                }
                 Column(Modifier.weight(1f)) {
                     EsvText(stringResource(when (method) {
                         TaskMethod.DIRECT -> R.string.save_v2_method_direct
                         TaskMethod.STREAM -> R.string.save_v2_method_stream
                         else -> R.string.save_v2_method_record
-                    }), style = v.bodyTextStyle)
+                    }), style = esvCompactBodyStyle().copy(fontWeight = FontWeight.Medium))
                     EsvText(stringResource(when (method) {
                         TaskMethod.DIRECT -> R.string.save_v2_method_direct_body
                         TaskMethod.STREAM -> R.string.save_v2_method_stream_body
@@ -380,6 +571,7 @@ fun SaveSelectionPanel(runtime: AndroidSaveRuntime, browser: SystemBrowserHost, 
                     }), style = v.captionTextStyle, color = v.colors.muted)
                     EsvText(stringResource(when {
                         runtime.isSaveMethodDisabled(method) -> R.string.save_runtime_notice_method_disabled
+                        !runtime.canSave(method) && method == TaskMethod.RECORD -> R.string.save_v2_record_pro_required
                         !runtime.canSave(method) -> R.string.final_copy_59
                         else -> R.string.save_v2_available
                     }), style = v.captionTextStyle, color = if (available) v.colors.accent else v.colors.muted)
@@ -388,9 +580,10 @@ fun SaveSelectionPanel(runtime: AndroidSaveRuntime, browser: SystemBrowserHost, 
             }
             // ③ is never started from here: it opens the existing recording flow (user confirmation, then system grant).
             if (method == TaskMethod.RECORD && onRecord != null) TextButton(onClick = { if (ownsSelection()) { runtime.dismissSelection(); onRecord() } },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.save_v2_open_record)) }
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.save_v2_open_record), style = esvChipStyle(), maxLines = 1) }
         }
-        EsvButton(stringResource(R.string.flow_savetaskscreen_32), onClick = { if (ownsSelection()) runtime.dismissSelection() })
+        EsvSecondaryButton(stringResource(R.string.flow_savetaskscreen_32), onClick = { if (ownsSelection()) runtime.dismissSelection() },
+            modifier = Modifier.fillMaxWidth())
     }
 }
 
@@ -410,13 +603,24 @@ internal fun SaveTierBadge(method: TaskMethod) {
 private fun HlsSelectionDialog(runtime: AndroidSaveRuntime, request: Any) {
     val v = LocalEsvVisuals.current
     val prepared = runtime.hlsPreparation
-    EsvAppDialog(request, { runtime.currentSelectionPresentationIdentity === request }, runtime::dismissSelection) {
+    EsvAppDialog(request, { runtime.currentSelectionPresentationIdentity === request }, runtime::dismissSelection,
+        properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().padding(horizontal = v.spacingSmall, vertical = v.spacingSmall),
+            contentAlignment = Alignment.BottomCenter) {
         val admission = LocalPrivateInputAdmission.current
         fun ownsPreparation() = admission() && runtime.currentSelectionPresentationIdentity === request &&
             runtime.hlsPreparation === prepared
         Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).background(v.colors.elevated, RoundedCornerShape(v.sheetCorner))
             .verticalScroll(rememberScrollState()).padding(v.spacingLarge), verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
-            EsvText(stringResource(R.string.flow_savetaskscreen_26), style = v.titleTextStyle)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                EsvText(stringResource(R.string.flow_savetaskscreen_26), style = esvSubheadingStyle(), modifier = Modifier.weight(1f))
+                IconButton(onClick = { if (ownsPreparation()) runtime.dismissSelection() },
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+                    Icon(com.easysavevideo.app.ui.EsvGlyphs.close,
+                        contentDescription = stringResource(R.string.flow_savetaskscreen_32), tint = v.colors.muted)
+                }
+            }
             EsvText(stringResource(R.string.flow_savetaskscreen_27), style = v.captionTextStyle)
             if (prepared == null) EsvText(stringResource(R.string.flow_savetaskscreen_28))
             else {
@@ -436,7 +640,45 @@ private fun HlsSelectionDialog(runtime: AndroidSaveRuntime, request: Any) {
                         enabled = ownsPreparation() && runtime.canStartSave(TaskMethod.STREAM))
                 }
             }
-            EsvButton(stringResource(R.string.flow_savetaskscreen_32), onClick = { if (ownsPreparation()) runtime.dismissSelection() })
+            EsvSecondaryButton(stringResource(R.string.flow_savetaskscreen_32), onClick = { if (ownsPreparation()) runtime.dismissSelection() },
+                modifier = Modifier.fillMaxWidth())
+        }
+        }
+    }
+}
+
+/** Capsule-style tab item aligned with EsvSegmentedTabs while preserving per-tab click contracts. */
+@Composable
+private fun TaskSegmentTab(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val v = LocalEsvVisuals.current
+    val innerShape = RoundedCornerShape(v.sheetCorner)
+    val bgModifier = if (selected) Modifier.background(v.colors.accent, innerShape) else Modifier
+    Box(
+        modifier = modifier
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp, horizontal = 2.dp)
+                .heightIn(min = 36.dp)
+                .clip(innerShape)
+                .then(bgModifier)
+                .padding(horizontal = v.spacingSmall, vertical = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = esvChipStyle().copy(
+                    color = if (selected) v.colors.onAccent else v.colors.text,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

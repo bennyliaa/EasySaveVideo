@@ -2,21 +2,26 @@ package com.easysavevideo.app.recording
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import com.easysavevideo.app.R
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.easysavevideo.app.theme.*
 import com.easysavevideo.app.recording.ui.*
+import com.easysavevideo.app.ui.EsvGlyphs
 import com.easysavevideo.recording.*
 import java.util.Locale
 
@@ -88,16 +93,37 @@ fun RecordingScreen(
     EsvBackdrop(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(v.spacingMedium), verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
-                EsvText(stringResource(R.string.advanced_copy_11), style = v.titleTextStyle)
-                TextButton(onClick = ::leave, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(com.easysavevideo.app.ui.EsvGlyphs.chevronStart, contentDescription = null, Modifier.size(v.iconSize))
-                    Text(stringResource(R.string.advanced_copy_12))
+                .padding(horizontal = v.spacingCompact, vertical = v.spacingSmall), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+                ) {
+                    IconButton(onClick = ::leave, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+                        Icon(EsvGlyphs.chevronStart, contentDescription = stringResource(R.string.advanced_copy_12),
+                            Modifier.size(v.iconSize), tint = v.colors.text)
+                    }
+                    Box(
+                        Modifier.size(36.dp).background(v.colors.accent.copy(alpha = 0.14f), RoundedCornerShape(v.corner)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(EsvGlyphs.record, contentDescription = null, Modifier.size(18.dp), tint = v.colors.accent)
+                    }
+                    Column(Modifier.weight(1f).padding(start = 2.dp)) {
+                        EsvText(stringResource(R.string.advanced_copy_11), style = esvSubheadingStyle(), maxLines = 1)
+                        EsvText(stringResource(R.string.advanced_copy_13), style = v.captionTextStyle, color = v.colors.muted, maxLines = 1)
+                    }
+                    com.easysavevideo.app.ui.DiscoverySettingsButton()
                 }
-                Column(Modifier.fillMaxWidth().background(v.colors.surface, RoundedCornerShape(v.corner))
-                    .padding(v.spacingMedium), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                    EsvText(stringResource(R.string.advanced_copy_13), style = v.sectionTextStyle)
-                    if (showingAdvanced) EsvText(stringResource(R.string.final_copy_65))
+                if (detailsOpen) Column(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(v.cardCorner))
+                        .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
+                        .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
+                        .padding(v.spacingCompact),
+                    verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+                ) {
+                    if (showingAdvanced) EsvText(stringResource(R.string.final_copy_65), style = v.captionTextStyle)
                     EsvText(if (showingAdvanced) stringResource(R.string.final_copy_66)
                         else stringResource(R.string.private_record_disclosure, stringResource(R.string.ui_app_name)), style = v.captionTextStyle, color = v.colors.muted)
                     if (!showingAdvanced && android.os.Build.VERSION.SDK_INT <= 32)
@@ -107,11 +133,6 @@ fun RecordingScreen(
                         EsvText(if (previewMode) stringResource(R.string.rec7_preview_scope) else stringResource(R.string.final_copy_69), style = v.captionTextStyle)
                         EsvText(stringResource(R.string.final_copy_70), style = v.captionTextStyle, color = v.colors.muted)
                     }
-                // PPT 15: scope and audio facts first; the long limits stay one tap away.
-                    TextButton(onClick = { detailsOpen = !detailsOpen }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(stringResource(if (detailsOpen) R.string.rec_v4_details_hide else R.string.rec_v4_details_show))
-                    }
-                    if (detailsOpen) {
                     EsvText(stringResource(R.string.final_copy_71), style = v.captionTextStyle, color = v.colors.muted)
                     EsvText(stringResource(R.string.final_copy_72), style = v.captionTextStyle, color = v.colors.muted)
                     EsvText(stringResource(R.string.final_copy_73), style = v.captionTextStyle, color = v.colors.muted)
@@ -119,50 +140,121 @@ fun RecordingScreen(
                         else stringResource(R.string.private_record_limits), style = v.captionTextStyle, color = v.colors.muted)
                     if (!showingAdvanced) EsvText(stringResource(R.string.private_record_verification_help), style = v.captionTextStyle, color = v.colors.muted)
                     if (showingAdvanced) EsvText(stringResource(R.string.final_copy_74), style = v.captionTextStyle, color = v.colors.muted)
-                    }
                 }
                 if (!active && !consent.requestInFlight && !showOutcomeFirst) {
-                    if (regionSetup != null) {
-                        EsvText(stringResource(R.string.advanced_copy_14), style = v.sectionTextStyle)
-                        // PPT 15: modes as selectable chips (selection state is announced by the chip).
-                        RecordingChipRow {
-                            RecordingModeChip(stringResource(R.string.final_copy_76), !advancedMode) { selectMode(RecordingSelectionMode.BASIC) }
-                            RecordingModeChip(stringResource(R.string.final_copy_77), mode == RecordingSelectionMode.PROPORTIONAL) { selectMode(RecordingSelectionMode.PROPORTIONAL) }
-                            if (onStartAuthorizedPreview != null)
-                                RecordingModeChip(stringResource(R.string.final_copy_78), previewMode) { selectMode(RecordingSelectionMode.AUTHORIZED_FRAME) }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            EsvText(stringResource(R.string.advanced_copy_14), style = esvSubheadingStyle(), modifier = Modifier.weight(1f))
+                            // PPT 15: scope and audio facts first; the long limits stay one tap away.
+                            TextButton(
+                                onClick = { detailsOpen = !detailsOpen },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(horizontal = v.spacingExtraSmall, vertical = 0.dp),
+                            ) {
+                                Text(
+                                    stringResource(if (detailsOpen) R.string.rec_v4_details_hide else R.string.rec_v4_details_show),
+                                    style = esvChipStyle(),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
-                        if (advancedMode) {
-                            EsvText(stringResource(R.string.final_copy_79), style = v.captionTextStyle, color = v.colors.muted)
-                            regionSetup.unavailableReason?.let { EsvText(it, style = v.captionTextStyle, color = v.colors.error) }
-                            if (previewMode) {
-                                EsvText(stringResource(R.string.rec7_preview_scope), style = v.captionTextStyle)
-                                EsvText(stringResource(R.string.final_copy_80), style = v.captionTextStyle)
-                            } else {
-                                EsvButton(if (selectionCurrent) stringResource(R.string.final_copy_81) else stringResource(R.string.final_copy_82), { editingSetup = regionSetup },
-                                    enabled = regionSetup.geometry != null && regionSetup.scopeEvidence != null, modifier = Modifier.fillMaxWidth())
-                                selectedRecipe?.let { selected ->
-                                    EsvText(com.easysavevideo.app.recording.ui.localizedRecordingRegionSummary(selected.bounds), style = v.captionTextStyle)
-                                    EsvText(com.easysavevideo.app.recording.ui.localizedRecordingEffectiveCropSummary(selected), style = v.captionTextStyle)
-                                    if (!selectionCurrent) EsvText(stringResource(R.string.final_copy_83), color = v.colors.error, style = v.captionTextStyle)
-                                } ?: EsvText(stringResource(R.string.final_copy_84), style = v.captionTextStyle, color = v.colors.muted)
+                        if (regionSetup != null) {
+                            // PPT 15: modes as one horizontal pill bar at normal scales, wrapping cleanly at large text.
+                            RecordingChipRow { itemModifier, singleRow ->
+                                RecordingModeChip(stringResource(R.string.final_copy_76), !advancedMode, itemModifier, !singleRow) { selectMode(RecordingSelectionMode.BASIC) }
+                                RecordingModeChip(stringResource(R.string.final_copy_77), mode == RecordingSelectionMode.PROPORTIONAL, itemModifier, !singleRow) { selectMode(RecordingSelectionMode.PROPORTIONAL) }
+                                if (onStartAuthorizedPreview != null)
+                                    RecordingModeChip(stringResource(R.string.final_copy_78), previewMode, itemModifier, !singleRow) { selectMode(RecordingSelectionMode.AUTHORIZED_FRAME) }
+                            }
+                            if (advancedMode) {
+                                Column(
+                                    Modifier.fillMaxWidth()
+                                        .padding(top = v.spacingExtraSmall)
+                                        .clip(RoundedCornerShape(v.cardCorner))
+                                        .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
+                                        .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
+                                        .padding(v.spacingCompact),
+                                    verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+                                ) {
+                                    EsvText(stringResource(R.string.final_copy_79), style = v.captionTextStyle, color = v.colors.muted)
+                                    regionSetup.unavailableReason?.let { EsvText(it, style = v.captionTextStyle, color = v.colors.error) }
+                                    if (previewMode) {
+                                        EsvText(stringResource(R.string.rec7_preview_scope), style = v.captionTextStyle)
+                                        EsvText(stringResource(R.string.final_copy_80), style = v.captionTextStyle)
+                                    } else {
+                                        EsvCompactPrimaryButton(if (selectionCurrent) stringResource(R.string.final_copy_81) else stringResource(R.string.final_copy_82), { editingSetup = regionSetup },
+                                            enabled = regionSetup.geometry != null && regionSetup.scopeEvidence != null, modifier = Modifier.fillMaxWidth())
+                                        selectedRecipe?.let { selected ->
+                                            EsvText(com.easysavevideo.app.recording.ui.localizedRecordingRegionSummary(selected.bounds), style = v.captionTextStyle)
+                                            EsvText(com.easysavevideo.app.recording.ui.localizedRecordingEffectiveCropSummary(selected), style = v.captionTextStyle)
+                                            if (!selectionCurrent) EsvText(stringResource(R.string.final_copy_83), color = v.colors.error, style = v.captionTextStyle)
+                                        } ?: EsvText(stringResource(R.string.final_copy_84), style = v.captionTextStyle, color = v.colors.muted)
+                                    }
+                                }
                             }
                         }
                     }
-                    EsvText(stringResource(R.string.advanced_copy_15), style = v.sectionTextStyle)
-                    com.easysavevideo.app.ui.DiscoveryRadioGroup {
-                        com.easysavevideo.app.ui.DiscoveryRadioRow(stringResource(R.string.final_copy_86), audioChoice == RecordingAudioChoice.INTERNAL, true) {
-                            onCreationSelectionChanged(); audioChoice = RecordingAudioChoice.INTERNAL }
-                        com.easysavevideo.app.ui.DiscoveryRadioRow(stringResource(R.string.final_copy_88), audioChoice == RecordingAudioChoice.NONE, true) {
-                            onCreationSelectionChanged(); audioChoice = RecordingAudioChoice.NONE }
+                    val scopeSummary = if (showingAdvanced) {
+                        stringResource(if (previewMode) R.string.rec7_preview_scope else R.string.final_copy_69)
+                    } else {
+                        stringResource(R.string.private_record_disclosure, stringResource(R.string.ui_app_name))
+                            .substringBefore('；')
+                            .substringBefore(". ")
                     }
-                    EsvText(stringResource(R.string.rec_v4_mic, stringResource(R.string.ui_app_name)), style = v.captionTextStyle, color = v.colors.muted)
-                    // PPT 15: explain the Android consent dialog in the app before the start button raises it.
-                    if (!previewMode) RecordingConsentExplanation()
-                    if (!(if (advancedMode) regionSetup?.canStart == true else canStart)) EsvText(stringResource(R.string.advanced_copy_16), style = v.captionTextStyle, color = v.colors.muted)
+                    RecordingScopePreviewCard(scopeSummary, advancedMode = advancedMode, previewMode = previewMode)
+                    Column(verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+                        EsvText(stringResource(R.string.advanced_copy_15), style = esvSubheadingStyle())
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(v.cardCorner))
+                                .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
+                                .border(v.borderWidth, v.colors.border.copy(alpha = 0.18f), RoundedCornerShape(v.cardCorner))
+                                .padding(horizontal = v.spacingCompact, vertical = 2.dp),
+                        ) {
+                            com.easysavevideo.app.ui.DiscoveryRadioGroup {
+                                com.easysavevideo.app.ui.DiscoveryRadioRow(stringResource(R.string.final_copy_86), audioChoice == RecordingAudioChoice.INTERNAL, true) {
+                                    onCreationSelectionChanged(); audioChoice = RecordingAudioChoice.INTERNAL }
+                                Box(Modifier.fillMaxWidth().height(v.borderWidth).background(v.colors.border.copy(alpha = 0.16f)))
+                                com.easysavevideo.app.ui.DiscoveryRadioRow(stringResource(R.string.final_copy_88), audioChoice == RecordingAudioChoice.NONE, true) {
+                                    onCreationSelectionChanged(); audioChoice = RecordingAudioChoice.NONE }
+                            }
+                            Box(Modifier.fillMaxWidth().height(v.borderWidth).background(v.colors.border.copy(alpha = 0.16f)))
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = v.spacingExtraSmall),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
+                            ) {
+                                Icon(EsvGlyphs.info, contentDescription = null, Modifier.size(16.dp), tint = v.colors.muted)
+                                EsvText(stringResource(R.string.rec_v4_mic, stringResource(R.string.ui_app_name)),
+                                    style = v.captionTextStyle, color = v.colors.muted, modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
                     // Explicit call: a bound local-function reference was memoized across recompositions and kept
                     // the first composition's startAllowed (false until a region is confirmed), so advanced start did nothing.
-                    if (!consent.audioPermissionDenied) EsvButton(if (previewMode) stringResource(R.string.final_copy_89) else stringResource(R.string.final_copy_90), onClick = { audioChoice?.let { begin(it) } },
-                        enabled = startAllowed && audioChoice != null, modifier = Modifier.fillMaxWidth())
+                    if (!consent.audioPermissionDenied) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            EsvSecondaryButton(
+                                stringResource(R.string.advanced_copy_19),
+                                onClick = ::leave,
+                            )
+                            EsvCompactPrimaryButton(
+                                if (previewMode) stringResource(R.string.final_copy_89) else stringResource(R.string.final_copy_90),
+                                onClick = { audioChoice?.let { begin(it) } },
+                                enabled = startAllowed && audioChoice != null,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 2,
+                            )
+                        }
+                    }
+                    // PPT 15: explain the Android consent dialog in the app alongside the start control.
+                    if (!previewMode) RecordingConsentExplanation()
+                    if (!(if (advancedMode) regionSetup?.canStart == true else canStart)) EsvText(stringResource(R.string.advanced_copy_16), style = v.captionTextStyle, color = v.colors.muted)
                     // V6: say exactly why the start control is disabled, next to it. Retained segment groups
                     // never block a new recording (device-checked), so they are not listed as a reason.
                     if (!consent.audioPermissionDenied) recordingStartBlockers(advancedMode, previewMode,
@@ -171,14 +263,32 @@ fun RecordingScreen(
                     }
                 }
                 if (consent.requestInFlight) {
-                    EsvText(if (consent.waitingForAudio) stringResource(R.string.final_copy_91) else stringResource(R.string.final_copy_92))
-                    EsvButton(stringResource(R.string.advanced_copy_17), onClick = consent::cancel)
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(v.cardCorner))
+                            .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
+                            .border(v.borderWidth, esvCardBorderColor(true), RoundedCornerShape(v.cardCorner))
+                            .padding(v.spacingMedium),
+                        verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
+                    ) {
+                        EsvText(if (consent.waitingForAudio) stringResource(R.string.final_copy_91) else stringResource(R.string.final_copy_92))
+                        EsvSecondaryButton(stringResource(R.string.advanced_copy_17), onClick = consent::cancel, modifier = Modifier.fillMaxWidth())
+                    }
                 }
                 if (consent.audioPermissionDenied) {
-                    EsvText(stringResource(R.string.advanced_copy_18), color = v.colors.error)
-                    EsvButton(stringResource(R.string.rec7_switch_silent, stringResource(com.easysavevideo.app.recording.ui.recordingSelectionModeResource(mode))), onClick = { onCreationSelectionChanged(); audioChoice = RecordingAudioChoice.NONE; begin(RecordingAudioChoice.NONE) },
-                        enabled = startAllowed && !consent.requestInFlight)
-                    EsvButton(stringResource(R.string.advanced_copy_19), onClick = consent::cancel)
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(v.cardCorner))
+                            .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
+                            .border(v.borderWidth, v.colors.error.copy(alpha = 0.45f), RoundedCornerShape(v.cardCorner))
+                            .padding(v.spacingMedium),
+                        verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
+                    ) {
+                        EsvText(stringResource(R.string.advanced_copy_18), color = v.colors.error)
+                        EsvButton(stringResource(R.string.rec7_switch_silent, stringResource(com.easysavevideo.app.recording.ui.recordingSelectionModeResource(mode))), onClick = { onCreationSelectionChanged(); audioChoice = RecordingAudioChoice.NONE; begin(RecordingAudioChoice.NONE) },
+                            enabled = startAllowed && !consent.requestInFlight, modifier = Modifier.fillMaxWidth())
+                        EsvSecondaryButton(stringResource(R.string.advanced_copy_19), onClick = consent::cancel, modifier = Modifier.fillMaxWidth())
+                    }
                 }
                 consent.notice?.let { EsvDiagnosticNotice(stringResource(it)) }
                 notice?.let { EsvDiagnosticNotice(it) }
@@ -187,10 +297,16 @@ fun RecordingScreen(
                         onRetrySegments, onDiscardSegments, onOpenVerifiedEditor, retainedSessionCount, onNextSegments)
                 }
                 if (segments == null) snapshot?.let { current ->
-                    Column(Modifier.fillMaxWidth().background(v.colors.surface, RoundedCornerShape(v.corner))
-                        .padding(v.spacingMedium), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(v.cardCorner))
+                            .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
+                            .border(v.borderWidth, esvCardBorderColor(active), RoundedCornerShape(v.cardCorner))
+                            .padding(v.spacingCompact),
+                        verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
+                    ) {
                         val outcomeTitle = recordingSessionOutcomeTitle(current.state, sessionTaskState)
-                        EsvText(stringResource(outcomeTitle ?: recordingStateResource(current.state)), style = v.titleTextStyle)
+                        EsvText(stringResource(outcomeTitle ?: recordingStateResource(current.state)), style = esvSubheadingStyle())
                         // PPT 16: the effective time from the live session, not a timer.
                         RecordingEffectiveDuration(effectiveDurationUs)
                         EsvText(stringResource(R.string.advanced_copy_20), style = v.captionTextStyle)
@@ -209,15 +325,16 @@ fun RecordingScreen(
                         }
                         current.stopReason?.let { EsvText(stringResource(recordingStopReasonResource(it)), style = v.captionTextStyle) }
                         current.error?.let { EsvText(stringResource(recordingErrorResource(it)), style = v.captionTextStyle, color = v.colors.error) }
-                        if (current.state == RecordingState.RECORDING) EsvButton(stringResource(R.string.advanced_copy_21), onClick = onPause, enabled = canPauseResume)
+                        if (current.state == RecordingState.RECORDING) EsvCompactPrimaryButton(stringResource(R.string.advanced_copy_21), onClick = onPause, enabled = canPauseResume, modifier = Modifier.fillMaxWidth())
                         if (current.state == RecordingState.PAUSED) {
-                            if (current.effectiveResumeCount >= 32) EsvButton(stringResource(R.string.advanced_copy_22), onClick = onStopAndSave)
-                            else EsvButton(stringResource(R.string.advanced_copy_23), onClick = onResume, enabled = canPauseResume)
+                            if (current.effectiveResumeCount >= 32) EsvCompactPrimaryButton(stringResource(R.string.advanced_copy_22), onClick = onStopAndSave, modifier = Modifier.fillMaxWidth())
+                            else EsvCompactPrimaryButton(stringResource(R.string.advanced_copy_23), onClick = onResume, enabled = canPauseResume, modifier = Modifier.fillMaxWidth())
                         }
                         if (current.state in setOf(RecordingState.RECORDING, RecordingState.PAUSED) && !canPauseResume)
                             EsvText(stringResource(R.string.final_copy_95), style = v.captionTextStyle, color = v.colors.muted)
-                        if (recordingCanStop(current.state)) EsvButton(stringResource(R.string.advanced_copy_24), onClick = onStopAndSave, modifier = Modifier.fillMaxWidth())
-                        if (active && current.state != RecordingState.CANCELLING) EsvButton(stringResource(R.string.advanced_copy_25), onClick = onDiscard, modifier = Modifier.fillMaxWidth())
+                        if (recordingCanStop(current.state) && !(current.state == RecordingState.PAUSED && current.effectiveResumeCount >= 32))
+                            EsvCompactPrimaryButton(stringResource(R.string.advanced_copy_24), onClick = onStopAndSave, modifier = Modifier.fillMaxWidth())
+                        if (active && current.state != RecordingState.CANCELLING) EsvDestructiveButton(stringResource(R.string.advanced_copy_25), onClick = onDiscard, modifier = Modifier.fillMaxWidth())
                         if (current.state == RecordingState.CAPTURE_FINISHED) EsvText(stringResource(
                             recordingSessionOutcomeCaption(sessionTaskState) ?: R.string.advanced_copy_26), style = v.captionTextStyle)
                     }

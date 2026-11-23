@@ -1,5 +1,7 @@
 package com.easysavevideo.app.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
@@ -10,7 +12,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -20,13 +25,21 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.easysavevideo.app.R
 import com.easysavevideo.app.theme.*
@@ -58,9 +71,9 @@ internal fun discoveryPageWindow(current: Int, materialized: Int, slots: Int = 5
 @Composable
 internal fun DiscoveryBrandHeader(modifier: Modifier = Modifier) {
     val v = LocalEsvVisuals.current
-    Row(modifier.fillMaxWidth().padding(vertical = v.spacingSmall), horizontalArrangement = Arrangement.Center,
+    Row(modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically) {
-        EsvBrandMark(v.iconSize * 2)
+        EsvBrandMark(v.iconSize * 1.75f)
         Spacer(Modifier.width(v.spacingSmall))
         Column {
             val name = stringResource(R.string.ui_app_name)
@@ -77,20 +90,124 @@ internal fun DiscoveryGlyph(icon: ImageVector, modifier: Modifier = Modifier, ti
     Icon(icon, contentDescription = null, modifier.size(LocalEsvVisuals.current.iconSize), tint = tint)
 }
 
+/** Scenic coastal wave and lighthouse hero banner on the new-tab page (PPT 6), drawn with SkinKit colors only. */
+@Composable
+internal fun DiscoveryHeroBanner(modifier: Modifier = Modifier) {
+    val v = LocalEsvVisuals.current
+    val shape = RoundedCornerShape(v.cardCorner)
+    val skyBrush = Brush.verticalGradient(listOf(v.colors.surface, v.colors.accent.copy(alpha = 0.14f)))
+    val waveOne = v.colors.accent.copy(alpha = 0.06f)
+    val waveTwo = v.colors.accent.copy(alpha = 0.09f)
+    val waveThree = v.colors.accent.copy(alpha = 0.12f)
+    val waveFour = v.colors.accent.copy(alpha = 0.14f)
+    val crestStroke = v.colors.surface.copy(alpha = 0.45f)
+    val headlandColor = v.colors.border.copy(alpha = 0.22f)
+    val towerColor = v.colors.border.copy(alpha = 0.36f)
+    val beaconOuter = v.colors.accent.copy(alpha = 0.12f)
+    val beaconCore = v.colors.accent.copy(alpha = 0.28f)
+    Box(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = 98.dp)
+            .clip(shape)
+            .background(skyBrush, shape)
+            .border(v.borderWidth, esvCardBorderColor(), shape),
+    ) {
+        Canvas(Modifier.matchParentSize()) {
+            val w = size.width
+            val h = size.height
+            // Distant coastal headland and lighthouse silhouette on the right half so left slogan breathes.
+            val headland = Path().apply {
+                moveTo(w * 0.54f, h)
+                cubicTo(w * 0.62f, h * 0.64f, w * 0.76f, h * 0.52f, w * 0.90f, h * 0.58f)
+                lineTo(w, h * 0.61f)
+                lineTo(w, h)
+                close()
+            }
+            drawPath(headland, color = headlandColor)
+
+            val towerCenterX = w * 0.80f
+            val towerBaseY = h * 0.57f
+            val towerTopY = h * 0.27f
+            val lanternTopY = h * 0.20f
+            drawCircle(
+                color = beaconOuter,
+                radius = h * 0.16f,
+                center = Offset(towerCenterX, lanternTopY + h * 0.03f),
+            )
+            drawCircle(
+                color = beaconCore,
+                radius = h * 0.06f,
+                center = Offset(towerCenterX, lanternTopY + h * 0.03f),
+            )
+            val lighthouse = Path().apply {
+                moveTo(towerCenterX - w * 0.022f, towerBaseY)
+                lineTo(towerCenterX - w * 0.013f, towerTopY)
+                lineTo(towerCenterX + w * 0.013f, towerTopY)
+                lineTo(towerCenterX + w * 0.022f, towerBaseY)
+                close()
+                // Lantern cap
+                moveTo(towerCenterX - w * 0.016f, towerTopY)
+                lineTo(towerCenterX, lanternTopY)
+                lineTo(towerCenterX + w * 0.016f, towerTopY)
+                close()
+            }
+            drawPath(lighthouse, color = towerColor)
+
+            fun drawWave(startY: Float, cp1X: Float, cp1Y: Float, cp2X: Float, cp2Y: Float, endY: Float, color: androidx.compose.ui.graphics.Color, crest: Boolean = false) {
+                val fill = Path().apply {
+                    moveTo(0f, startY)
+                    cubicTo(cp1X, cp1Y, cp2X, cp2Y, w, endY)
+                    lineTo(w, h)
+                    lineTo(0f, h)
+                    close()
+                }
+                drawPath(fill, color = color)
+                if (crest) {
+                    val line = Path().apply {
+                        moveTo(0f, startY)
+                        cubicTo(cp1X, cp1Y, cp2X, cp2Y, w, endY)
+                    }
+                    drawPath(line, color = crestStroke, style = Stroke(width = 1.5.dp.toPx()))
+                }
+            }
+
+            drawWave(h * 0.58f, w * 0.26f, h * 0.44f, w * 0.56f, h * 0.70f, h * 0.48f, waveOne)
+            drawWave(h * 0.68f, w * 0.30f, h * 0.78f, w * 0.64f, h * 0.50f, h * 0.60f, waveTwo, crest = true)
+            drawWave(h * 0.78f, w * 0.34f, h * 0.66f, w * 0.68f, h * 0.86f, h * 0.70f, waveThree, crest = true)
+            drawWave(h * 0.88f, w * 0.28f, h * 0.94f, w * 0.72f, h * 0.76f, h * 0.82f, waveFour)
+        }
+        EsvText(
+            stringResource(R.string.discovery_visual_hero_slogan),
+            style = v.sectionTextStyle,
+            color = v.colors.text,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxWidth(0.62f)
+                .padding(start = v.spacingMedium, top = v.spacingSmall, bottom = v.spacingSmall, end = v.spacingSmall),
+        )
+    }
+}
+
 /** History, bookmarks and Incognito open existing browser surfaces; nothing is pre-authorized here. */
 @Composable
 internal fun DiscoveryQuickEntries(enabled: Boolean, onHistory: () -> Unit, onBookmarks: () -> Unit, onIncognito: () -> Unit) {
     val v = LocalEsvVisuals.current
+    val shape = RoundedCornerShape(v.cardCorner)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
         listOf(Triple(EsvGlyphs.history, R.string.ui_history, onHistory), Triple(EsvGlyphs.bookmark, R.string.ui_bookmarks, onBookmarks),
             Triple(EsvGlyphs.incognito, R.string.ui_incognito, onIncognito)).forEach { (icon, label, action) ->
-            Column(Modifier.weight(1f).heightIn(min = 72.dp)
-                .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
-                .border(v.borderWidth, v.colors.border, RoundedCornerShape(v.cardCorner))
+            Column(Modifier.weight(1f).heightIn(min = 60.dp)
+                .clip(shape)
+                .background(v.colors.surface, shape)
+                .border(v.borderWidth, esvCardBorderColor(), shape)
                 .clickable(enabled = enabled, role = Role.Button, onClick = action)
-                .padding(v.spacingSmall), horizontalAlignment = Alignment.CenterHorizontally,
+                .padding(horizontal = v.spacingSmall, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall, Alignment.CenterVertically)) {
-                DiscoveryGlyph(icon, tint = v.colors.text)
+                Box(Modifier.size(34.dp).background(v.colors.accent.copy(alpha = 0.12f), CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    DiscoveryGlyph(icon, tint = v.colors.accent)
+                }
                 EsvText(stringResource(label), style = v.captionTextStyle)
             }
         }
@@ -101,34 +218,60 @@ internal fun DiscoveryQuickEntries(enabled: Boolean, onHistory: () -> Unit, onBo
 @Composable
 internal fun DiscoveryRecentSearches(queries: List<String>, enabled: Boolean, onPick: (String) -> Unit, onClear: () -> Unit) {
     val v = LocalEsvVisuals.current
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+    val cardShape = RoundedCornerShape(v.cardCorner)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            EsvText(stringResource(R.string.discovery_visual_recent_title), style = v.sectionTextStyle, modifier = Modifier.weight(1f))
+            EsvText(stringResource(R.string.discovery_visual_recent_title), style = esvSubheadingStyle(), modifier = Modifier.weight(1f))
             if (queries.isNotEmpty()) TextButton(onClick = onClear, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
-                Icon(EsvGlyphs.clear, contentDescription = null, Modifier.size(v.iconSize), tint = v.colors.accent)
-                Text(stringResource(R.string.discovery_visual_recent_clear), modifier = Modifier.padding(start = v.spacingExtraSmall))
+                Icon(EsvGlyphs.clear, contentDescription = null, Modifier.size(18.dp), tint = v.colors.accent)
+                Text(stringResource(R.string.discovery_visual_recent_clear), style = esvChipStyle(), modifier = Modifier.padding(start = v.spacingExtraSmall))
             }
         }
-        if (queries.isEmpty()) EsvText(stringResource(R.string.discovery_visual_recent_empty), style = v.captionTextStyle, color = v.colors.muted)
-        queries.forEach { query ->
-            val label = stringResource(R.string.discovery_visual_recent_pick, query)
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = enabled, onClickLabel = label, role = Role.Button) { onPick(query) }
-                .padding(horizontal = v.spacingSmall), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                DiscoveryGlyph(EsvGlyphs.search)
-                EsvText(query, modifier = Modifier.weight(1f), maxLines = 1)
-                DiscoveryGlyph(EsvGlyphs.chevron)
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(cardShape)
+                .background(v.colors.surface, cardShape)
+                .border(v.borderWidth, esvCardBorderColor(), cardShape)
+                .padding(vertical = 2.dp),
+        ) {
+            if (queries.isEmpty()) {
+                EsvText(
+                    stringResource(R.string.discovery_visual_recent_empty),
+                    style = v.captionTextStyle,
+                    color = v.colors.muted,
+                    modifier = Modifier.padding(horizontal = v.spacingCompact, vertical = v.spacingSmall),
+                )
+            }
+            queries.forEachIndexed { index, query ->
+                if (index > 0) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = v.spacingSmall),
+                        color = v.colors.border.copy(alpha = 0.16f),
+                    )
+                }
+                val label = stringResource(R.string.discovery_visual_recent_pick, query)
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = enabled, onClickLabel = label, role = Role.Button) { onPick(query) }
+                    .padding(horizontal = v.spacingMedium), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                    DiscoveryGlyph(EsvGlyphs.search)
+                    EsvText(query, modifier = Modifier.weight(1f), maxLines = 1)
+                    DiscoveryGlyph(EsvGlyphs.chevron)
+                }
             }
         }
     }
 }
 
-/** Duration chip over the thumbnail's end-bottom corner; colours are snapshot roles only. */
+/** Duration chip over the thumbnail's end-bottom corner; colors follow [esvDurationPillBg] / [esvDurationPillFg]. */
 @Composable
 internal fun DiscoveryDurationBadge(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val v = LocalEsvVisuals.current
-    Box(modifier.padding(v.spacingExtraSmall).background(v.colors.bg.copy(alpha = .86f), RoundedCornerShape(v.corner))
-        .padding(horizontal = v.spacingExtraSmall)) {
+    Box(
+        modifier
+            .padding(v.spacingExtraSmall)
+            .background(esvDurationPillBg(), RoundedCornerShape(v.corner))
+            .padding(horizontal = v.spacingExtraSmall, vertical = 2.dp),
+    ) {
         content()
     }
 }
@@ -139,7 +282,7 @@ internal fun DiscoveryPagerRow(pageIndex: Int, materializedPages: Int, enabled: 
     previous: @Composable () -> Unit, next: @Composable () -> Unit, slots: Int = 5, onPage: (Int) -> Unit) {
     val v = LocalEsvVisuals.current
     // One row; very long windows scroll sideways instead of wrapping under the navigation bar.
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically) {
         previous()
         discoveryPageWindow(pageIndex, materializedPages, slots).forEach { page ->
@@ -148,14 +291,36 @@ internal fun DiscoveryPagerRow(pageIndex: Int, materializedPages: Int, enabled: 
             else {
                 val current = page == pageIndex
                 val label = stringResource(if (current) R.string.discovery_visual_page_current else R.string.discovery_visual_page_number, page + 1)
-                if (current) Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                    .background(v.colors.accent, RoundedCornerShape(v.buttonCorner))
-                    .semantics { contentDescription = label; selected = true }, contentAlignment = Alignment.Center) {
-                    EsvText("${page + 1}", color = v.colors.onAccent)
-                } else OutlinedButton(onClick = { onPage(page) }, enabled = enabled,
-                    shape = RoundedCornerShape(v.buttonCorner), contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = label }) {
-                    Text("${page + 1}")
+                val pillShape = RoundedCornerShape(v.corner)
+                if (current) Box(
+                    Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .semantics { contentDescription = label; selected = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier.sizeIn(minWidth = 36.dp, minHeight = 36.dp)
+                            .background(v.colors.accent, pillShape)
+                            .padding(horizontal = v.spacingSmall),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        EsvText("${page + 1}", style = esvCompactBodyStyle().copy(fontWeight = FontWeight.SemiBold), color = v.colors.onAccent)
+                    }
+                } else Box(
+                    Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(pillShape)
+                        .clickable(enabled = enabled, role = Role.Button, onClick = { onPage(page) })
+                        .semantics { contentDescription = label },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier.sizeIn(minWidth = 36.dp, minHeight = 36.dp)
+                            .background(if (enabled) v.colors.surface else v.colors.elevated, pillShape)
+                            .border(v.borderWidth, esvCardBorderColor(), pillShape)
+                            .padding(horizontal = v.spacingSmall),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        EsvText("${page + 1}", style = esvCompactBodyStyle(), color = if (enabled) v.colors.text else v.colors.muted)
+                    }
                 }
             }
         }
@@ -163,22 +328,69 @@ internal fun DiscoveryPagerRow(pageIndex: Int, materializedPages: Int, enabled: 
     }
 }
 
-/** Filter chips under the phone search row (PPT 7); both open the existing options surface. */
+/** Compact filter capsule bar under the phone search row (PPT 7); fits on one line at 360dp and wraps at 2x font. */
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 internal fun DiscoveryFilterChipRow(sourceSummary: String, policy: String, onOpen: () -> Unit, trailing: @Composable () -> Unit = {}) {
     val v = LocalEsvVisuals.current
-    // Chips keep their full text (UI V1 acceptance) and wrap instead of scrolling sideways: in a sideways
-    // scroll the trailing status toggle sat half off-screen ("状态详情" read as "状态"), and 2x font hid more (V7 B3).
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
-        verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
-        androidx.compose.material3.AssistChip(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp),
-            label = { Text(stringResource(R.string.discovery_visual_source_chip, sourceSummary), maxLines = 1) },
-            leadingIcon = { Icon(EsvGlyphs.filter, contentDescription = null, Modifier.size(v.iconSize)) })
-        androidx.compose.material3.FilterChip(selected = true, onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp),
-            label = { Text(policy, maxLines = 1) },
-            colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                selectedContainerColor = v.colors.accent, selectedLabelColor = v.colors.onAccent))
+    val chipShape = RoundedCornerShape(v.sheetCorner)
+    val chipStyle = esvChipStyle()
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+        verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall), itemVerticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .heightIn(min = 48.dp)
+                .clip(chipShape)
+                .clickable(role = Role.Button, onClick = onOpen),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(chipShape)
+                    .background(v.colors.elevated, chipShape)
+                    .border(v.borderWidth, v.colors.border.copy(alpha = 0.22f), chipShape)
+                    .padding(horizontal = v.spacingCompact, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+            ) {
+                Text(
+                    text = stringResource(R.string.discovery_visual_source_chip, sourceSummary),
+                    style = chipStyle.copy(color = v.colors.text),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Icon(
+                    EsvGlyphs.chevron,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp).rotate(90f),
+                    tint = v.colors.muted,
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .clip(chipShape)
+                .clickable(role = Role.Button, onClick = onOpen),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(chipShape)
+                    .background(v.colors.accent, chipShape)
+                    .padding(horizontal = v.spacingCompact, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = policy,
+                    style = chipStyle.copy(color = v.colors.onAccent, fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         trailing()
     }
 }
@@ -202,6 +414,53 @@ internal fun DiscoveryRadioGroup(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().selectableGroup(), content = content)
 }
 
+/** Compact coastal wave + lighthouse empty-state illustration backed solely by SkinKit tokens (PPT 25). */
+@Composable
+internal fun DiscoveryEmptyGraphic(modifier: Modifier = Modifier) {
+    val v = LocalEsvVisuals.current
+    val halo = v.colors.accent.copy(alpha = 0.10f)
+    val ridge = v.colors.border.copy(alpha = 0.22f)
+    val tower = v.colors.border.copy(alpha = 0.34f)
+    val waveBack = v.colors.accent.copy(alpha = 0.14f)
+    val waveFront = v.colors.accent.copy(alpha = 0.24f)
+    Canvas(modifier.size(width = 104.dp, height = 56.dp)) {
+        val w = size.width
+        val h = size.height
+        val cx = w * 0.56f
+        val cy = h * 0.36f
+        drawCircle(color = halo, radius = h * 0.30f, center = Offset(cx, cy))
+        val cliff = Path().apply {
+            moveTo(w * 0.32f, h * 0.72f)
+            cubicTo(w * 0.44f, h * 0.56f, w * 0.62f, h * 0.56f, w * 0.72f, h * 0.72f)
+            lineTo(w * 0.72f, h)
+            lineTo(w * 0.32f, h)
+            close()
+        }
+        drawPath(cliff, color = ridge)
+        val lighthouse = Path().apply {
+            moveTo(cx - w * 0.03f, h * 0.62f)
+            lineTo(cx - w * 0.018f, h * 0.32f)
+            lineTo(cx + w * 0.018f, h * 0.32f)
+            lineTo(cx + w * 0.03f, h * 0.62f)
+            close()
+        }
+        drawPath(lighthouse, color = tower)
+        val back = Path().apply {
+            moveTo(w * 0.06f, h * 0.78f)
+            cubicTo(w * 0.28f, h * 0.64f, w * 0.66f, h * 0.88f, w * 0.94f, h * 0.72f)
+            lineTo(w * 0.94f, h)
+            lineTo(w * 0.06f, h)
+            close()
+        }
+        drawPath(back, color = waveBack)
+        val front = Path().apply {
+            moveTo(w * 0.06f, h * 0.88f)
+            cubicTo(w * 0.36f, h * 0.98f, w * 0.68f, h * 0.78f, w * 0.94f, h * 0.88f)
+        }
+        drawPath(front, color = waveFront, style = Stroke(width = 2.dp.toPx()))
+    }
+}
+
 /** PPT 25 next steps. Each action reaches an existing destination; nothing retries or searches. */
 @Composable
 internal fun DiscoveryEmptyNextSteps(enabled: Boolean, onChangeSource: () -> Unit, onAdjustFilters: () -> Unit,
@@ -211,15 +470,25 @@ internal fun DiscoveryEmptyNextSteps(enabled: Boolean, onChangeSource: () -> Uni
         verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall, Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-            // Safe search blocks sources that cannot honour it; turning it off goes through the existing confirmation.
-            onDisableSafeSearch?.let { EsvButton(stringResource(R.string.discovery_visual_empty_safe_search), onClick = it, enabled = enabled) }
-            onApplyDraft?.let { EsvButton(stringResource(R.string.discovery_visual_apply_filters), onClick = it, enabled = enabled) }
-            EsvButton(stringResource(R.string.discovery_visual_empty_change_source), onClick = onChangeSource, enabled = enabled)
+            EsvCompactPrimaryButton(stringResource(R.string.discovery_visual_empty_change_source), onClick = onChangeSource, enabled = enabled, icon = EsvGlyphs.search)
             OutlinedButton(onClick = onAdjustFilters, enabled = enabled, shape = RoundedCornerShape(v.buttonCorner),
-                modifier = Modifier.heightIn(min = 48.dp)) {
-                Icon(EsvGlyphs.filter, contentDescription = null, Modifier.size(v.iconSize))
-                Text(stringResource(R.string.discovery_visual_empty_adjust_filters), modifier = Modifier.padding(start = v.spacingExtraSmall))
+                border = BorderStroke(v.borderWidth, v.colors.border.copy(alpha = if (enabled) 0.40f else 0.22f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = v.colors.surface,
+                    contentColor = v.colors.text,
+                    disabledContainerColor = v.colors.elevated,
+                    disabledContentColor = v.colors.muted,
+                ),
+                contentPadding = PaddingValues(horizontal = v.spacingCompact, vertical = v.spacingSmall),
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+                Icon(EsvGlyphs.filter, contentDescription = null, Modifier.size(18.dp))
+                Text(stringResource(R.string.discovery_visual_empty_adjust_filters),
+                    style = esvCompactButtonStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = v.spacingExtraSmall))
             }
+            onApplyDraft?.let { EsvCompactPrimaryButton(stringResource(R.string.discovery_visual_apply_filters), onClick = it, enabled = enabled, maxLines = 2) }
+            // Safe search blocks sources that cannot honour it; turning it off goes through the existing confirmation.
+            onDisableSafeSearch?.let { EsvCompactPrimaryButton(stringResource(R.string.discovery_visual_empty_safe_search), onClick = it, enabled = enabled, maxLines = 2) }
         }
     }
 }
@@ -228,9 +497,14 @@ internal fun DiscoveryEmptyNextSteps(enabled: Boolean, onChangeSource: () -> Uni
 @Composable
 internal fun DiscoveryEmptyTips() {
     val v = LocalEsvVisuals.current
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
-        EsvText(stringResource(R.string.discovery_visual_empty_tips_title), style = v.sectionTextStyle, color = v.colors.muted)
+    val shape = RoundedCornerShape(v.cardCorner)
+    Column(Modifier.fillMaxWidth()
+        .background(v.colors.surface, shape)
+        .border(v.borderWidth, esvCardBorderColor(), shape)
+        .padding(horizontal = v.spacingCompact, vertical = v.spacingSmall),
+        horizontalAlignment = Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        EsvText(stringResource(R.string.discovery_visual_empty_tips_title), style = esvSubheadingStyle(), color = v.colors.text)
         listOf(R.string.discovery_visual_empty_tip_source, R.string.discovery_visual_empty_tip_filters,
             R.string.discovery_visual_empty_tip_address).forEach {
             EsvText("• " + stringResource(it), style = v.captionTextStyle, color = v.colors.muted)
@@ -268,19 +542,46 @@ internal const val DISCOVERY_PAGER_ITEM_KEY = "esv:discovery-pager"
  * of capping at the persisted column preference; narrow windows keep the preference. Layout only.
  */
 internal fun discoveryGridColumns(widthDp: Float, fontScale: Float, requestedColumns: Int, gapDp: Float, wide: Boolean): Int {
-    val narrow = discoveryResponsiveLayout(widthDp, fontScale, requestedColumns, gapDp).columns
-    if (!wide || !widthDp.isFinite() || widthDp <= 0 || !gapDp.isFinite() || gapDp < 0) return narrow
+    val validInputs = widthDp.isFinite() && widthDp > 0 && fontScale.isFinite() && fontScale > 0 && gapDp.isFinite() && gapDp >= 0
+    val effectiveScale = if (!wide && validInputs && fontScale <= 1.30f) 1f else fontScale
+    val narrow = discoveryResponsiveLayout(widthDp, effectiveScale, requestedColumns, gapDp).columns
+    if (!wide || !validInputs) return narrow
     val scale = fontScale.takeIf { it.isFinite() && it > 0 }?.coerceAtLeast(1f) ?: 1f
     val fits = kotlin.math.floor((widthDp + gapDp) / (200f * scale + gapDp)).toInt().coerceIn(1, 6)
     return maxOf(narrow, fits)
 }
 
-/** The shell's Settings entry when this page hosts it (narrow Discover); otherwise nothing. */
+/** The shell's Settings entry when this page hosts it (narrow pages); otherwise nothing. */
 @Composable
-internal fun DiscoverySettingsButton() {
+internal fun DiscoverySettingsButton(showLabel: Boolean = false) {
     val entry = com.easysavevideo.app.ui.shell.LocalEsvPageSettingsEntry.current ?: return
-    androidx.compose.material3.IconButton(onClick = entry.open, enabled = entry.enabled, modifier = Modifier.heightIn(min = 48.dp)) {
-        Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.ui_settings),
-            tint = LocalEsvVisuals.current.colors.text)
+    val label = stringResource(R.string.ui_settings)
+    val visuals = LocalEsvVisuals.current
+    if (!showLabel) {
+        androidx.compose.material3.IconButton(
+            onClick = entry.open,
+            enabled = entry.enabled,
+            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+        ) {
+            Icon(Icons.Default.Settings, contentDescription = label, tint = visuals.colors.text)
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .clip(RoundedCornerShape(visuals.corner))
+                .clickable(enabled = entry.enabled, role = Role.Button, onClick = entry.open)
+                .padding(horizontal = visuals.spacingExtraSmall, vertical = visuals.spacingExtraSmall),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(20.dp), tint = visuals.colors.text)
+            Text(
+                text = label,
+                style = visuals.captionTextStyle.copy(color = visuals.colors.muted),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

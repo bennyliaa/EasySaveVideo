@@ -1,6 +1,7 @@
 package com.easysavevideo.app.library
 
 import com.easysavevideo.app.ui.shell.EsvWindowLocale
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,6 +13,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -19,6 +21,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -47,7 +51,7 @@ internal fun LibraryHeaderBar(searchOpen: Boolean, onSearch: () -> Unit, selectE
     var menuOpen by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         EsvText(stringResource(R.string.flow_libraryscreen_0), style = v.titleTextStyle,
-            modifier = Modifier.weight(1f).semantics { heading() })
+            modifier = Modifier.weight(1f).padding(start = v.spacingSmall).semantics { heading() })
         LibraryIconAction(EsvGlyphs.search, stringResource(if (searchOpen) R.string.lib5_search_close else R.string.lib5_search_open),
             onSearch, active = searchOpen)
         LibraryIconAction(EsvGlyphs.select, stringResource(R.string.lib5_select), onSelect, enabled = selectEnabled)
@@ -56,6 +60,7 @@ internal fun LibraryHeaderBar(searchOpen: Boolean, onSearch: () -> Unit, selectE
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false },
                 modifier = Modifier.background(v.colors.elevated)) { EsvWindowLocale { menu { menuOpen = false } } }
         }
+        com.easysavevideo.app.ui.DiscoverySettingsButton()
     }
 }
 
@@ -73,18 +78,21 @@ internal fun LibraryMenuItem(label: String, onClick: () -> Unit, enabled: Boolea
 @Composable
 internal fun LibraryTabs(foldersTab: Boolean, onSelect: (Boolean) -> Unit, enabled: Boolean) {
     val v = LocalEsvVisuals.current
-    Row(Modifier.fillMaxWidth().selectableGroup()) {
-        for ((folders, label) in listOf(false to R.string.lib5_tab_videos, true to R.string.lib5_tab_folders)) {
-            val isSelected = folders == foldersTab
-            Column(Modifier.weight(1f).heightIn(min = 48.dp)
-                .selectable(selected = isSelected, enabled = enabled, role = Role.Tab, onClick = { onSelect(folders) }),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                EsvText(stringResource(label), style = v.sectionTextStyle, color = if (isSelected) v.colors.accent else v.colors.muted)
-                Spacer(Modifier.height(v.spacingExtraSmall))
-                Box(Modifier.width(48.dp).height(3.dp).background(if (isSelected) v.colors.accent else v.colors.bg.copy(alpha = 0f),
-                    RoundedCornerShape(v.corner)))
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().selectableGroup()) {
+            for ((folders, label) in listOf(false to R.string.lib5_tab_videos, true to R.string.lib5_tab_folders)) {
+                val isSelected = folders == foldersTab
+                Column(Modifier.weight(1f).heightIn(min = 48.dp)
+                    .selectable(selected = isSelected, enabled = enabled, role = Role.Tab, onClick = { onSelect(folders) }),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
+                    EsvText(stringResource(label), style = esvSubheadingStyle(), color = if (isSelected) v.colors.accent else v.colors.muted, maxLines = 1)
+                    Spacer(Modifier.height(8.dp))
+                    Box(Modifier.width(64.dp).height(3.dp).background(if (isSelected) v.colors.accent else v.colors.bg.copy(alpha = 0f),
+                        RoundedCornerShape(v.corner)))
+                }
             }
         }
+        HorizontalDivider(color = v.colors.border.copy(alpha = 0.16f))
     }
 }
 
@@ -100,22 +108,25 @@ internal fun LibraryFolderTile(folder: LibraryFolder, enabled: Boolean, manageEn
     val v = LocalEsvVisuals.current
     val summary = libraryFolderSummary(folder)
     val openLabel = stringResource(R.string.flow_libraryscreen_22)
-    Row(modifier.background(v.colors.surface, RoundedCornerShape(v.cardCorner)).clip(RoundedCornerShape(v.cardCorner))
+    Row(modifier.clip(RoundedCornerShape(v.cardCorner))
+        .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
+        .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
         .combinedClickable(enabled = enabled, onClickLabel = openLabel, role = Role.Button, onClick = onOpen)
-        .padding(start = v.spacingMedium, top = v.spacingSmall, bottom = v.spacingSmall),
+        .padding(start = v.spacingCompact, top = v.spacingSmall, bottom = v.spacingSmall,
+            end = if (onManage == null) v.spacingCompact else v.spacingExtraSmall),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(40.dp).background(v.colors.accent.copy(alpha = .14f), RoundedCornerShape(v.corner)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(36.dp).background(v.colors.accent.copy(alpha = .12f), RoundedCornerShape(v.corner)), contentAlignment = Alignment.Center) {
             Icon(EsvGlyphs.library, null, Modifier.size(v.iconSize), tint = v.colors.accent)
         }
         Column(Modifier.weight(1f).padding(horizontal = v.spacingSmall)) {
-            EsvText(folder.displayName, style = v.bodyTextStyle, maxLines = 1)
+            EsvText(folder.displayName, style = esvCompactBodyStyle(), maxLines = 1)
             EsvText(summary, style = v.captionTextStyle, color = v.colors.muted, maxLines = 1)
         }
         if (onManage != null) LibraryIconAction(EsvGlyphs.more, stringResource(R.string.flow_libraryscreen_23), onManage, enabled = manageEnabled)
     }
 }
 
-/** PPT 18 media tile: thumbnail with duration badge, selection check, name and size. */
+/** PPT 18 media tile: clean 4:3 rounded thumbnail with duration badge, borderless title and caption below. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun LibraryMediaTile(name: String, duration: String, caption: String, multi: Boolean, checked: Boolean,
@@ -128,38 +139,78 @@ internal fun LibraryMediaTile(name: String, duration: String, caption: String, m
         role = Role.Checkbox; toggleableState = androidx.compose.ui.state.ToggleableState(checked)
         contentDescription = selectLabel
     } else Modifier
-    Column(modifier.clip(RoundedCornerShape(v.cardCorner)).background(v.colors.surface, RoundedCornerShape(v.cardCorner))
+    val thumbShape = RoundedCornerShape(v.corner)
+    val durationStyle = v.captionTextStyle.copy(
+        fontSize = v.captionTextStyle.fontSize * 0.80f,
+        lineHeight = v.captionTextStyle.lineHeight * 0.80f,
+    )
+    val metaStyle = v.captionTextStyle.copy(
+        fontSize = v.captionTextStyle.fontSize * 0.86f,
+        lineHeight = v.captionTextStyle.lineHeight * 0.86f,
+    )
+    Column(modifier.clip(RoundedCornerShape(v.corner))
         .then(interaction)
         .combinedClickable(enabled = enabled, onClickLabel = if (multi) selectLabel else openLabel, onClick = onClick,
-            onLongClick = onLongClick)
-        .padding(v.spacingExtraSmall), verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(v.corner))
-            .then(if (checked) Modifier.border(2.dp, v.colors.accent, RoundedCornerShape(v.corner)) else Modifier)) {
-            thumbnail(Modifier.fillMaxWidth())
-            Box(Modifier.align(Alignment.BottomEnd).padding(v.spacingExtraSmall)
-                .background(v.colors.bg.copy(alpha = .86f), RoundedCornerShape(v.corner)).padding(horizontal = v.spacingExtraSmall)) {
-                EsvText(duration, style = v.captionTextStyle)
+            onLongClick = onLongClick)) {
+        Box(
+            Modifier.fillMaxWidth()
+                .aspectRatio(4f / 3f)
+                .clip(thumbShape)
+                .background(v.colors.elevated, thumbShape)
+                .border(if (checked) 2.dp else v.borderWidth, if (checked) v.colors.accent else v.colors.border.copy(alpha = 0.14f), thumbShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            thumbnail(Modifier.fillMaxSize())
+            Box(Modifier.align(Alignment.BottomEnd).padding(4.dp)
+                .background(esvDurationPillBg(), RoundedCornerShape(v.corner))
+                .padding(horizontal = 4.dp, vertical = 1.dp)) {
+                EsvText(duration, style = durationStyle, color = esvDurationPillFg(), maxLines = 1)
             }
-            if (multi) Box(Modifier.align(Alignment.TopEnd).padding(v.spacingExtraSmall).size(24.dp)
+            if (multi) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp)
                 .background(if (checked) v.colors.accent else v.colors.bg.copy(alpha = .7f), CircleShape)
                 .border(v.borderWidth.coerceAtLeast(1.dp), if (checked) v.colors.accent else v.colors.border, CircleShape),
                 contentAlignment = Alignment.Center) {
-                if (checked) Icon(EsvGlyphs.check, null, Modifier.size(16.dp), tint = v.colors.onAccent)
+                if (checked) Icon(EsvGlyphs.check, null, Modifier.size(14.dp), tint = v.colors.onAccent)
             }
         }
-        Column(Modifier.padding(horizontal = v.spacingExtraSmall, vertical = v.spacingExtraSmall)) {
-            EsvText(name, style = v.bodyTextStyle, maxLines = 1)
-            EsvText(caption, style = v.captionTextStyle, color = v.colors.muted, maxLines = 1)
+        Column(Modifier.fillMaxWidth().padding(top = 4.dp, start = 2.dp, end = 2.dp, bottom = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            EsvText(name, style = esvChipStyle(), maxLines = 1)
+            EsvText(caption, style = metaStyle, color = v.colors.muted, maxLines = 1)
         }
     }
 }
 
-/** Explicit placeholder when no thumbnail module or request exists; never media pixels. */
+/** Explicit scenic placeholder when no thumbnail module or request exists; never media pixels. */
 @Composable
 internal fun LibraryThumbnailPlaceholder(modifier: Modifier = Modifier) {
     val v = LocalEsvVisuals.current
-    Box(modifier.fillMaxWidth().aspectRatio(16f / 9f).background(v.colors.accent.copy(alpha = .10f)), contentAlignment = Alignment.Center) {
-        Icon(EsvGlyphs.play, null, Modifier.size(28.dp), tint = v.colors.accent.copy(alpha = .7f))
+    val skyBrush = Brush.verticalGradient(listOf(v.colors.surface, v.colors.accent.copy(alpha = 0.22f)))
+    val waveBack = v.colors.accent.copy(alpha = 0.20f)
+    val waveFront = v.colors.accent.copy(alpha = 0.36f)
+    Box(modifier.fillMaxSize().background(skyBrush), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.matchParentSize()) {
+            val w = size.width
+            val h = size.height
+            val back = Path().apply {
+                moveTo(0f, h * 0.52f)
+                cubicTo(w * 0.30f, h * 0.36f, w * 0.66f, h * 0.68f, w, h * 0.44f)
+                lineTo(w, h); lineTo(0f, h); close()
+            }
+            drawPath(back, color = waveBack)
+            val front = Path().apply {
+                moveTo(0f, h * 0.72f)
+                cubicTo(w * 0.36f, h * 0.84f, w * 0.72f, h * 0.58f, w, h * 0.68f)
+                lineTo(w, h); lineTo(0f, h); close()
+            }
+            drawPath(front, color = waveFront)
+        }
+        Box(
+            Modifier.padding(bottom = 14.dp).size(28.dp).background(v.colors.surface.copy(alpha = 0.84f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(EsvGlyphs.play, null, Modifier.size(14.dp), tint = v.colors.accent)
+        }
     }
 }
 
@@ -170,7 +221,10 @@ internal fun LibrarySelectionBar(count: Int, interactive: Boolean, transferAvail
     menu: @Composable (dismiss: () -> Unit) -> Unit, modifier: Modifier = Modifier) {
     val v = LocalEsvVisuals.current
     var menuOpen by remember { mutableStateOf(false) }
-    Column(modifier.fillMaxWidth().background(v.colors.elevated, RoundedCornerShape(v.cardCorner))
+    Column(modifier.fillMaxWidth()
+        .clip(RoundedCornerShape(v.cardCorner))
+        .background(v.colors.elevated, RoundedCornerShape(v.cardCorner))
+        .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
         .padding(horizontal = v.spacingSmall, vertical = v.spacingExtraSmall)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             EsvText(stringResource(R.string.lib5_selected, count), style = v.sectionTextStyle, color = v.colors.accent,
@@ -217,8 +271,11 @@ internal fun LibraryActionGroup(title: String?, content: @Composable ColumnScope
 internal fun LibraryActionRow(icon: ImageVector, label: String, onClick: () -> Unit, enabled: Boolean = true, destructive: Boolean = false) {
     val v = LocalEsvVisuals.current
     val tint = when { !enabled -> v.colors.muted; destructive -> v.colors.error; else -> v.colors.text }
+    val bg = if (destructive) v.colors.error.copy(alpha = 0.08f) else v.colors.surface
+    val borderColor = if (destructive) v.colors.error.copy(alpha = 0.35f) else esvCardBorderColor()
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(v.corner))
-        .background(v.colors.bg.copy(alpha = .55f), RoundedCornerShape(v.corner))
+        .background(bg, RoundedCornerShape(v.corner))
+        .border(v.borderWidth, borderColor, RoundedCornerShape(v.corner))
         .combinedClickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = v.spacingMedium, vertical = v.spacingSmall),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
@@ -231,7 +288,11 @@ internal fun LibraryActionRow(icon: ImageVector, label: String, onClick: () -> U
 @Composable
 internal fun LibraryCopyNotice(text: String) {
     val v = LocalEsvVisuals.current
-    Row(Modifier.fillMaxWidth().background(v.colors.accent.copy(alpha = .10f), RoundedCornerShape(v.corner)).padding(v.spacingMedium),
+    Row(Modifier.fillMaxWidth()
+        .clip(RoundedCornerShape(v.corner))
+        .background(v.colors.accent.copy(alpha = .10f), RoundedCornerShape(v.corner))
+        .border(v.borderWidth, v.colors.accent.copy(alpha = 0.35f), RoundedCornerShape(v.corner))
+        .padding(v.spacingMedium),
         horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
         Icon(EsvGlyphs.lock, null, Modifier.size(v.iconSize), tint = v.colors.accent)
         EsvText(text, style = v.captionTextStyle, modifier = Modifier.weight(1f))

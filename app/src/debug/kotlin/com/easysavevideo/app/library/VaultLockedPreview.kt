@@ -2,6 +2,7 @@ package com.easysavevideo.app.library
 
 import com.easysavevideo.app.ui.shell.EsvDialog
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -12,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -51,18 +53,18 @@ internal fun VaultLockedPreviewEntry() {
 private fun VaultLockedVisual(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val v = LocalEsvVisuals.current
     Column(modifier.fillMaxWidth().padding(v.spacingMedium), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
+        verticalArrangement = Arrangement.spacedBy(v.spacingCompact)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             LibraryIconAction(EsvGlyphs.chevronStart, stringResource(R.string.developer_tools_vault_back), onBack)
             CenteredText(stringResource(R.string.developer_tools_vault_title), v.titleTextStyle, Modifier.weight(1f).semantics { heading() })
             Spacer(Modifier.size(48.dp))
         }
-        Box(Modifier.size(112.dp).background(v.colors.accent.copy(alpha = .12f), CircleShape), contentAlignment = Alignment.Center) {
-            Icon(EsvGlyphs.lock, null, Modifier.size(48.dp), tint = v.colors.accent)
+        Box(Modifier.size(96.dp).background(v.colors.accent.copy(alpha = .12f), CircleShape), contentAlignment = Alignment.Center) {
+            Icon(EsvGlyphs.lock, null, Modifier.size(44.dp), tint = v.colors.accent)
         }
         EsvText(stringResource(R.string.developer_tools_vault_free), style = v.captionTextStyle, color = v.colors.onAccent,
-            modifier = Modifier.background(v.colors.accent, RoundedCornerShape(v.buttonCorner)).padding(horizontal = v.spacingMedium, vertical = v.spacingExtraSmall))
-        CenteredText(stringResource(R.string.developer_tools_vault_heading), v.sectionTextStyle)
+            modifier = Modifier.background(v.colors.accent, RoundedCornerShape(v.sheetCorner)).padding(horizontal = v.spacingMedium, vertical = v.spacingExtraSmall))
+        CenteredText(stringResource(R.string.developer_tools_vault_heading), esvSubheadingStyle())
         CenteredText(stringResource(R.string.developer_tools_vault_sub), v.captionTextStyle, color = v.colors.muted)
         // Neutral placeholders: never a real title or thumbnail.
         Row(Modifier.widthIn(max = 420.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
@@ -76,7 +78,7 @@ private fun VaultLockedVisual(onBack: () -> Unit, modifier: Modifier = Modifier)
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
             Icon(EsvGlyphs.lock, null, Modifier.size(18.dp), tint = v.colors.text)
-            EsvText(stringResource(R.string.developer_tools_vault_autolock), style = v.bodyTextStyle)
+            EsvText(stringResource(R.string.developer_tools_vault_autolock), style = esvCompactBodyStyle())
         }
     }
 }
@@ -84,8 +86,13 @@ private fun VaultLockedVisual(onBack: () -> Unit, modifier: Modifier = Modifier)
 @Composable
 private fun LockedPlaceholderTile(modifier: Modifier) {
     val v = LocalEsvVisuals.current
-    Column(modifier.background(v.colors.surface, RoundedCornerShape(v.cardCorner)).padding(v.spacingExtraSmall),
-        verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+    Column(
+        modifier.clip(RoundedCornerShape(v.cardCorner))
+            .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
+            .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
+            .padding(v.spacingSmall),
+        verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+    ) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(v.colors.muted.copy(alpha = .18f), RoundedCornerShape(v.corner)),
             contentAlignment = Alignment.Center) { Icon(EsvGlyphs.lock, null, Modifier.size(20.dp), tint = v.colors.muted) }
         Box(Modifier.fillMaxWidth(.8f).height(8.dp).background(v.colors.muted.copy(alpha = .25f), RoundedCornerShape(v.corner)))

@@ -1,7 +1,9 @@
 package com.easysavevideo.app.ui.shell
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -73,22 +75,46 @@ fun EsvAppShell(controller: NavHostController, initial: EsvDestination,
                 }
             }
         }, bottomBar = {
-            if (chromeVisible && !layout.rail) NavigationBar(
-                modifier = Modifier.heightIn(max = layout.bottomMaxHeightDp.dp).verticalScroll(bottomScroll)) {
-                EsvDestination.roots.forEach { root ->
-                    val label = stringResource(labels.getValue(root))
-                    NavigationBarItem(selected = destination !in listOf(EsvDestination.SETTINGS, EsvDestination.SOURCES) && destination.root == root,
-                        onClick = { onNavigate(root) }, enabled = navigationEnabled,
-                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                        alwaysShowLabel = true,
-                        icon = { Icon(icons.getValue(root), contentDescription = null) },
-                        label = { EsvNavigationLabel(label) })
+            if (chromeVisible && !layout.rail) Column(Modifier.fillMaxWidth()) {
+                HorizontalDivider(thickness = 1.dp, color = visuals.colors.border.copy(alpha = 0.18f))
+                NavigationBar(
+                    modifier = Modifier.heightIn(max = layout.bottomMaxHeightDp.dp).verticalScroll(bottomScroll),
+                    containerColor = visuals.colors.surface,
+                    tonalElevation = 0.dp) {
+                    val barColors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = visuals.colors.onAccent,
+                        selectedTextColor = visuals.colors.accent,
+                        indicatorColor = visuals.colors.surface.copy(alpha = 0f),
+                        unselectedIconColor = visuals.colors.muted,
+                        unselectedTextColor = visuals.colors.muted,
+                    )
+                    EsvDestination.roots.forEach { root ->
+                        val label = stringResource(labels.getValue(root))
+                        val active = destination !in listOf(EsvDestination.SETTINGS, EsvDestination.SOURCES) && destination.root == root
+                        NavigationBarItem(selected = destination !in listOf(EsvDestination.SETTINGS, EsvDestination.SOURCES) && destination.root == root,
+                            onClick = { onNavigate(root) }, enabled = navigationEnabled,
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                            alwaysShowLabel = true,
+                            colors = barColors,
+                            icon = {
+                                Box(
+                                    Modifier.size(32.dp).then(
+                                        if (active) Modifier.background(visuals.colors.accent, CircleShape) else Modifier
+                                    ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(icons.getValue(root), contentDescription = null, modifier = Modifier.size(20.dp))
+                                }
+                            },
+                            label = { EsvNavigationLabel(label) })
+                    }
                 }
             }
         }) { padding ->
             Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 if (chromeVisible && layout.rail) NavigationRail(
                     modifier = Modifier.width(layout.railWidthDp.dp).fillMaxHeight().verticalScroll(railScroll),
+                    containerColor = visuals.colors.surface,
                     header = {
                         EsvBrandMark(visuals.iconSize * 2, Modifier.padding(vertical = visuals.spacingSmall))
                         // Settings stays reachable from the rail on wide windows.
@@ -97,12 +123,20 @@ fun EsvAppShell(controller: NavHostController, initial: EsvDestination,
                             Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.ui_settings), tint = visuals.colors.text)
                         }
                     }) {
+                    val railColors = NavigationRailItemDefaults.colors(
+                        selectedIconColor = visuals.colors.onAccent,
+                        selectedTextColor = visuals.colors.accent,
+                        indicatorColor = visuals.colors.accent,
+                        unselectedIconColor = visuals.colors.muted,
+                        unselectedTextColor = visuals.colors.muted,
+                    )
                     EsvDestination.roots.forEach { root ->
                         val label = stringResource(labels.getValue(root))
                         NavigationRailItem(selected = destination !in listOf(EsvDestination.SETTINGS, EsvDestination.SOURCES) && destination.root == root,
                             onClick = { onNavigate(root) }, enabled = navigationEnabled,
                             modifier = Modifier.fillMaxWidth().sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                             alwaysShowLabel = true,
+                            colors = railColors,
                             icon = { Icon(icons.getValue(root), contentDescription = null) },
                             label = { EsvNavigationLabel(label) })
                     }
@@ -130,8 +164,16 @@ fun EsvAppShell(controller: NavHostController, initial: EsvDestination,
 class EsvPageSettingsEntry(val enabled: Boolean, val open: () -> Unit)
 val LocalEsvPageSettingsEntry = compositionLocalOf<EsvPageSettingsEntry?> { null }
 
-/** Narrow-window destinations that host Settings themselves instead of spending a top-bar row (PPT 6/9). */
-internal val PAGE_HOSTED_SETTINGS = setOf(EsvDestination.DISCOVER, EsvDestination.BROWSER)
+/** Narrow-window destinations that host Settings or their own single top bar instead of spending a shell row. */
+internal val PAGE_HOSTED_SETTINGS = setOf(
+    EsvDestination.DISCOVER,
+    EsvDestination.BROWSER,
+    EsvDestination.TASKS,
+    EsvDestination.RECORD,
+    EsvDestination.LIBRARY,
+    EsvDestination.SETTINGS,
+    EsvDestination.SOURCES,
+)
 
 /**
  * V7 B3: at 2x font a four-item bar split "Discover" mid-word. Labels still wrap and are never truncated; above 1.5x

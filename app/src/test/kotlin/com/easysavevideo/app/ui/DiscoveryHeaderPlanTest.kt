@@ -94,4 +94,24 @@ class DiscoveryHeaderPlanTest {
             assertTrue(keys.getValue("discovery_header_edit_description").contains("%1\$s"))
         }
     }
+
+    @Test fun imeInsetDoesNotShrinkHeaderMeasurementOrCollapseFocusedInputs() {
+        assertTrue(screen.contains("BoxWithConstraints(Modifier.fillMaxSize()) {"))
+        assertFalse(screen.contains("BoxWithConstraints(Modifier.fillMaxSize().imePadding())"))
+        assertTrue(screen.contains("Row(Modifier.fillMaxSize().imePadding().padding(horizontal = if (paneLayout.split) v.spacingMedium else v.spacingCompact, vertical = v.spacingSmall)"))
+        assertTrue(screen.contains("onFocusChanged { headerInputFocused = it.hasFocus }"))
+        assertTrue(screen.contains("|| headerInputFocused"))
+    }
+
+    @Test fun pendingCandidateTabsSitOutsideBoundedScrollableHeader() {
+        val headerScrollSection = screen.substringAfter("heightIn(max = headerCap).verticalScroll(headerScroll)")
+            .substringBefore("if (state.pendingCandidates.isNotEmpty())")
+        assertTrue(headerScrollSection.contains("R.string.discovery_header_collapse"))
+        val afterCollapse = headerScrollSection.substringAfter("R.string.discovery_header_collapse")
+        assertTrue(afterCollapse.contains('}'))
+        assertTrue(afterCollapse.substringAfter('}').contains('}'))
+        val between = screen.substringAfter("if (state.pendingCandidates.isNotEmpty())")
+            .substringBefore("BoxWithConstraints(Modifier.weight(1f).fillMaxWidth())")
+        assertTrue(between.contains("EsvSegmentedTabs("))
+    }
 }

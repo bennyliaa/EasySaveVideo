@@ -1,5 +1,6 @@
 package com.easysavevideo.app.save
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,10 +15,15 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.easysavevideo.app.R
 import com.easysavevideo.app.theme.*
 import com.easysavevideo.app.ui.EsvGlyphs
@@ -25,34 +31,96 @@ import com.easysavevideo.core.model.TaskMethod
 import com.easysavevideo.core.model.TaskState
 import com.easysavevideo.save.SaveRecord
 
+/** Scenic SkinKit wave thumbnail used by task list cards (PPT 12) and task detail header (PPT 13). */
+@Composable
+internal fun TaskVisualThumbnail(method: TaskMethod, failed: Boolean, modifier: Modifier = Modifier) {
+    val v = LocalEsvVisuals.current
+    val shape = RoundedCornerShape(v.corner)
+    val tint = if (failed) v.colors.error else v.colors.accent
+    val skyBrush = Brush.verticalGradient(listOf(v.colors.surface, tint.copy(alpha = 0.22f)))
+    val waveBack = tint.copy(alpha = 0.18f)
+    val waveFront = tint.copy(alpha = 0.34f)
+    Box(
+        modifier
+            .clip(shape)
+            .background(skyBrush, shape)
+            .border(v.borderWidth, tint.copy(alpha = 0.24f), shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.matchParentSize()) {
+            val w = size.width
+            val h = size.height
+            val back = Path().apply {
+                moveTo(0f, h * 0.56f)
+                cubicTo(w * 0.30f, h * 0.40f, w * 0.66f, h * 0.72f, w, h * 0.48f)
+                lineTo(w, h)
+                lineTo(0f, h)
+                close()
+            }
+            drawPath(back, color = waveBack)
+            val front = Path().apply {
+                moveTo(0f, h * 0.74f)
+                cubicTo(w * 0.36f, h * 0.86f, w * 0.72f, h * 0.62f, w, h * 0.72f)
+                lineTo(w, h)
+                lineTo(0f, h)
+                close()
+            }
+            drawPath(front, color = waveFront)
+        }
+        Box(
+            Modifier.size(30.dp).background(v.colors.surface.copy(alpha = 0.84f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(taskMethodGlyph(method), contentDescription = null, Modifier.size(16.dp), tint = tint)
+        }
+    }
+}
+
 /** PPT 12 list card: method, repository state and progress. Tapping opens the details; it never acts on the task. */
 @Composable
 internal fun TaskListCard(record: SaveRecord, selected: Boolean, onSelect: () -> Unit) {
     val v = LocalEsvVisuals.current
     val label = stringResource(R.string.task_v3_open)
-    Column(Modifier.fillMaxWidth()
-        .border(v.borderWidth, if (selected) v.colors.accent else v.colors.border, RoundedCornerShape(v.cardCorner))
+    val failed = record.task.state == TaskState.FAILED
+    Row(Modifier.fillMaxWidth()
+        .border(v.borderWidth, if (selected) v.colors.accent else v.colors.border.copy(alpha = 0.18f), RoundedCornerShape(v.cardCorner))
         .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
         .clickable(onClickLabel = label, role = Role.Button, onClick = onSelect)
         .semantics { this.selected = selected }
-        .padding(v.spacingMedium), verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-            Icon(taskMethodGlyph(record.request.method), contentDescription = null, Modifier.size(v.iconSize), tint = v.colors.accent)
-            EsvText(stringResource(taskMethodTextResource(record.request.method)), style = v.bodyTextStyle, modifier = Modifier.weight(1f), maxLines = 1)
-            EsvText(stringResource(taskStateTextResource(record)), style = v.captionTextStyle, maxLines = 1,
-                color = when (record.task.state) {
+        .padding(horizontal = v.spacingCompact, vertical = v.spacingCompact),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+        TaskVisualThumbnail(record.request.method, failed, Modifier.size(width = 64.dp, height = 52.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+                EsvText(stringResource(taskMethodTextResource(record.request.method)),
+                    style = esvCompactBodyStyle().copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f), maxLines = 1)
+                val badgeBg = when (record.task.state) {
+                    TaskState.FAILED -> v.colors.error.copy(alpha = 0.10f)
+                    TaskState.SUCCEEDED -> v.colors.accent.copy(alpha = 0.12f)
+                    else -> v.colors.elevated
+                }
+                val badgeFg = when (record.task.state) {
                     TaskState.FAILED -> v.colors.error
-                    TaskState.SUCCEEDED -> v.colors.accent
+                    TaskState.SUCCEEDED -> v.colors.text
                     else -> v.colors.muted
-                })
+                }
+                Box(
+                    Modifier.background(badgeBg, RoundedCornerShape(v.sheetCorner))
+                        .padding(horizontal = v.spacingSmall, vertical = 2.dp),
+                ) {
+                    EsvText(stringResource(taskStateTextResource(record)), style = esvChipStyle(), maxLines = 1, color = badgeFg)
+                }
+                Icon(EsvGlyphs.more, contentDescription = null, modifier = Modifier.size(16.dp), tint = v.colors.muted)
+            }
+            EsvText(stringResource(R.string.flow_task_id, record.task.taskId.take(8)), style = v.captionTextStyle, color = v.colors.muted)
+            // Finished cards repeat only the repository's verification evidence; nothing is estimated.
+            if (record.task.state == TaskState.SUCCEEDED) record.verification?.let { evidence ->
+                EsvText(stringResource(R.string.save_display_verified, saveSizeText(evidence.sizeBytes), saveResolutionText(evidence.width, evidence.height),
+                    saveSecondsText(evidence.durationMillis / 1000), saveAudioTracksText(evidence.audioTrackCount)), style = v.captionTextStyle, maxLines = 1)
+            }
+            TaskProgressBlock(record)
         }
-        EsvText(stringResource(R.string.flow_task_id, record.task.taskId.take(8)), style = v.captionTextStyle, color = v.colors.muted)
-        // Finished cards repeat only the repository's verification evidence; nothing is estimated.
-        if (record.task.state == TaskState.SUCCEEDED) record.verification?.let { evidence ->
-            EsvText(stringResource(R.string.save_display_verified, saveSizeText(evidence.sizeBytes), saveResolutionText(evidence.width, evidence.height),
-                saveSecondsText(evidence.durationMillis / 1000), saveAudioTracksText(evidence.audioTrackCount)), style = v.captionTextStyle, maxLines = 1)
-        }
-        TaskProgressBlock(record)
     }
 }
 
@@ -67,14 +135,16 @@ internal fun TaskProgressBlock(record: SaveRecord) {
     val checkpoint = record.checkpoint
     val fraction = taskTransferFraction(checkpoint?.offset, checkpoint?.totalBytes)
     val running = record.task.state == TaskState.RUNNING
+    val barModifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(v.corner))
+    val trackColor = v.colors.border.copy(alpha = 0.25f)
     if (fraction != null) {
-        LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth(),
-            color = v.colors.accent, trackColor = v.colors.border)
+        LinearProgressIndicator(progress = { fraction }, modifier = barModifier,
+            color = v.colors.accent, trackColor = trackColor)
         EsvText(stringResource(R.string.task_v3_percent, (fraction * 100).toInt()) + " · " +
             stringResource(R.string.flow_transfer_progress, saveSizeText(checkpoint!!.offset), saveSizeText(checkpoint.totalBytes)),
             style = v.captionTextStyle)
     } else if (running) {
-        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = v.colors.accent, trackColor = v.colors.border)
+        LinearProgressIndicator(modifier = barModifier, color = v.colors.accent, trackColor = trackColor)
     }
 }
 
@@ -82,18 +152,25 @@ internal fun TaskProgressBlock(record: SaveRecord) {
 @Composable
 internal fun TaskStageList(record: SaveRecord) {
     val v = LocalEsvVisuals.current
-    Column(verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-        taskStages(record.task.state, record.phase, record.transfer?.bytesOnDisk != null).forEach { (stage, status) ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                TaskStageMarker(status)
-                Column {
+    val stages = taskStages(record.task.state, record.phase, record.transfer?.bytesOnDisk != null)
+    Column {
+        stages.forEachIndexed { index, (stage, status) ->
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    TaskStageMarker(status)
+                    if (index < stages.lastIndex) {
+                        Box(Modifier.width(2.dp).height(18.dp).background(
+                            if (status == TaskStageStatus.DONE) v.colors.accent else v.colors.border.copy(alpha = 0.30f)))
+                    }
+                }
+                Column(Modifier.padding(bottom = if (index < stages.lastIndex) v.spacingExtraSmall else 0.dp)) {
                     EsvText(stringResource(when (stage) {
                         // A recording task captures its media; it never downloads.
                         TaskStage.TRANSFER -> if (record.request.method == TaskMethod.RECORD) R.string.task_v3_stage_record
                             else R.string.task_v3_stage_transfer
                         TaskStage.VERIFY -> R.string.task_v3_stage_verify
                         TaskStage.PUBLISH -> R.string.task_v3_stage_publish
-                    }), style = v.bodyTextStyle)
+                    }), style = esvCompactBodyStyle().copy(fontWeight = FontWeight.Medium))
                     EsvText(stringResource(when (status) {
                         TaskStageStatus.PENDING -> R.string.task_v3_status_pending
                         TaskStageStatus.ACTIVE -> R.string.task_v3_status_active

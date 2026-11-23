@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="discovery_visual_brand_latin">EasySaveVideo</string>
+    <string name="discovery_visual_hero_slogan">Save inspiring videos\nwithin reach</string>
     <string name="discovery_visual_tagline">Search for videos you are interested in</string>
     <string name="discovery_visual_address_go">Open the entered address</string>
     <string name="discovery_visual_address_hint">Enter a web address</string>
