@@ -43,6 +43,7 @@ fun ProviderManagementScreen(
     onRejectCandidate: () -> Unit,
     onRollback: () -> Unit,
     onBack: () -> Unit,
+    declarativeStatus: DeclarativeProviderHostStatus = DeclarativeProviderRegistration.status(),
 ) {
     val v = LocalEsvVisuals.current
     val resources = LocalContext.current.resources
@@ -153,6 +154,7 @@ fun ProviderManagementScreen(
                     VersionSection(view, state, refresh, onConfirm = confirm)
                     HealthSection(view)
                     QuarantineSection(view, state.snapshot != null)
+                    DeclarativeProviderSection(declarativeStatus)
                     EsvText(stringResource(R.string.provider_copy_4), style = v.captionTextStyle, color = v.colors.muted)
                 }
             }
@@ -233,6 +235,21 @@ private fun QuarantineSection(view: ProviderManagementPresentation, loaded: Bool
         listOf(if (loaded) stringResource(R.string.provider_dialog_22) else stringResource(R.string.provider_dialog_23))
     }) {
         EsvText(stringResource(R.string.provider_copy_1), style = v.captionTextStyle, color = v.colors.muted)
+    }
+}
+
+@Composable
+private fun DeclarativeProviderSection(status: DeclarativeProviderHostStatus) {
+    val v = LocalEsvVisuals.current
+    val presentation = DeclarativeProviderPresentationPolicy.present(status)
+    val lines = presentation.lines.map { line ->
+        when (line) {
+            is DeclarativeProviderLine.Resource -> stringResource(line.resId)
+            is DeclarativeProviderLine.TargetCounts -> stringResource(line.resId, line.configured, line.active)
+        }
+    }
+    ProviderSection(stringResource(presentation.titleRes), lines) {
+        EsvText(stringResource(presentation.noteRes), style = v.captionTextStyle, color = v.colors.muted)
     }
 }
 

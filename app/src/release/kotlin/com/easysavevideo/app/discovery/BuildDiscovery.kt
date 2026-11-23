@@ -1,11 +1,15 @@
 package com.easysavevideo.app.discovery
 
 import com.easysavevideo.discovery.ProviderRegistry
+import com.easysavevideo.discovery.VideoSearchProvider
 
 /** Explicit local source configuration only; an empty registry remains fully supported. */
 object BuildDiscovery {
     const val supportsDemo = false
     @Suppress("UNUSED_PARAMETER")
-    fun registry(demoEnabled: Boolean, commonsEnabled: Boolean = true, searxng: SearxngSourceConfiguration? = null): ProviderRegistry =
-        ProviderRegistry(SearxngSourceRegistration.bindGeneration(CommonsSourceRegistration.providers(commonsEnabled) + SearxngSourceRegistration.providers(searxng), searxng, commonsEnabled))
+    fun registry(demoEnabled: Boolean, commonsEnabled: Boolean = true, searxng: SearxngSourceConfiguration? = null,
+        declarativeProviders: List<VideoSearchProvider> = DeclarativeProviderRegistration.providers()): ProviderRegistry =
+        ProviderRegistry(SearxngSourceRegistration.bindGeneration(
+            CommonsSourceRegistration.providers(commonsEnabled) + SearxngSourceRegistration.providers(searxng) + declarativeProviders,
+            searxng, commonsEnabled))
 }

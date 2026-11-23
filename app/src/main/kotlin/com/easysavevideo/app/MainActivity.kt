@@ -91,6 +91,7 @@ import com.easysavevideo.save.MediaCommitReceipt
 import com.easysavevideo.core.model.TaskMethod
 import com.easysavevideo.app.discovery.AndroidDiscoveryController
 import com.easysavevideo.app.discovery.CommonsSourceRegistration
+import com.easysavevideo.app.discovery.DeclarativeProviderRegistration
 import com.easysavevideo.app.discovery.ProviderManagementController
 import com.easysavevideo.app.discovery.ProviderManagementState
 import com.easysavevideo.discovery.SeenEvent
@@ -963,7 +964,8 @@ class MainActivity : ComponentActivity() {
                         onAutoRefresh = { if (sourcePresentationCurrent()) providerManagement.refreshAutomatically() },
                         onRejectCandidate = { if (managementCurrent()) providerManagement.rejectCandidate() },
                         onRollback = { if (managementCurrent()) providerManagement.rollback() },
-                        onBack = { if (sourcePresentationCurrent()) { providerManagement.setActive(false); backTo(EsvDestination.SETTINGS) } })
+                        onBack = { if (sourcePresentationCurrent()) { providerManagement.setActive(false); backTo(EsvDestination.SETTINGS) } },
+                        declarativeStatus = DeclarativeProviderRegistration.status())
                 }
                 else if (route == EsvDestination.DISCOVER) {
                     // No browser text crosses into Discovery's unsaved address draft.

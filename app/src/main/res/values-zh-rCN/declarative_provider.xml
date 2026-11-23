@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="declarative_provider_title">签名声明式 Provider</string>
+    <string name="declarative_provider_gate_closed">解释器门禁：默认关闭（本版本未启用）</string>
+    <string name="declarative_provider_gate_open">解释器门禁：已开启</string>
+    <string name="declarative_provider_targets_none">已准入规则目标：无（已配置 0 个，生效 0 个）</string>
+    <string name="declarative_provider_targets_count">已准入规则目标：已配置 %1$d 个，生效 %2$d 个</string>
+    <string name="declarative_provider_roots_missing">规则包与安全策略验签根：未配置</string>
+    <string name="declarative_provider_roots_partial">规则包与安全策略验签根：仅部分配置</string>
+    <string name="declarative_provider_roots_configured">规则包与安全策略验签根：已配置</string>
+    <string name="declarative_provider_endpoint_missing">远程仓库端点：未配置（不发起远程检查）</string>
+    <string name="declarative_provider_endpoint_configured">远程仓库端点：已配置</string>
+    <string name="declarative_provider_note">启用签名 JSON/HTML 声明式规则需单独门禁审批、受信验签根与固定目标。零来源时浏览器与普通保存仍可正常使用。</string>
+</resources>

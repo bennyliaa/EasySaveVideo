@@ -49,6 +49,7 @@ data class DiscoveryUiState(
     val powerScenarioId: String? = null,
     val osPower: DiscoveryOsPowerSnapshot = DiscoveryOsPowerSnapshot(),
     val sourceRevision: Long = -1L,
+    val declarativeSourceRevision: Long = -1L,
     val configurationIntent: Long = 0L,
     val thumbnailGeneration: Long = -1L,
     val pendingCandidates: List<PendingVideoCandidate> = emptyList(),
@@ -69,6 +70,14 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
     private val appContext = context.applicationContext
     private val thumbnails = AndroidDiscoveryThumbnails()
     private val thumbnailMaintenanceSubscription = CommonsSourceRegistration.subscribeThumbnailWithdrawal(thumbnails::withdraw)
+    private val declarativeChangeSubscription = DeclarativeProviderRegistration.subscribeChanges {
+        if (!closed.get()) submit {
+            if (!closed.get() && coordinator != null &&
+                declarativeManagementRevision != DeclarativeProviderRegistration.managementRevision) {
+                initialize(demo)
+            }
+        }
+    }
     private var commonsEnabled: Boolean? = null
     private val io = Executors.newSingleThreadScheduledExecutor { runnable -> Thread(runnable, "esv-discovery-ui").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
@@ -138,6 +147,7 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
     private var unavailable = false
     private var initialized = false
     @Volatile private var managementRevision = -1L
+    @Volatile private var declarativeManagementRevision = -1L
     private var savedViewport: Pair<SessionStamp, Int>? = null
     private var readingRestoreProof: DiscoveryReadingRestoreProof? = null
     private var polling: ScheduledFuture<*>? = null
@@ -181,6 +191,7 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
     @Volatile private var filterIntentGeneration = 0L
     val filterControlsBusy: Boolean get() = filterSearchPending || filterSourceChangePending || sourceSettings.state.busy ||
         state.sourceRevision != CommonsSourceRegistration.managementRevision ||
+        state.declarativeSourceRevision != DeclarativeProviderRegistration.managementRevision ||
         state.configurationIntent != sourceIntent.get()
     /** Only current, visible Debug controls can arm the next explicit Search. No work is enqueued. */
     internal fun startCommonsStageDiagnostics(expectedRevision: Long, target: DiscoveryControlTarget?, lifecycle: Long): Boolean {
@@ -271,10 +282,14 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
             try {
                 val c = coordinator ?: return@submit
                 if (!initialized || unavailable || intentGeneration != filterIntentGeneration ||
-                    managementRevision != CommonsSourceRegistration.managementRevision || target != currentControlTarget(c) || demo != expected.demo) return@submit
+                    managementRevision != CommonsSourceRegistration.managementRevision ||
+                    declarativeManagementRevision != DeclarativeProviderRegistration.managementRevision ||
+                    target != currentControlTarget(c) || demo != expected.demo) return@submit
                 ensureFreshOsSignalsForExplicitDemand(c)
                 if (closed.get() || !initialized || unavailable || coordinator !== c || !foreground || !visible ||
-                    intentGeneration != filterIntentGeneration || managementRevision != CommonsSourceRegistration.managementRevision ||
+                    intentGeneration != filterIntentGeneration ||
+                    managementRevision != CommonsSourceRegistration.managementRevision ||
+                    declarativeManagementRevision != DeclarativeProviderRegistration.managementRevision ||
                     target != currentControlTarget(c) || demo != expected.demo) return@submit
                 pageIndex = 0; pageDemandPending = true; notice = null
                 c.start(SESSION, profile(DiscoveryPresentationPolicy.boundedQuery(expected.query.trim()), filters),
@@ -317,7 +332,9 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         pageDemandPending = true; historyStatistics = null; historyStatisticsUnavailable = false
         coordinator?.close(); runtime?.close(); timer?.close()
         CommonsSourceRegistration.initialize(appContext)
+        DeclarativeProviderRegistration.initialize(appContext)
         managementRevision = CommonsSourceRegistration.managementRevision
+        declarativeManagementRevision = DeclarativeProviderRegistration.managementRevision
         demo = enableDemo && BuildDiscovery.supportsDemo
         if (commonsEnabled == null) commonsEnabled = appContext.getSharedPreferences("discovery_sources", Context.MODE_PRIVATE)
             .getBoolean("commons_enabled", true)
@@ -614,6 +631,7 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
                 val c = coordinator ?: return@submit
                 if (target != currentControlTarget(c) || from != pageIndex || lifecycle != pageLifecycle.get() ||
                     !foreground || !visible || managementRevision != CommonsSourceRegistration.managementRevision ||
+                    declarativeManagementRevision != DeclarativeProviderRegistration.managementRevision ||
                     delta !in setOf(-1, 1)) return@submit
                 val checkpoint = c.currentCheckpoint() ?: return@submit
                 if (delta == -1) {
@@ -623,7 +641,8 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
                     ensureFreshOsSignalsForExplicitDemand(c)
                     if (closed.get() || coordinator !== c || target != currentControlTarget(c) || from != pageIndex ||
                         lifecycle != pageLifecycle.get() || !foreground || !visible ||
-                        managementRevision != CommonsSourceRegistration.managementRevision) return@submit
+                        managementRevision != CommonsSourceRegistration.managementRevision ||
+                        declarativeManagementRevision != DeclarativeProviderRegistration.managementRevision) return@submit
                     if (!DiscoveryPagerPolicy.canAdvance(from, checkpoint.pool.pages.size, c.status()) ||
                         !nextPageDemand.begin(target, from, lifecycle)) return@submit
                     if (lifecycle != pageLifecycle.get() || !foreground || !visible) {
@@ -651,7 +670,8 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
             try {
                 val c = coordinator ?: return@submit
                 if (target != currentControlTarget(c) || from != pageIndex || lifecycle != pageLifecycle.get() ||
-                    !foreground || !visible || managementRevision != CommonsSourceRegistration.managementRevision) return@submit
+                    !foreground || !visible || managementRevision != CommonsSourceRegistration.managementRevision ||
+                    declarativeManagementRevision != DeclarativeProviderRegistration.managementRevision) return@submit
                 val checkpoint = c.currentCheckpoint() ?: return@submit
                 if (checkpoint.pool.pages.none { it.pageIndex == index }) return@submit
                 nextPageDemand.cancel()
@@ -696,7 +716,8 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
                         val c = coordinator
                         if (closed.get() || c == null) { outcome = DiscoveryControlOutcome.STALE; return@guarded }
                         osSignals.revalidate()
-                        val target = if (!closed.get() && managementRevision == CommonsSourceRegistration.managementRevision) currentControlTarget(c) else null
+                        val target = if (!closed.get() && managementRevision == CommonsSourceRegistration.managementRevision &&
+                            declarativeManagementRevision == DeclarativeProviderRegistration.managementRevision) currentControlTarget(c) else null
                         outcome = DiscoveryPresentationPolicy.executeControl(captured, target,
                             c.status().providers.map { it.providerId }.toSet(), c::clearHistory) { profileId, providerId ->
                             c.resetProgress(profileId, providerId)
@@ -781,7 +802,8 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
             val outcome = try {
             val c = coordinator
             val target = if (!closed.get() && !unavailable && c != null &&
-                managementRevision == CommonsSourceRegistration.managementRevision) currentControlTarget(c) else null
+                managementRevision == CommonsSourceRegistration.managementRevision &&
+                declarativeManagementRevision == DeclarativeProviderRegistration.managementRevision) currentControlTarget(c) else null
             // The current DOM candidate detector proves a selected page, not that candidate media
             // equals the provider's video identity. It must never mark that identity as SAVED.
             tracker.completeSave(proof, taskId, media, target,
@@ -813,7 +835,8 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         // Capture before reading page/store state. Never label old work with a later withdrawal epoch.
         val thumbnailSnapshotGeneration = CommonsThumbnailPolicy.publicationGeneration(
             thumbnails.currentGeneration(), thumbnailRequestedIntent.get(), thumbnailAppliedIntent.get())
-        if (!readOnly && coordinator != null && managementRevision != CommonsSourceRegistration.managementRevision) {
+        if (!readOnly && coordinator != null && (managementRevision != CommonsSourceRegistration.managementRevision ||
+                declarativeManagementRevision != DeclarativeProviderRegistration.managementRevision)) {
             initialize(demo); return
         }
         val c = coordinator ?: return
@@ -844,7 +867,7 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
             historyStatisticsUnavailable = historyStatisticsUnavailable, saveActive = saveActive, recordingActive = recordingActive,
             admittedProviderDescriptors = registry.all().map { it.descriptor }, powerScenarioId = appliedPowerScenario,
             osPower = appliedOsPower,
-            sourceRevision = managementRevision, configurationIntent = appliedSourceIntent,
+            sourceRevision = managementRevision, declarativeSourceRevision = declarativeManagementRevision, configurationIntent = appliedSourceIntent,
             thumbnailGeneration = thumbnailSnapshotGeneration,
             pendingCandidates = c.pendingCandidates(), pendingAdmission = c.pendingCandidates().associate { it.candidateId to verificationConfiguration.localSources.status(CandidateUrl(it.canonicalPageUrl)) },
             localSourceAdmission = verificationConfiguration.localSources.status, verificationGeneration = c.verificationGeneration(), verificationSummary = c.verificationSummary(), needsExplicitSearch = updated?.queryAuthorized == false))
@@ -912,6 +935,7 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         revokeCommonsStageDiagnostics()
         localControlOwner.close()
         thumbnailMaintenanceSubscription.close(); thumbnails.close()
+        declarativeChangeSubscription.close()
         pendingBrowserQuery = null
         verificationSubscription?.close(); verificationSubscription = null
         sourceSubscription?.close(); sourceSubscription = null

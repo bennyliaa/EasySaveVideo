@@ -16,9 +16,12 @@ object SearxngSourceRegistration {
     fun bindGeneration(providers: List<VideoSearchProvider>, configuration: SearxngSourceConfiguration?,
         commonsEnabled: Boolean): List<VideoSearchProvider> {
         val key = configurationKey(configuration, commonsEnabled, providers.map { it.descriptor })
-        return providers.map { provider -> object : VideoSearchProvider by provider {
-            override val descriptor = provider.descriptor.copy(version = "cfg1-$key", compatibleCursorVersions = emptySet())
-        } }
+        return providers.map { provider ->
+            if (provider.requiresAuthority) provider
+            else object : VideoSearchProvider by provider {
+                override val descriptor = provider.descriptor.copy(version = "cfg1-$key", compatibleCursorVersions = emptySet())
+            }
+        }
     }
     fun configurationKey(configuration: SearxngSourceConfiguration?, commonsEnabled: Boolean,
         descriptors: List<com.easysavevideo.discovery.ProviderDescriptor>): String = MessageDigest.getInstance("SHA-256")

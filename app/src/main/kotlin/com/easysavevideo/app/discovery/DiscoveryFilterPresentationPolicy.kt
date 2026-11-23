@@ -26,7 +26,8 @@ enum class DiscoveryFilterTextField { QUERY, MINIMUM_SECONDS, MAXIMUM_SECONDS }
 
 data class DiscoveryFilterValidation(val filters: SearchFilters?, val error: String? = null)
 
-data class DiscoverySourceChoice(val namespace: String, val label: String, val synthetic: Boolean = false)
+data class DiscoverySourceChoice(val namespace: String, val label: String, val synthetic: Boolean = false,
+    val candidateOnly: Boolean = false)
 
 /** Pure presentation: no registry construction, provider calls, normalization of queries, or demand. */
 object DiscoveryFilterPresentationPolicy {
@@ -34,18 +35,23 @@ object DiscoveryFilterPresentationPolicy {
     private const val DEMO_NAMESPACE = "local-demo"
 
     /** A descriptor ID is not generally a result namespace. Only these existing bridges prove it. */
-    fun admittedSources(descriptors: List<ProviderDescriptor>, demo: Boolean, text: FilterCopyText = FilterCopyText.CHINESE): List<DiscoverySourceChoice> =
-        descriptors.mapNotNull { descriptor ->
+    fun admittedSources(descriptors: List<ProviderDescriptor>, demo: Boolean, text: FilterCopyText = FilterCopyText.CHINESE,
+        declarativeChoices: List<DiscoverySourceChoice> = DeclarativeProviderRegistration.sourceChoices(descriptors)): List<DiscoverySourceChoice> {
+        val declarativeById = declarativeChoices.associateBy { it.namespace }
+        return descriptors.mapNotNull { descriptor ->
             when {
                 !demo && descriptor.id == CommonsIdentity.PROVIDER_ID ->
                     DiscoverySourceChoice(CommonsIdentity.PROVIDER_ID, CommonsIdentity.SOURCE)
                 !demo && descriptor.id in setOf("searxng-1", "searxng-2", "searxng-3") ->
                     DiscoverySourceChoice(descriptor.id, text.get(FilterCopy.C0, descriptor.id.last()))
+                !demo && descriptor.version != "unavailable" && descriptor.id in declarativeById ->
+                    declarativeById[descriptor.id]
                 demo && descriptor.id == DEMO_NAMESPACE ->
                     DiscoverySourceChoice(DEMO_NAMESPACE, text.get(FilterCopy.C1), synthetic = true)
                 else -> null
             }
         }.distinctBy { it.namespace }
+    }
 
     fun fromProfile(profile: SearchProfile, demo: Boolean): DiscoveryFilterDraft = DiscoveryFilterDraft(
         profile.copy(filters = profile.filters.copy(sourceNamespaces = profile.filters.sourceNamespaces.toSet())), demo)
@@ -160,7 +166,7 @@ object DiscoveryFilterPresentationPolicy {
     fun capabilityText(choice: DiscoverySourceChoice, text: FilterCopyText = FilterCopyText.CHINESE): List<String> = if (choice.synthetic) listOf(
         text.get(FilterCopy.C15),
         text.get(FilterCopy.C16),
-    ) else if (choice.namespace in setOf("searxng-1", "searxng-2", "searxng-3")) listOf(
+    ) else if (choice.candidateOnly || choice.namespace in setOf("searxng-1", "searxng-2", "searxng-3")) listOf(
         text.get(FilterCopy.C17, choice.label),
         text.get(FilterCopy.C18),
         text.get(FilterCopy.C19),

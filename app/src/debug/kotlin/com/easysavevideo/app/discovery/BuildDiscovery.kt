@@ -5,8 +5,11 @@ import com.easysavevideo.discovery.*
 /** Explicitly opt-in, synthetic local fixtures. This file cannot enter the Release source set. */
 object BuildDiscovery {
     const val supportsDemo = true
-    fun registry(demoEnabled: Boolean, commonsEnabled: Boolean = true, searxng: SearxngSourceConfiguration? = null): ProviderRegistry =
-        ProviderRegistry(if (demoEnabled) listOf(DemoVideoProvider()) else SearxngSourceRegistration.bindGeneration(CommonsSourceRegistration.providers(commonsEnabled) + SearxngSourceRegistration.providers(searxng), searxng, commonsEnabled))
+    fun registry(demoEnabled: Boolean, commonsEnabled: Boolean = true, searxng: SearxngSourceConfiguration? = null,
+        declarativeProviders: List<VideoSearchProvider> = DeclarativeProviderRegistration.providers()): ProviderRegistry =
+        ProviderRegistry(if (demoEnabled) listOf(DemoVideoProvider()) else SearxngSourceRegistration.bindGeneration(
+            CommonsSourceRegistration.providers(commonsEnabled) + SearxngSourceRegistration.providers(searxng) + declarativeProviders,
+            searxng, commonsEnabled))
 }
 private class DemoVideoProvider : VideoSearchProvider {
     override val descriptor = ProviderDescriptor("local-demo", "1")

@@ -94,7 +94,7 @@ val contractResourceInputs = fileTree("src/main/res") {
             "ordinary_destination.xml", "ordinary_destination_display.xml", "browser_copy.xml", "bookmark_panel.xml", "history_panel.xml", "browser_permission_notice.xml", "browser_cookie_clear.xml", "save_wifi.xml", "editor_defaults.xml", "video_presence.xml", "browser_js_dialog.xml", "new_tab_search.xml", "directory_batch.xml", "discovery_copy.xml", "discovery_layout.xml",
             "discovery_presentation.xml", "discovery_power.xml", "searxng_settings.xml", "verification_candidate_scope.xml", "filter_copy.xml", "finite_i18n.xml", "save_failure_guidance.xml",
             "library_batch_export.xml", "export_recovery.xml", "save_recovery.xml", "save_evaluation.xml", "save_method_settings.xml", "library_multi.xml", "library_display.xml", "provider_copy.xml",
-            "provider_dialog.xml", "region_validation.xml", "responsive_panes.xml", "runtime_messages.xml", "vault_runtime.xml", "vault_playback.xml", "vault_auto_lock_settings.xml", "vault_thumbnails.xml", "library_v5.xml", "settings_v6.xml", "recording_v7.xml", "editor_preview_v7.xml", "settings_browser_v7.xml", "discovery_controls_v7.xml", "final_*.xml"
+            "provider_dialog.xml", "declarative_provider.xml", "region_validation.xml", "responsive_panes.xml", "runtime_messages.xml", "vault_runtime.xml", "vault_playback.xml", "vault_auto_lock_settings.xml", "vault_thumbnails.xml", "library_v5.xml", "settings_v6.xml", "recording_v7.xml", "editor_preview_v7.xml", "settings_browser_v7.xml", "discovery_controls_v7.xml", "final_*.xml"
         )) include("$locale/$resource")
     }
 }
@@ -125,6 +125,11 @@ val contractSourceInputs = files(
     "src/main/kotlin/com/easysavevideo/app/ui/RuntimeMessageCopy.kt",
     "src/main/kotlin/com/easysavevideo/app/ui/RuntimeMessageResources.kt",
     "src/main/kotlin/com/easysavevideo/app/discovery/CommonsSourceRegistration.kt",
+    "src/main/kotlin/com/easysavevideo/app/discovery/DeclarativeProviderRegistration.kt",
+    "src/main/kotlin/com/easysavevideo/app/discovery/DeclarativeProviderPresentation.kt",
+    "src/main/kotlin/com/easysavevideo/app/discovery/SearxngSourceRegistration.kt",
+    "src/debug/kotlin/com/easysavevideo/app/discovery/BuildDiscovery.kt",
+    "src/release/kotlin/com/easysavevideo/app/discovery/BuildDiscovery.kt",
     "src/main/kotlin/com/easysavevideo/app/discovery/thumbnail/CommonsThumbnailReader.kt",
     "src/main/kotlin/com/easysavevideo/app/discovery/thumbnail/AndroidDiscoveryThumbnails.kt",
     "src/main/kotlin/com/easysavevideo/app/ui/DiscoveryVerificationResources.kt",

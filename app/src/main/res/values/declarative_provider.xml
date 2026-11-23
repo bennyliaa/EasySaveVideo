@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="declarative_provider_title">Signed declarative Provider</string>
+    <string name="declarative_provider_gate_closed">Interpreter gate: closed by default (disabled in this build)</string>
+    <string name="declarative_provider_gate_open">Interpreter gate: enabled</string>
+    <string name="declarative_provider_targets_none">Admitted rule targets: none (0 configured, 0 active)</string>
+    <string name="declarative_provider_targets_count">Admitted rule targets: %1$d configured, %2$d active</string>
+    <string name="declarative_provider_roots_missing">Package and policy signing roots: not configured</string>
+    <string name="declarative_provider_roots_partial">Package and policy signing roots: partially configured</string>
+    <string name="declarative_provider_roots_configured">Package and policy signing roots: configured</string>
+    <string name="declarative_provider_endpoint_missing">Remote repository endpoint: not configured (no remote checks)</string>
+    <string name="declarative_provider_endpoint_configured">Remote repository endpoint: configured</string>
+    <string name="declarative_provider_note">Enabling signed JSON/HTML declarative rules requires a separate gate approval, trusted signing roots, and fixed targets. Browser and ordinary saving work with zero sources.</string>
+</resources>
