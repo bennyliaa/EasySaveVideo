@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_options_section_display">Display &amp; viewing</string>
+    <string name="discovery_options_section_sources">Sources</string>
+    <string name="discovery_options_section_duration">Duration range</string>
+    <string name="discovery_options_section_layout_budget">Layout &amp; request budget</string>
+    <string name="discovery_options_columns_label">Grid columns (%1$d)</string>
+    <string name="discovery_options_intensity_label">Search concurrency</string>
+    <string name="discovery_options_sort_title">Local sorting</string>
+    <string name="discovery_options_draft_modified">Unsaved draft</string>
+    <string name="discovery_options_sources_selected">%1$d selected</string>
+    <string name="discovery_options_sources_reset_all">All sources</string>
+    <string name="discovery_options_duration_min_short">Min (sec)</string>
+    <string name="discovery_options_duration_max_short">Max (sec)</string>
+    <string name="discovery_options_duration_placeholder">No limit</string>
+    <string name="discovery_options_duration_unit">s</string>
+    <string name="discovery_options_duration_clear">Clear</string>
+    <string name="discovery_options_include_unknown_title">Include unknown duration</string>
+    <string name="discovery_options_include_unknown_desc">Keep videos whose length is not reported by the source</string>
+    <string name="discovery_options_safe_search_title">Safe search</string>
+    <string name="discovery_options_safe_search_desc">Filter unsuitable results where sources support it</string>
+    <string name="discovery_options_commons_toggle_title">Wikimedia Commons source</string>
+    <string name="discovery_options_advanced_subtitle">Sort order, columns, request budget, sources &amp; local history</string>
+    <string name="discovery_options_capabilities_show">Source capabilities</string>
+    <string name="discovery_options_capabilities_hide">Hide capabilities</string>
+    <string name="discovery_options_notes_show">Local data &amp; retention notes</string>
+    <string name="discovery_options_notes_hide">Hide notes</string>
+    <string name="discovery_options_source_toggle_add">Select source %1$s (%2$s)</string>
+    <string name="discovery_options_source_toggle_remove">Remove source %1$s (%2$s)</string>
+    <string name="discovery_options_reset_draft_short">Restore applied filters</string>
+    <string name="discovery_options_status_enabled">Enabled</string>
+    <string name="discovery_options_status_disabled">Disabled</string>
+</resources>

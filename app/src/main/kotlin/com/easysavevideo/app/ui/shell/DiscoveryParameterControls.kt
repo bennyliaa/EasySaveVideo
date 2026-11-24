@@ -1,5 +1,6 @@
 package com.easysavevideo.app.ui.shell
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -105,18 +106,35 @@ private fun <T> DiscoveryDropdown(current: T, choices: List<T>, enabled: Boolean
     val v = LocalEsvVisuals.current
     var open by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton(onClick = { open = true }, enabled = enabled, shape = RoundedCornerShape(v.buttonCorner),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = anchorDescription }) {
-            Text(label(current), modifier = Modifier.weight(1f), color = v.colors.text)
-            Icon(EsvGlyphs.chevron, contentDescription = null, Modifier.size(v.iconSize).rotate(90f), tint = v.colors.muted)
+        OutlinedButton(
+            onClick = { open = true },
+            enabled = enabled,
+            shape = RoundedCornerShape(v.corner),
+            border = BorderStroke(v.borderWidth, esvCardBorderColor()),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = v.colors.bg,
+                contentColor = v.colors.text,
+                disabledContainerColor = v.colors.elevated,
+                disabledContentColor = v.colors.muted,
+            ),
+            contentPadding = PaddingValues(horizontal = v.spacingCompact, vertical = v.spacingSmall),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = anchorDescription },
+        ) {
+            Text(
+                text = label(current),
+                style = esvCompactBodyStyle(),
+                color = if (enabled) v.colors.text else v.colors.muted,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(EsvGlyphs.chevron, contentDescription = null, Modifier.size(18.dp).rotate(90f), tint = v.colors.muted)
         }
         // Opens near the current value (two rows of context above it) instead of always at the first choice.
         val itemPx = with(LocalDensity.current) { 48.dp.roundToPx() }
         val menuScroll = remember(open, current) { ScrollState((choices.indexOf(current) - 2).coerceAtLeast(0) * itemPx) }
         DropdownMenu(expanded = open && enabled, onDismissRequest = { open = false }, scrollState = menuScroll,
-            modifier = Modifier.heightIn(max = 360.dp)) { EsvWindowLocale {
+            containerColor = v.colors.surface, modifier = Modifier.heightIn(max = 360.dp)) { EsvWindowLocale {
             choices.forEach { choice ->
-                DropdownMenuItem(text = { Text(label(choice), color = v.colors.text) },
+                DropdownMenuItem(text = { Text(label(choice), style = esvCompactBodyStyle(), color = v.colors.text) },
                     onClick = { open = false; if (choice != current) onSelect(choice) },
                     leadingIcon = if (choice == current) { { Icon(EsvGlyphs.check, contentDescription = null, tint = v.colors.accent) } } else null,
                     modifier = Modifier.heightIn(min = 48.dp).semantics { selected = choice == current })

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_options_section_display">显示与浏览</string>
+    <string name="discovery_options_section_sources">视频来源</string>
+    <string name="discovery_options_section_duration">时长范围</string>
+    <string name="discovery_options_section_layout_budget">布局与请求预算</string>
+    <string name="discovery_options_columns_label">网格列数（当前 %1$d 列）</string>
+    <string name="discovery_options_intensity_label">并发请求强度</string>
+    <string name="discovery_options_sort_title">本地排序</string>
+    <string name="discovery_options_draft_modified">草稿已修改</string>
+    <string name="discovery_options_sources_selected">已选 %1$d 项</string>
+    <string name="discovery_options_sources_reset_all">全部来源</string>
+    <string name="discovery_options_duration_min_short">最短（秒）</string>
+    <string name="discovery_options_duration_max_short">最长（秒）</string>
+    <string name="discovery_options_duration_placeholder">不限</string>
+    <string name="discovery_options_duration_unit">秒</string>
+    <string name="discovery_options_duration_clear">清空</string>
+    <string name="discovery_options_include_unknown_title">包含未知时长</string>
+    <string name="discovery_options_include_unknown_desc">保留来源未标注时长的视频结果</string>
+    <string name="discovery_options_safe_search_title">安全搜索</string>
+    <string name="discovery_options_safe_search_desc">优先过滤不适宜内容（仅作用于支持的来源）</string>
+    <string name="discovery_options_commons_toggle_title">Wikimedia Commons 来源</string>
+    <string name="discovery_options_advanced_subtitle">排序、列数、请求预算、来源配置与本地历史</string>
+    <string name="discovery_options_capabilities_show">查看来源能力说明</string>
+    <string name="discovery_options_capabilities_hide">收起来源能力说明</string>
+    <string name="discovery_options_notes_show">查看本地统计与保留说明</string>
+    <string name="discovery_options_notes_hide">收起说明</string>
+    <string name="discovery_options_source_toggle_add">选择来源 %1$s（%2$s）</string>
+    <string name="discovery_options_source_toggle_remove">取消选择来源 %1$s（%2$s）</string>
+    <string name="discovery_options_reset_draft_short">放弃草稿并恢复</string>
+    <string name="discovery_options_status_enabled">已启用</string>
+    <string name="discovery_options_status_disabled">未启用</string>
+</resources>

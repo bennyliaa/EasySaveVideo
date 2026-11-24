@@ -16,11 +16,14 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +74,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import com.easysavevideo.discovery.thumbnail.DiscoveryThumbnailStatus
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.Icon
@@ -266,131 +270,386 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     }
     val optionsContent: @Composable (Modifier, DiscoveryFilterPanelPresentation) -> Unit = { panelModifier, presentation ->
         val panel = discoveryFilterPanelVisuals(v, presentation)
+        val cardColor = discoveryOptionsCardContainer(presentation)
+        val compactScale = LocalDensity.current.fontScale <= 1.3f
+        var showCapabilities by rememberSaveable { mutableStateOf(false) }
+        var showHistoryNotes by rememberSaveable { mutableStateOf(false) }
+        val draftDirty = DiscoveryFilterPresentationPolicy.isDirty(draft)
+        val controlReady = active && state.controlTarget != null && !state.storageUnavailable &&
+            !controller.localControlState.busy && localControlPrompt == null
         Column(panelModifier.fillMaxWidth().background(panel.background, RoundedCornerShape(panel.corner))
-            .padding(v.spacingLarge).verticalScroll(optionsScroll), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-            EsvText(stringResource(R.string.flow_discoveryscreen_21), style = v.titleTextStyle)
-            EsvButton(stringResource(R.string.flow_discoveryscreen_22), onClick = { options = false })
-            state.notice?.let { EsvText(DiscoveryPresentationPolicy.noticeText(it, presentationCopy), style = v.captionTextStyle) }
+            .clip(RoundedCornerShape(panel.corner))
+            .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(panel.corner))
+            .padding(v.spacingLarge).verticalScroll(optionsScroll), verticalArrangement = Arrangement.spacedBy(v.spacingCompact)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
+            ) {
+                Box(
+                    Modifier.size(36.dp).background(v.colors.accent.copy(alpha = 0.12f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(EsvGlyphs.filter, contentDescription = null, modifier = Modifier.size(18.dp), tint = v.colors.accent)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+                    EsvText(stringResource(R.string.flow_discoveryscreen_21), style = v.titleTextStyle, maxLines = 2)
+                    if (draftDirty) {
+                        DiscoveryOptionsBadge(stringResource(R.string.discovery_options_draft_modified), highlighted = true)
+                    }
+                }
+                EsvButton(stringResource(R.string.flow_discoveryscreen_22), onClick = { options = false })
+            }
+            if (state.notice != null) {
+                DiscoveryOptionsNoticeBanner {
+                    state.notice?.let { EsvText(DiscoveryPresentationPolicy.noticeText(it, presentationCopy), style = v.captionTextStyle) }
+                }
+            }
             // Common choices first (policy, page size, source and duration draft); the rest is one tap away.
-            TextButton(onClick = { advancedOptions = !advancedOptions }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(if (advancedOptions) R.string.discovery_visual_advanced_hide else R.string.discovery_visual_advanced_show))
+            DiscoveryOptionsSectionCard(
+                title = stringResource(R.string.discovery_options_section_display),
+                containerColor = cardColor,
+                icon = EsvGlyphs.list,
+            ) {
+                EsvText(stringResource(R.string.flow_discoveryscreen_25), style = v.captionTextStyle, color = v.colors.muted)
+                // V7 B4: dropdown/segmented controls; the panel keeps its 10..100 page steps and the 1..6 columns.
+                DiscoveryRepeatDropdown(settings.repeatPolicy, settingsEditable) { onSettings(SettingsEdit.DiscoveryRepeat(it)) }
+                EsvText(stringResource(R.string.discovery_copy_18, settings.pageSize, settings.columns), style = v.captionTextStyle, color = v.colors.muted)
+                DiscoveryPageSizeDropdown(settings.pageSize, discoveryPanelPageSizeChoices(settings.pageSize), settingsEditable) {
+                    onSettings(SettingsEdit.DiscoveryPageSizeSet(it))
+                }
             }
+            DiscoveryOptionsSectionCard(
+                title = stringResource(R.string.flow_discoveryscreen_35),
+                containerColor = cardColor,
+                icon = EsvGlyphs.filter,
+                trailing = {
+                    DiscoveryOptionsBadge(
+                        text = if (draft.sourceNamespaces.isEmpty()) stringResource(R.string.discovery_options_sources_reset_all)
+                        else stringResource(R.string.discovery_options_sources_selected, draft.sourceNamespaces.size),
+                        highlighted = draft.sourceNamespaces.isNotEmpty(),
+                    )
+                },
+            ) {
+                EsvText(stringResource(R.string.discovery_options_section_sources), style = esvCompactBodyStyle().copy(fontWeight = FontWeight.Medium))
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    DiscoveryOptionsSourceChip(
+                        label = stringResource(R.string.discovery_copy_27),
+                        selected = draft.sourceNamespaces.isEmpty(),
+                        enabled = editable,
+                        contentDescription = stringResource(R.string.discovery_copy_27),
+                        filledPrimary = true,
+                        onClick = { edit(draft.copy(sourceNamespaces = emptySet())) },
+                    )
+                    choices.forEach { choice ->
+                        val selected = DiscoveryFilterPresentationPolicy.isSelected(draft.sourceNamespaces, choice.namespace)
+                        DiscoveryOptionsSourceChip(
+                            label = choice.label,
+                            selected = selected,
+                            enabled = editable && (selected || draft.sourceNamespaces.size < 100),
+                            contentDescription = stringResource(
+                                if (selected) R.string.discovery_options_source_toggle_remove else R.string.discovery_options_source_toggle_add,
+                                choice.label,
+                                choice.namespace,
+                            ),
+                            showRemoveCue = selected,
+                            onClick = {
+                                edit(
+                                    if (selected) DiscoveryFilterPresentationPolicy.removeSource(draft, choice.namespace)
+                                    else DiscoveryFilterPresentationPolicy.addSource(draft, choice),
+                                )
+                            },
+                        )
+                    }
+                }
+                if (choices.isEmpty()) EsvText(stringResource(R.string.flow_discoveryscreen_37), style = v.captionTextStyle, color = v.colors.muted)
+                DiscoveryFilterPresentationPolicy.unavailableNamespaces(draft.sourceNamespaces, choices).forEach { namespace ->
+                    DiscoveryOptionsInfoBox(error = true) {
+                        EsvText(stringResource(R.string.discovery_copy_31, namespace), style = v.captionTextStyle, color = v.colors.error)
+                        EsvDestructiveButton(
+                            if (draft.sourceNamespaces.size == 1) stringResource(R.string.discovery_copy_32, namespace) else stringResource(R.string.discovery_copy_30, namespace),
+                            onClick = { edit(DiscoveryFilterPresentationPolicy.removeSource(draft, namespace)) },
+                            enabled = editable,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                EsvText(stringResource(R.string.flow_discoveryscreen_39), style = v.captionTextStyle, color = v.colors.muted)
+                HorizontalDivider(color = v.colors.border.copy(alpha = 0.14f))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    EsvText(stringResource(R.string.discovery_options_section_duration), style = esvCompactBodyStyle().copy(fontWeight = FontWeight.Medium))
+                    if (draft.minimumSeconds.isNotEmpty() || draft.maximumSeconds.isNotEmpty()) {
+                        TextButton(
+                            onClick = { edit(draft.copy(minimumSeconds = "", maximumSeconds = "")) },
+                            enabled = editable,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.discovery_options_duration_clear), style = esvChipStyle(), color = v.colors.accent)
+                        }
+                    }
+                }
+                val minShort = stringResource(R.string.discovery_options_duration_min_short)
+                val maxShort = stringResource(R.string.discovery_options_duration_max_short)
+                val minFull = stringResource(R.string.discovery_copy_33)
+                val maxFull = stringResource(R.string.discovery_copy_34)
+                val durPlaceholder = stringResource(R.string.discovery_options_duration_placeholder)
+                val durUnit = stringResource(R.string.discovery_options_duration_unit)
+                if (compactScale) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall), verticalAlignment = Alignment.Top) {
+                        DurationFilterField(minShort, draft.minimumSeconds, editable, Modifier.weight(1f), minFull, durPlaceholder, durUnit) {
+                            editText(DiscoveryFilterTextField.MINIMUM_SECONDS, it)
+                        }
+                        DurationFilterField(maxShort, draft.maximumSeconds, editable, Modifier.weight(1f), maxFull, durPlaceholder, durUnit) {
+                            editText(DiscoveryFilterTextField.MAXIMUM_SECONDS, it)
+                        }
+                    }
+                } else {
+                    DurationFilterField(minShort, draft.minimumSeconds, editable, Modifier.fillMaxWidth(), minFull, durPlaceholder, durUnit) {
+                        editText(DiscoveryFilterTextField.MINIMUM_SECONDS, it)
+                    }
+                    DurationFilterField(maxShort, draft.maximumSeconds, editable, Modifier.fillMaxWidth(), maxFull, durPlaceholder, durUnit) {
+                        editText(DiscoveryFilterTextField.MAXIMUM_SECONDS, it)
+                    }
+                }
+                EsvText(stringResource(R.string.discovery_copy_35), style = v.captionTextStyle, color = v.colors.muted)
+                HorizontalDivider(color = v.colors.border.copy(alpha = 0.14f))
+                DiscoveryOptionsSwitchRow(
+                    title = stringResource(R.string.discovery_options_include_unknown_title),
+                    subtitle = stringResource(R.string.discovery_options_include_unknown_desc),
+                    icon = EsvGlyphs.history,
+                    checked = draft.includeUnknownDuration,
+                    enabled = editable,
+                ) { checked ->
+                    edit(draft.copy(includeUnknownDuration = checked))
+                }
+                DiscoveryOptionsSwitchRow(
+                    title = stringResource(R.string.discovery_options_safe_search_title),
+                    subtitle = stringResource(R.string.discovery_options_safe_search_desc),
+                    icon = EsvGlyphs.shield,
+                    checked = draft.safeSearch,
+                    enabled = editable,
+                ) { checked ->
+                    if (!checked) editClaim?.takeIf(::currentClaimValid)?.let { safeDisableConfirm = it }
+                    else edit(draft.copy(safeSearch = true))
+                }
+                validation.error?.let { err ->
+                    DiscoveryOptionsNoticeBanner(error = true) {
+                        EsvText(err, style = v.captionTextStyle, color = v.colors.error)
+                    }
+                }
+                // An accepted search closes the options surface so the results are not hidden behind it.
+                EsvCompactPrimaryButton(
+                    stringResource(R.string.flow_discoveryscreen_43),
+                    onClick = { if (search()) options = false },
+                    enabled = canSearch,
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = EsvGlyphs.search,
+                )
+                if (draftDirty) {
+                    EsvSecondaryButton(
+                        stringResource(R.string.discovery_options_reset_draft_short),
+                        onClick = { edit(DiscoveryFilterPresentationPolicy.fromProfile(state.profile, state.demo)) },
+                        enabled = editable,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                EsvText(stringResource(R.string.discovery_copy_26), style = v.captionTextStyle, color = v.colors.muted)
+            }
+            DiscoveryOptionsAdvancedToggle(
+                expanded = advancedOptions,
+                title = stringResource(if (advancedOptions) R.string.discovery_visual_advanced_hide else R.string.discovery_visual_advanced_show),
+                subtitle = stringResource(R.string.discovery_options_advanced_subtitle),
+                containerColor = cardColor,
+                onToggle = { advancedOptions = !advancedOptions },
+            )
+            // Advanced: sort, layout/request budget, applied summary, source management and local history controls.
             if (advancedOptions) {
-            EsvText(stringResource(R.string.flow_discoveryscreen_23), style = v.captionTextStyle)
-            ResultSort.entries.forEach { order ->
-                EsvButton((if (state.profile.sortOrder == order) "✓ " else "") + DiscoveryPresentationPolicy.sortLabel(order, presentationCopy),
-                    onClick = { controller.updateSort(order) }, enabled = state.ready && !state.storageUnavailable)
-            }
-            EsvText(stringResource(R.string.discovery_copy_17), style = v.captionTextStyle)
-            }
-            EsvText(stringResource(R.string.flow_discoveryscreen_25), style = v.captionTextStyle)
-            // V7 B4: dropdown/segmented controls; the panel keeps its 10..100 page steps and the 1..6 columns.
-            DiscoveryRepeatDropdown(settings.repeatPolicy, settingsEditable) { onSettings(SettingsEdit.DiscoveryRepeat(it)) }
-            EsvText(stringResource(R.string.discovery_copy_18, settings.pageSize, settings.columns), style = v.captionTextStyle)
-            DiscoveryPageSizeDropdown(settings.pageSize, discoveryPanelPageSizeChoices(settings.pageSize), settingsEditable) {
-                onSettings(SettingsEdit.DiscoveryPageSizeSet(it))
-            }
-            if (advancedOptions) {
-            DiscoveryColumnsSegmented(settings.columns, settingsEditable) { onSettings(SettingsEdit.DiscoveryColumnsSet(it)) }
-            DiscoveryIntensitySegmented(settings.mode, settingsEditable) { onSettings(SettingsEdit.DiscoveryIntensity(it)) }
-            DiscoveryPowerControls(state, controller)
-            EsvText(stringResource(R.string.flow_discoveryscreen_31), style = v.titleTextStyle)
-            if (appliedReadable) {
-                EsvText(stringResource(R.string.discovery_copy_22, DiscoveryFilterPresentationPolicy.sourceSummary(state.profile.filters, choices, filterCopy)), style = v.captionTextStyle)
-                EsvText(DiscoveryFilterPresentationPolicy.durationSummary(state.profile.filters, filterCopy), style = v.captionTextStyle)
-                EsvText(stringResource(R.string.discovery_copy_25, if (state.profile.filters.safeSearch) stringResource(R.string.discovery_copy_23) else stringResource(R.string.discovery_copy_24)), style = v.captionTextStyle)
-            } else EsvText(stringResource(R.string.flow_discoveryscreen_34), style = v.captionTextStyle)
-            }
-            EsvText(stringResource(R.string.flow_discoveryscreen_35), style = v.titleTextStyle)
-            EsvText(stringResource(R.string.discovery_copy_26), style = v.captionTextStyle)
-            EsvButton((if (draft.sourceNamespaces.isEmpty()) "✓ " else "") + stringResource(R.string.discovery_copy_27), onClick = {
-                edit(draft.copy(sourceNamespaces = emptySet()))
-            }, enabled = editable)
-            if (choices.isEmpty()) EsvText(stringResource(R.string.flow_discoveryscreen_37), style = v.captionTextStyle)
-            choices.forEach { choice ->
-                val selected = DiscoveryFilterPresentationPolicy.isSelected(draft.sourceNamespaces, choice.namespace)
-                EsvButton((if (selected) "✓ " else stringResource(R.string.discovery_copy_28)) + "${choice.label} [${choice.namespace}]", onClick = {
-                    edit(DiscoveryFilterPresentationPolicy.addSource(draft, choice))
-                }, enabled = editable && !selected && draft.sourceNamespaces.size < 100)
-                if (selected) EsvButton(if (draft.sourceNamespaces.size == 1) stringResource(R.string.discovery_copy_29) else stringResource(R.string.discovery_copy_30, choice.namespace), onClick = {
-                    edit(DiscoveryFilterPresentationPolicy.removeSource(draft, choice.namespace))
-                }, enabled = editable)
-            }
-            DiscoveryFilterPresentationPolicy.unavailableNamespaces(draft.sourceNamespaces, choices).forEach { namespace ->
-                EsvText(stringResource(R.string.discovery_copy_31, namespace), style = v.captionTextStyle, color = v.colors.error)
-                EsvButton(if (draft.sourceNamespaces.size == 1) stringResource(R.string.discovery_copy_32, namespace) else stringResource(R.string.discovery_copy_30, namespace), onClick = {
-                    edit(DiscoveryFilterPresentationPolicy.removeSource(draft, namespace))
-                }, enabled = editable)
-            }
-            EsvText(stringResource(R.string.flow_discoveryscreen_39), style = v.captionTextStyle)
-            DurationFilterField(stringResource(R.string.discovery_copy_33), draft.minimumSeconds, editable) {
-                editText(DiscoveryFilterTextField.MINIMUM_SECONDS, it)
-            }
-            DurationFilterField(stringResource(R.string.discovery_copy_34), draft.maximumSeconds, editable) {
-                editText(DiscoveryFilterTextField.MAXIMUM_SECONDS, it)
-            }
-            EsvText(stringResource(R.string.discovery_copy_35), style = v.captionTextStyle)
-            EsvButton(stringResource(R.string.discovery_copy_36, if (draft.includeUnknownDuration) stringResource(R.string.discovery_copy_23) else stringResource(R.string.discovery_copy_24)), onClick = {
-                edit(draft.copy(includeUnknownDuration = !draft.includeUnknownDuration))
-            }, enabled = editable)
-            EsvButton(stringResource(R.string.discovery_copy_37, if (draft.safeSearch) stringResource(R.string.discovery_copy_23) else stringResource(R.string.discovery_copy_24)), onClick = {
-                if (draft.safeSearch) editClaim?.takeIf(::currentClaimValid)?.let { safeDisableConfirm = it }
-                else edit(draft.copy(safeSearch = true))
-            }, enabled = editable)
-            validation.error?.let { EsvText(it, style = v.captionTextStyle, color = v.colors.error) }
-            // An accepted search closes the options surface so the results are not hidden behind it.
-            EsvButton(stringResource(R.string.flow_discoveryscreen_43), onClick = { if (search()) options = false }, enabled = canSearch)
-            EsvSecondaryButton(stringResource(R.string.flow_discoveryscreen_44), onClick = {
-                edit(DiscoveryFilterPresentationPolicy.fromProfile(state.profile, state.demo))
-            }, enabled = editable && DiscoveryFilterPresentationPolicy.isDirty(draft))
-            // Advanced: source capabilities, source management and local history controls.
-            if (advancedOptions) {
-            EsvText(stringResource(R.string.flow_discoveryscreen_45), style = v.titleTextStyle)
-            choices.forEach { choice -> DiscoveryFilterPresentationPolicy.capabilityText(choice, filterCopy, openSourceCopy).forEach {
-                EsvText(it, style = v.captionTextStyle)
-            } }
-            DiscoveryFilterPresentationPolicy.unknownDescriptorIds(state.admittedProviderDescriptors, choices).forEach {
-                EsvText(stringResource(R.string.discovery_copy_38, it), style = v.captionTextStyle)
-            }
-            EsvText(DiscoveryFilterPresentationPolicy.nativeHistoryNotice(filterCopy), style = v.captionTextStyle)
-            EsvText(if (state.commonsConfigured) stringResource(R.string.discovery_copy_39) else stringResource(R.string.discovery_copy_40), style = v.captionTextStyle)
-            EsvButton(stringResource(R.string.flow_discoveryscreen_47), onClick = { options = false; onManageProviders() })
-            if (state.commonsConfigured) EsvButton(stringResource(R.string.discovery_copy_41, if (state.commonsEnabled) stringResource(R.string.discovery_copy_23) else stringResource(R.string.discovery_copy_24)),
-                onClick = { controller.enableCommons(!state.commonsEnabled) })
-            SearxngSourceSettings(controller.sourceSettings)
-            VerificationServiceSettings(controller.verificationSettings)
-            EsvText(stringResource(R.string.flow_discoveryscreen_49), style = v.titleTextStyle)
-            EsvText(stringResource(R.string.discovery_copy_42), style = v.captionTextStyle)
-            EsvText(stringResource(R.string.discovery_copy_43), style = v.captionTextStyle)
-            if (state.demo) EsvText(stringResource(R.string.discovery_copy_44), style = v.captionTextStyle, color = v.colors.error)
-            DiscoveryPrivacyOperationStatus(controller) { localControlActive }
-            if (localControlState.stale) {
-                EsvText(stringResource(R.string.discovery_privacy_stale), style = v.captionTextStyle, color = v.colors.error)
-                EsvButton(stringResource(R.string.discovery_privacy_dismiss), onClick = localControlActions::dismissStale, enabled = active)
-            }
-            val statistics = state.historyStatistics
-            if (statistics != null) {
-                EsvText(DiscoveryPresentationPolicy.statisticsText(stringResource(R.string.discovery_copy_45), statistics.currentProfile, presentationCopy), style = v.captionTextStyle)
-                EsvText(DiscoveryPresentationPolicy.statisticsText(stringResource(R.string.discovery_copy_46), statistics.allProfiles, presentationCopy), style = v.captionTextStyle)
-            } else EsvText(if (state.historyStatisticsUnavailable || state.storageUnavailable) stringResource(R.string.discovery_copy_47)
-                else stringResource(R.string.discovery_copy_48), style = v.captionTextStyle)
-            EsvButton(stringResource(R.string.flow_discoveryscreen_53), onClick = { controller.refreshHistoryStatistics(state.controlTarget) },
-                enabled = active && state.controlTarget != null && !state.storageUnavailable && !controller.localControlState.busy && localControlPrompt == null)
-            EsvText(DiscoveryPresentationPolicy.retentionNotice(copy = presentationCopy), style = v.captionTextStyle)
-            EsvButton(stringResource(R.string.discovery_copy_49), onClick = {
-                localControlActions.begin(DiscoveryLocalAction.CLEAR_CURRENT_HISTORY)
-            }, enabled = active && state.controlTarget != null && !state.storageUnavailable && !controller.localControlState.busy && localControlPrompt == null)
-            EsvButton(stringResource(R.string.discovery_copy_50), onClick = {
-                localControlActions.begin(DiscoveryLocalAction.CLEAR_ALL_HISTORY)
-            }, enabled = active && state.controlTarget != null && !state.storageUnavailable && !controller.localControlState.busy && localControlPrompt == null)
-            state.status?.providers?.forEach { progress ->
-                EsvText(DiscoveryPresentationPolicy.providerProgressText(progress, presentationCopy), style = v.captionTextStyle)
-                EsvButton(stringResource(R.string.discovery_copy_51, progress.providerId), onClick = {
-                    localControlActions.begin(DiscoveryLocalAction.RESET_PROVIDER_PROGRESS, progress.providerId)
-                }, enabled = active && state.controlTarget != null && !state.storageUnavailable && !controller.localControlState.busy && localControlPrompt == null)
-            }
-            EsvText(stringResource(R.string.discovery_copy_52), style = v.captionTextStyle)
-            if (BuildDiscovery.supportsDemo) EsvButton(if (state.demo) stringResource(R.string.discovery_copy_53) else stringResource(R.string.discovery_copy_54), onClick = { controller.enableDemo(!state.demo); options = false })
+                DiscoveryOptionsSectionCard(
+                    title = stringResource(R.string.discovery_options_sort_title),
+                    containerColor = cardColor,
+                    icon = EsvGlyphs.list,
+                ) {
+                    EsvText(stringResource(R.string.flow_discoveryscreen_23), style = v.captionTextStyle, color = v.colors.muted)
+                    val sortEnabled = state.ready && !state.storageUnavailable
+                    val sortRows = if (compactScale) ResultSort.entries.chunked(2) else ResultSort.entries.map { listOf(it) }
+                    Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                        sortRows.forEach { pair ->
+                            Row(
+                                Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                                horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
+                            ) {
+                                pair.forEach { order ->
+                                    DiscoveryOptionsChoiceChip(
+                                        label = DiscoveryPresentationPolicy.sortLabel(order, presentationCopy),
+                                        selected = state.profile.sortOrder == order,
+                                        enabled = sortEnabled,
+                                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                                        onClick = { controller.updateSort(order) },
+                                    )
+                                }
+                                if (compactScale && pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    EsvText(stringResource(R.string.discovery_copy_17), style = v.captionTextStyle, color = v.colors.muted)
+                }
+                DiscoveryOptionsSectionCard(
+                    title = stringResource(R.string.discovery_options_section_layout_budget),
+                    containerColor = cardColor,
+                    icon = EsvGlyphs.grid,
+                ) {
+                    EsvText(stringResource(R.string.discovery_options_columns_label, settings.columns), style = v.captionTextStyle, color = v.colors.muted)
+                    DiscoveryColumnsSegmented(settings.columns, settingsEditable) { onSettings(SettingsEdit.DiscoveryColumnsSet(it)) }
+                    EsvText(stringResource(R.string.discovery_options_intensity_label), style = v.captionTextStyle, color = v.colors.muted)
+                    DiscoveryIntensitySegmented(settings.mode, settingsEditable) { onSettings(SettingsEdit.DiscoveryIntensity(it)) }
+                    HorizontalDivider(color = v.colors.border.copy(alpha = 0.14f))
+                    DiscoveryPowerControls(state, controller)
+                }
+                DiscoveryOptionsSectionCard(
+                    title = stringResource(R.string.flow_discoveryscreen_31),
+                    containerColor = cardColor,
+                    icon = EsvGlyphs.check,
+                ) {
+                    DiscoveryOptionsInfoBox {
+                        if (appliedReadable) {
+                            EsvText(stringResource(R.string.discovery_copy_22, DiscoveryFilterPresentationPolicy.sourceSummary(state.profile.filters, choices, filterCopy)), style = v.captionTextStyle)
+                            EsvText(DiscoveryFilterPresentationPolicy.durationSummary(state.profile.filters, filterCopy), style = v.captionTextStyle)
+                            EsvText(stringResource(R.string.discovery_copy_25, if (state.profile.filters.safeSearch) stringResource(R.string.discovery_copy_23) else stringResource(R.string.discovery_copy_24)), style = v.captionTextStyle)
+                        } else {
+                            EsvText(stringResource(R.string.flow_discoveryscreen_34), style = v.captionTextStyle, color = v.colors.muted)
+                        }
+                    }
+                }
+                DiscoveryOptionsSectionCard(
+                    title = stringResource(R.string.flow_discoveryscreen_45),
+                    containerColor = cardColor,
+                    icon = EsvGlyphs.tools,
+                ) {
+                    EsvSecondaryButton(
+                        stringResource(R.string.flow_discoveryscreen_47),
+                        onClick = { options = false; onManageProviders() },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (state.commonsConfigured) {
+                        DiscoveryOptionsSwitchRow(
+                            title = stringResource(R.string.discovery_options_commons_toggle_title),
+                            subtitle = stringResource(R.string.discovery_copy_39),
+                            checked = state.commonsEnabled,
+                            enabled = true,
+                        ) { enabled ->
+                            controller.enableCommons(enabled)
+                        }
+                    } else {
+                        EsvText(stringResource(R.string.discovery_copy_40), style = v.captionTextStyle, color = v.colors.muted)
+                    }
+                    DiscoveryOptionsSubDisclosure(
+                        expanded = showCapabilities,
+                        label = stringResource(if (showCapabilities) R.string.discovery_options_capabilities_hide else R.string.discovery_options_capabilities_show),
+                        onToggle = { showCapabilities = !showCapabilities },
+                    ) {
+                        choices.forEach { choice ->
+                            EsvText(choice.label, style = esvCompactBodyStyle().copy(fontWeight = FontWeight.Medium))
+                            DiscoveryFilterPresentationPolicy.capabilityText(choice, filterCopy, openSourceCopy).forEach { line ->
+                                EsvText(line, style = v.captionTextStyle, color = v.colors.muted)
+                            }
+                        }
+                        DiscoveryFilterPresentationPolicy.unknownDescriptorIds(state.admittedProviderDescriptors, choices).forEach {
+                            EsvText(stringResource(R.string.discovery_copy_38, it), style = v.captionTextStyle, color = v.colors.muted)
+                        }
+                        EsvText(DiscoveryFilterPresentationPolicy.nativeHistoryNotice(filterCopy), style = v.captionTextStyle, color = v.colors.muted)
+                    }
+                    HorizontalDivider(color = v.colors.border.copy(alpha = 0.14f))
+                    SearxngSourceSettings(controller.sourceSettings)
+                    HorizontalDivider(color = v.colors.border.copy(alpha = 0.14f))
+                    VerificationServiceSettings(controller.verificationSettings)
+                }
+                DiscoveryOptionsSectionCard(
+                    title = stringResource(R.string.flow_discoveryscreen_49),
+                    containerColor = cardColor,
+                    icon = EsvGlyphs.history,
+                ) {
+                    if (state.demo) {
+                        DiscoveryOptionsNoticeBanner(error = true) {
+                            EsvText(stringResource(R.string.discovery_copy_44), style = v.captionTextStyle, color = v.colors.error)
+                        }
+                    }
+                    DiscoveryPrivacyOperationStatus(controller) { localControlActive }
+                    if (localControlState.stale) {
+                        DiscoveryOptionsNoticeBanner(error = true) {
+                            EsvText(stringResource(R.string.discovery_privacy_stale), style = v.captionTextStyle, color = v.colors.error)
+                            EsvSecondaryButton(stringResource(R.string.discovery_privacy_dismiss), onClick = localControlActions::dismissStale, enabled = active, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                    val statistics = state.historyStatistics
+                    DiscoveryOptionsInfoBox {
+                        if (statistics != null) {
+                            EsvText(DiscoveryPresentationPolicy.statisticsText(stringResource(R.string.discovery_copy_45), statistics.currentProfile, presentationCopy), style = v.captionTextStyle)
+                            EsvText(DiscoveryPresentationPolicy.statisticsText(stringResource(R.string.discovery_copy_46), statistics.allProfiles, presentationCopy), style = v.captionTextStyle)
+                        } else {
+                            EsvText(
+                                if (state.historyStatisticsUnavailable || state.storageUnavailable) stringResource(R.string.discovery_copy_47)
+                                else stringResource(R.string.discovery_copy_48),
+                                style = v.captionTextStyle,
+                                color = v.colors.muted,
+                            )
+                        }
+                    }
+                    EsvSecondaryButton(
+                        stringResource(R.string.flow_discoveryscreen_53),
+                        onClick = { controller.refreshHistoryStatistics(state.controlTarget) },
+                        enabled = controlReady,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    EsvDestructiveButton(
+                        stringResource(R.string.discovery_copy_49),
+                        onClick = { localControlActions.begin(DiscoveryLocalAction.CLEAR_CURRENT_HISTORY) },
+                        enabled = controlReady,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    EsvDestructiveButton(
+                        stringResource(R.string.discovery_copy_50),
+                        onClick = { localControlActions.begin(DiscoveryLocalAction.CLEAR_ALL_HISTORY) },
+                        enabled = controlReady,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    state.status?.providers?.forEach { progress ->
+                        HorizontalDivider(color = v.colors.border.copy(alpha = 0.14f))
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+                            EsvText(DiscoveryPresentationPolicy.providerProgressText(progress, presentationCopy), style = v.captionTextStyle, color = v.colors.muted)
+                            EsvDestructiveButton(
+                                stringResource(R.string.discovery_copy_51, progress.providerId),
+                                onClick = { localControlActions.begin(DiscoveryLocalAction.RESET_PROVIDER_PROGRESS, progress.providerId) },
+                                enabled = controlReady,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                    DiscoveryOptionsSubDisclosure(
+                        expanded = showHistoryNotes,
+                        label = stringResource(if (showHistoryNotes) R.string.discovery_options_notes_hide else R.string.discovery_options_notes_show),
+                        onToggle = { showHistoryNotes = !showHistoryNotes },
+                    ) {
+                        EsvText(stringResource(R.string.discovery_copy_42), style = v.captionTextStyle, color = v.colors.muted)
+                        EsvText(stringResource(R.string.discovery_copy_43), style = v.captionTextStyle, color = v.colors.muted)
+                        EsvText(DiscoveryPresentationPolicy.retentionNotice(copy = presentationCopy), style = v.captionTextStyle, color = v.colors.muted)
+                        EsvText(stringResource(R.string.discovery_copy_52), style = v.captionTextStyle, color = v.colors.muted)
+                    }
+                    if (BuildDiscovery.supportsDemo) {
+                        EsvSecondaryButton(
+                            if (state.demo) stringResource(R.string.discovery_copy_53) else stringResource(R.string.discovery_copy_54),
+                            onClick = { controller.enableDemo(!state.demo); options = false },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
             }
         }
     }
@@ -907,29 +1166,39 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
         else if (paneLayout.split && !newTab) filterSidebar(Modifier.width(paneLayout.sideWidthDp.dp).fillMaxHeight())
         }
     }
-    if (options && !paneLayout.split) EsvDialog(onDismissRequest = { options = false }) {
-        optionsPanel(Modifier.heightIn(max = maxHeight.coerceAtMost(680.dp)), DiscoveryFilterPanelPresentation.FLOATING)
+    if (options && !paneLayout.split) EsvDialog(
+        onDismissRequest = { options = false },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        DiscoveryOptionsDialogFrame(Modifier.widthIn(max = 540.dp).fillMaxWidth().padding(horizontal = v.spacingSmall)) {
+            optionsPanel(Modifier.heightIn(max = maxHeight.coerceAtMost(680.dp)), DiscoveryFilterPanelPresentation.FLOATING)
+        }
     }
 
     safeDisableConfirm?.let { captured -> EsvDialog(onDismissRequest = { safeDisableConfirm = null }) {
         val valid = currentClaimValid(captured)
-        Column(Modifier.background(v.colors.elevated, RoundedCornerShape(v.sheetCorner)).padding(v.spacingLarge),
-            verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
+        Column(
+            Modifier.background(v.colors.elevated, RoundedCornerShape(v.sheetCorner))
+                .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.sheetCorner))
+                .padding(v.spacingLarge),
+            verticalArrangement = Arrangement.spacedBy(v.spacingMedium),
+        ) {
             EsvText(stringResource(R.string.discovery_copy_55), style = v.titleTextStyle)
-            EsvText(stringResource(R.string.discovery_copy_56))
+            EsvText(stringResource(R.string.discovery_copy_56), style = esvCompactBodyStyle())
             if (!valid) EsvText(stringResource(R.string.discovery_copy_57), style = v.captionTextStyle, color = v.colors.error)
-            EsvButton(stringResource(R.string.discovery_copy_58), onClick = {
+            EsvDestructiveButton(stringResource(R.string.discovery_copy_58), onClick = {
                 controller.confirmFilterSafety(captured)
                 safeDisableConfirm = null
-            }, enabled = valid)
-            EsvSecondaryButton(stringResource(R.string.discovery_copy_59), onClick = { safeDisableConfirm = null })
+            }, enabled = valid, modifier = Modifier.fillMaxWidth())
+            EsvSecondaryButton(stringResource(R.string.discovery_copy_59), onClick = { safeDisableConfirm = null }, modifier = Modifier.fillMaxWidth())
         }
     } }
     rightsDetails?.let { result -> EsvDialog(onDismissRequest = { rightsDetails = null }) {
         Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).background(v.colors.elevated, RoundedCornerShape(v.sheetCorner))
+            .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.sheetCorner))
             .padding(v.spacingLarge).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
             EsvText(stringResource(R.string.discovery_copy_60), style = v.titleTextStyle)
-            EsvSecondaryButton(stringResource(R.string.discovery_copy_61), onClick = { rightsDetails = null })
+            EsvSecondaryButton(stringResource(R.string.discovery_copy_61), onClick = { rightsDetails = null }, modifier = Modifier.fillMaxWidth())
             EsvText(stringResource(R.string.discovery_copy_62), style = v.captionTextStyle, color = v.colors.error)
             if (result.rights.snapshots.isEmpty()) EsvText(stringResource(R.string.discovery_copy_63))
             if (result.rights.warnings.isNotEmpty()) EsvText(stringResource(R.string.discovery_copy_64, result.rights.warnings.joinToString { it.name }), style = v.captionTextStyle)
@@ -949,29 +1218,74 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
         val request = prompt.request
         val valid = localControlActions.canConfirm(prompt)
         Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).background(v.colors.elevated, RoundedCornerShape(v.sheetCorner))
+            .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.sheetCorner))
             .padding(v.spacingLarge).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
             EsvText(discoveryPrivacyControlTitle(request), style = v.titleTextStyle)
             if (state.demo) EsvText(stringResource(R.string.discovery_copy_69), style = v.captionTextStyle)
             EsvText(discoveryPrivacyControlConsequence(request), style = v.captionTextStyle)
             if (!valid) EsvText(stringResource(R.string.discovery_copy_70), style = v.captionTextStyle, color = v.colors.error)
-            EsvButton(if (request.action == DiscoveryLocalAction.RESET_PROVIDER_PROGRESS) stringResource(R.string.discovery_copy_71) else stringResource(R.string.discovery_copy_72),
-                onClick = { localControlActions.confirm(prompt) }, enabled = valid)
-            EsvSecondaryButton(stringResource(R.string.discovery_copy_73), onClick = { localControlActions.cancel(prompt) })
+            EsvDestructiveButton(if (request.action == DiscoveryLocalAction.RESET_PROVIDER_PROGRESS) stringResource(R.string.discovery_copy_71) else stringResource(R.string.discovery_copy_72),
+                onClick = { localControlActions.confirm(prompt) }, enabled = valid, modifier = Modifier.fillMaxWidth())
+            EsvSecondaryButton(stringResource(R.string.discovery_copy_73), onClick = { localControlActions.cancel(prompt) }, modifier = Modifier.fillMaxWidth())
         }
     } }
 
     }
 }
 @Composable
-private fun DurationFilterField(label: String, value: String, enabled: Boolean, onValue: (String) -> Unit) {
+private fun DurationFilterField(
+    label: String,
+    value: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    accessibilityLabel: String = label,
+    placeholder: String = "",
+    unitSuffix: String = "",
+    onValue: (String) -> Unit,
+) {
     val v = LocalEsvVisuals.current
-    EsvText(label, style = v.captionTextStyle)
-    BasicTextField(value, onValueChange = { if (it.length <= DiscoveryFilterPresentationPolicy.MAX_DURATION_TEXT) onValue(it) },
-        enabled = enabled, singleLine = true,
-        modifier = Modifier.fillMaxWidth().border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.corner))
-            .padding(v.spacingMedium).semantics { contentDescription = label },
-        textStyle = v.bodyTextStyle.copy(color = v.colors.text), cursorBrush = SolidColor(v.colors.accent),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done))
+    var focused by remember { mutableStateOf(false) }
+    val fieldShape = RoundedCornerShape(v.corner)
+    val borderColor = when {
+        !enabled -> v.colors.border.copy(alpha = 0.20f)
+        focused -> v.colors.accent
+        else -> esvCardBorderColor()
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+        EsvText(label, style = v.captionTextStyle, color = v.colors.muted, maxLines = 1)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .background(if (enabled) v.colors.bg else v.colors.elevated, fieldShape)
+                .border(v.borderWidth, borderColor, fieldShape)
+                .padding(horizontal = v.spacingCompact, vertical = v.spacingSmall),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+        ) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty() && placeholder.isNotEmpty()) {
+                    EsvText(placeholder, style = esvCompactBodyStyle(), color = v.colors.muted, maxLines = 1)
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = { if (it.length <= DiscoveryFilterPresentationPolicy.MAX_DURATION_TEXT) onValue(it) },
+                    enabled = enabled,
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { focused = it.hasFocus }
+                        .semantics { contentDescription = accessibilityLabel },
+                    textStyle = esvCompactBodyStyle().copy(color = if (enabled) v.colors.text else v.colors.muted),
+                    cursorBrush = SolidColor(v.colors.accent),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                )
+            }
+            if (unitSuffix.isNotEmpty()) {
+                EsvText(unitSuffix, style = v.captionTextStyle, color = v.colors.muted, maxLines = 1)
+            }
+        }
+    }
 }
 @Composable
 private fun policyText(policy: RepeatPolicy): String = when(policy) {

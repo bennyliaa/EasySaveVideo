@@ -228,6 +228,7 @@ fun EsvDestructiveButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    maxLines: Int = 2,
 ) {
     val v = LocalEsvVisuals.current
     OutlinedButton(
@@ -244,7 +245,13 @@ fun EsvDestructiveButton(
         ),
         contentPadding = PaddingValues(horizontal = v.spacingCompact, vertical = v.spacingSmall),
     ) {
-        Text(text, style = esvCompactButtonStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            text = text,
+            style = esvCompactButtonStyle(),
+            textAlign = TextAlign.Center,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
