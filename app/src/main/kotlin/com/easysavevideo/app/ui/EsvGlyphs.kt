@@ -72,6 +72,26 @@ internal object EsvGlyphs {
         circle(7.5f, 11f, 0.6f), circle(10f, 7f, 0.6f), circle(15f, 7.5f, 0.6f))
     val tools = glyph("esv_tools", circle(12f, 12f, 3f), "M12,2.5v3", "M12,18.5v3", "M2.5,12h3", "M18.5,12h3",
         "M5.3,5.3l2.1,2.1", "M16.6,16.6l2.1,2.1", "M5.3,18.7l2.1,-2.1", "M16.6,7.4l2.1,-2.1")
+    // Cinema media player glyphs (original outlines).
+    val pause = glyph("esv_pause", "M8.5,6v12", "M15.5,6v12", stroke = 2.4f)
+    val rewind10 = glyph("esv_rewind10", "M7,7.5H3.5V4", "M3.8,7.5a8.2,8.2 0 1,1 -0.6,6.5")
+    val forward10 = glyph("esv_forward10", "M17,7.5h3.5V4", "M20.2,7.5a8.2,8.2 0 1,0 0.6,6.5")
+    val skipPrevious = glyph("esv_skip_prev", "M6,6v12", "M18,6l-8,6l8,6z")
+    val skipNext = glyph("esv_skip_next", "M18,6v12", "M6,6l8,6l-8,6z")
+    val volumeOn = glyph("esv_volume_on", "M4,9.5h3.5l4.5,-4v13l-4.5,-4H4z", "M15.5,9a4.5,4.5 0 0,1 0,6", "M18,6.5a8,8 0 0,1 0,11")
+    val volumeOff = glyph("esv_volume_off", "M4,9.5h3.5l4.5,-4v13l-4.5,-4H4z", "M15.5,9.5l5,5", "M20.5,9.5l-5,5")
+    val brightness = glyph("esv_brightness", circle(12f, 12f, 4f), "M12,3v2", "M12,19v2", "M3,12h2", "M19,12h2",
+        "M5.6,5.6l1.5,1.5", "M16.9,16.9l1.5,1.5", "M18.4,5.6l-1.5,1.5", "M7.1,16.9l-1.5,1.5")
+    val repeat = glyph("esv_repeat", "M17,4l3,3l-3,3", "M4,11V9a2,2 0 0,1 2,-2h14", "M7,20l-3,-3l3,-3", "M20,13v2a2,2 0 0,1 -2,2H4")
+    val fullscreenEnter = glyph("esv_fullscreen_enter", "M4,9V5h4", "M16,5h4v4", "M20,15v4h-4", "M8,19H4v-4")
+    val fullscreenExit = glyph("esv_fullscreen_exit", "M8,5v4H4", "M16,5v4h4", "M16,19v-4h4", "M8,19v-4H4")
+    val rotateLandscape = glyph("esv_rotate_landscape", "M4,7a1,1 0 0,1 1,-1h11a1,1 0 0,1 1,1v10a1,1 0 0,1 -1,1H5a1,1 0 0,1 -1,-1z",
+        "M19.5,9v6", "M21,12l-1.5,3l-1.5,-3")
+    val aspectFit = glyph("esv_aspect_fit", "M3,6a1,1 0 0,1 1,-1h16a1,1 0 0,1 1,1v12a1,1 0 0,1 -1,1H4a1,1 0 0,1 -1,-1z",
+        "M8,9h8v6H8z")
+    val speed = glyph("esv_speed", circle(12f, 13f, 7.5f), "M12,13l3.5,-3.5", "M9,3.5h6")
+    val unlock = glyph("esv_unlock", "M6,11h12a1,1 0 0,1 1,1v8a1,1 0 0,1 -1,1h-12a1,1 0 0,1 -1,-1v-8a1,1 0 0,1 1,-1z",
+        "M8,11V8a4,4 0 0,1 7.6,-1.6", "M12,15v2")
 }
 
 /** Decorative unless a caller supplies a label; always tinted with the snapshot accent. */

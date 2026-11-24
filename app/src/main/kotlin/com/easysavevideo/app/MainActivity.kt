@@ -64,6 +64,8 @@ import com.easysavevideo.app.save.SaveTaskScreen
 import com.easysavevideo.app.save.SaveSelectionDialog
 import com.easysavevideo.app.save.VerifiedMediaPreview
 import com.easysavevideo.app.save.LibraryMediaPreview
+import com.easysavevideo.app.save.toPlaybackMediaInfo
+import com.easysavevideo.app.editor.editorEntryEnabled
 import com.easysavevideo.app.library.export.dispatchLibraryBatchRouteExit
 import com.easysavevideo.app.library.AndroidLibraryRuntime
 import com.easysavevideo.app.editor.ui.EditorScreen
@@ -717,9 +719,38 @@ class MainActivity : ComponentActivity() {
                     saveScanning = false, saveNotice = null, onDismissSaveNotice = {}, interactiveJsDialogs = false,
                     onPresentationApplied = childApplied, onPresentationLayout = childLaidOut)
                 else if (receipt != null) VerifiedMediaPreview(receipt, isForeground, saves::openPublishedMedia,
-                    onBack = { previewReceipt = null }, onReleaseUnconfirmed = saves::previewReleaseUnconfirmed)
-                else if (libraryReference != null) LibraryMediaPreview(libraryReference, isForeground, saves::openLibraryMedia,
-                    onBack = { libraryPreviewReference = null }, onReleaseUnconfirmed = saves::previewReleaseUnconfirmed)
+                    onBack = { previewReceipt = null }, onReleaseUnconfirmed = saves::previewReleaseUnconfirmed,
+                    mediaInfo = saves.records.firstOrNull { it.receipt == receipt }.toPlaybackMediaInfo(
+                        receipt,
+                        library?.state?.items?.firstOrNull { it.itemId == receipt.mediaId },
+                    ))
+                else if (libraryReference != null) {
+                    val readyItems = library?.state?.items?.filter { it.lifecycle == MediaLifecycle.READY }.orEmpty()
+                    val currentIndex = readyItems.indexOfFirst { it.readRef() == libraryReference }
+                    val currentItem = readyItems.getOrNull(currentIndex)
+                    LibraryMediaPreview(libraryReference, isForeground, saves::openLibraryMedia,
+                        onBack = { libraryPreviewReference = null }, onReleaseUnconfirmed = saves::previewReleaseUnconfirmed,
+                        mediaInfo = currentItem?.toPlaybackMediaInfo(currentIndex, readyItems.size),
+                        onPrevious = if (currentIndex > 0) ({ libraryPreviewReference = readyItems[currentIndex - 1].readRef() }) else null,
+                        onNext = if (currentIndex in 0 until readyItems.lastIndex) ({ libraryPreviewReference = readyItems[currentIndex + 1].readRef() }) else null,
+                        onShare = if (exports == null || currentItem == null) null else ({
+                            libraryPreviewReference = null
+                            libraryExportPreferred = LibraryExportDestination.SHARE
+                            libraryExportReference = libraryReference
+                        }),
+                        onExport = if (exports == null || currentItem == null) null else ({
+                            libraryPreviewReference = null
+                            libraryExportPreferred = null
+                            libraryExportReference = libraryReference
+                        }),
+                        onEdit = if (editor == null || currentItem == null || !settingsReady ||
+                            !editorEntryEnabled(true, saves.editorInitializationStatus)) null else ({
+                            libraryPreviewReference = null
+                            editor.open(currentItem, readyItems, settings.editor)
+                            navigate(EsvDestination.EDITOR)
+                            libraryExportReference = null
+                        }))
+                }
                 else if (route == EsvDestination.EDITOR && editor != null) {
                     // Capture this composition's exact entry, not a route string that can be reused.
                     val editorBackEntry = remember(editor, controller) { controller.currentBackStackEntry }

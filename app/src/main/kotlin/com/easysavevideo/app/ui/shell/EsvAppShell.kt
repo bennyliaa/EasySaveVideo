@@ -54,7 +54,9 @@ fun EsvAppShell(controller: NavHostController, initial: EsvDestination,
             wideWindow = windowSize.widthSizeClass != WindowWidthSizeClass.Compact,
             lowWindow = windowSize.heightSizeClass == WindowHeightSizeClass.Compact,
             horizontalInsetsDp = horizontalInsetsDp)
-        Scaffold(topBar = {
+        Scaffold(
+            contentWindowInsets = if (chromeVisible) ScaffoldDefaults.contentWindowInsets else WindowInsets(0, 0, 0, 0),
+            topBar = {
             // PPT 6/34: brand on the start side, Settings as the top auxiliary entry, in one compact row.
             // Discover hosts the entry in its own header row and rail layouts in the rail, so neither
             // spends a separate row on a lone gear (UI V1.1).
