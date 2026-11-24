@@ -1,6 +1,7 @@
 package com.easysavevideo.app.browser.privacy
 
 import com.easysavevideo.app.recording.ContinuousRecordingAuthorization
+import com.easysavevideo.app.vault.AndroidVaultRuntimeEntry
 import android.app.ActivityManager
 import android.graphics.Rect
 import android.view.WindowInsets
@@ -38,11 +39,14 @@ internal data class PrivateWindowReadiness(
     val pending: Set<PrivateWindowPendingGate>,
     val continuousCaptureAuthorized: Boolean = false,
 ) {
-    /** Installation readiness stays true while the owned root is deliberately covered. */
-    val ready: Boolean get() = pending.all { it == PrivateWindowPendingGate.CAPTURE_POLICY_ADAPTER } &&
-        ownedRootAttached && viewTreeOwnersInstalled && (secureRequested || continuousCaptureAuthorized) && structureExcluded &&
+    /** Core window/barrier readiness independent of browser-only pending gates. */
+    val barriersReady: Boolean get() = ownedRootAttached && viewTreeOwnersInstalled &&
+        (secureRequested || continuousCaptureAuthorized) && structureExcluded &&
         contentCapture != PrivateContentCaptureCapability.UNAVAILABLE &&
         recents != PrivateRecentsCapability.UNAVAILABLE
+    /** Installation readiness stays true while the owned root is deliberately covered. */
+    val ready: Boolean get() = pending.all { it == PrivateWindowPendingGate.CAPTURE_POLICY_ADAPTER } &&
+        barriersReady
 }
 
 internal enum class PrivateCapturePolicy { BROWSER_COMPATIBLE, FORBIDDEN }
@@ -195,6 +199,8 @@ internal class PrivateWindowGuard(
     /** Installed capability, independent of ordinary restoration or a healthy covered transition. */
     val browsingIntegrationInstalled get() = !disposed && !protectionFailed && root.localBarrierHealthy &&
         pendingGates.all { it == PrivateWindowPendingGate.CAPTURE_POLICY_ADAPTER }
+    private val vaultIntegrationInstalled get() = !disposed && !protectionFailed && root.localBarrierHealthy &&
+        AndroidVaultRuntimeEntry.ENABLED
     val inputLifetime get() = root.inputLifetime
     val inputGeneration get() = root.inputGeneration
     val hasRegisteredPrivateDialogs get() = dialogs.isNotEmpty()
@@ -546,7 +552,8 @@ internal class PrivateWindowGuard(
         if (disposed) return
         pendingGates = pending.toSet()
         dialogs.toList().forEach { it.guard.setPendingGates(pendingGates) }
-        if (visibleClaim != null && !lifecycleReadiness().ready) installProtectionBarrier()
+        val active = visibleClaim
+        if (active != null && !claimReadinessReady(active, lifecycleReadiness())) installProtectionBarrier()
     }
 
     /** Call only from the exact content's applied SideEffect, with the native cover already installed. */
@@ -590,7 +597,11 @@ internal class PrivateWindowGuard(
             structureExcluded = readiness.structureExcluded,
             contentCaptureDisabled = readiness.contentCapture != PrivateContentCaptureCapability.UNAVAILABLE,
             recentsProtection = readiness.recents != PrivateRecentsCapability.UNAVAILABLE,
-            integrationReady = browsingIntegrationInstalled && (!hasContinuousCaptureAuthorization || pendingGates.isEmpty()),
+            integrationReady = if (claim.capturePolicy == PrivateCapturePolicy.FORBIDDEN) {
+                vaultIntegrationInstalled && !hasContinuousCaptureAuthorization
+            } else {
+                browsingIntegrationInstalled && (!hasContinuousCaptureAuthorization || pendingGates.isEmpty())
+            },
             claimCurrent = safeCheck(claim.isCurrent),
             compositionApplied = safeCheck(claim.compositionIsCurrent),
             attached = readiness.ownedRootAttached && readiness.viewTreeOwnersInstalled && expectedAttachment(claim),
@@ -638,8 +649,13 @@ internal class PrivateWindowGuard(
             ownedIdentity()?.let { root.visibleIdentity?.sameAs(it) } == true &&
             safeCheck(claim.isCurrent) && safeCheck(claim.compositionIsCurrent) &&
             (safeCheck(claim.captureExceptionInactive) || hasContinuousCaptureAuthorization) && expectedAttachment(claim) &&
-            lifecycleReadiness().let { it.ready && it.resumedAndFocused } && !hasRegisteredPrivateDialogs
+            lifecycleReadiness().let { claimReadinessReady(claim, it) && it.resumedAndFocused } && !hasRegisteredPrivateDialogs
     }
+
+    private fun claimReadinessReady(claim: PrivateWindowPresentation, readiness: PrivateWindowReadiness): Boolean =
+        if (claim.capturePolicy == PrivateCapturePolicy.FORBIDDEN) {
+            vaultIntegrationInstalled && !hasContinuousCaptureAuthorization && readiness.secureRequested && readiness.barriersReady
+        } else readiness.ready
 
     private fun expectedAttachment(claim: PrivateWindowPresentation): Boolean {
         val view = claim.contentView ?: return claim.expectedParent == null

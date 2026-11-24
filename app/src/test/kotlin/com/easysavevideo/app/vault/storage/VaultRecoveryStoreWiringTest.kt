@@ -62,7 +62,7 @@ class VaultRecoveryStoreWiringTest {
         assertTrue(helper.contains("previous.context.checkActive()"))
         assertTrue(store.substringAfter("override fun close()").contains("credentialWrite?.retire()"))
         assertFalse(helper.contains("HashMap"))
-        assertTrue(source("AndroidVaultRuntimeEntry").contains("const val ENABLED: Boolean = false"))
+        assertTrue(source("AndroidVaultRuntimeEntry").contains("const val ENABLED: Boolean = true"))
     }
     @Test fun inspectOnlyRetiresConfirmedOldExactCredentialOperationBeforeClearingPending() {
         val store = source("storage/AndroidVaultStore")
@@ -77,6 +77,10 @@ class VaultRecoveryStoreWiringTest {
         assertTrue(helper.contains("VaultFailure.CANCELLED"))
         assertTrue(helper.contains("VaultFailure.DEADLINE"))
         assertTrue(helper.indexOf("retire()") < helper.indexOf("return true"))
+    }
+
+    @Test fun vaultDatabaseUsesCanonicalNoBackupRoot() {
+        assertTrue(source("storage/AndroidVaultDatabase").contains("context.applicationContext.noBackupFilesDir.canonicalFile"))
     }
 
 }

@@ -281,26 +281,7 @@ internal class AndroidVaultStore(
     }
 
     private fun validateMediaShape(before: VaultStoredSnapshot, proposal: VaultMediaProposal, catalogChange: Boolean) {
-        require(before.phase == VaultStorePhase.READY && proposal.proposed.phase == VaultStorePhase.READY)
-        require(before.identity == proposal.proposed.identity && proposal.proposed.storeRevision == nextRevision(before.storeRevision))
-        require(proposal.operation == proposal.journal.operation && proposal.phase == proposal.journal.phase && proposal.source == proposal.journal.source)
-        VaultPhoneStoreFacts.requireBatchShape(proposal.journal)
-        mediaJournal?.let { previous ->
-            val oldBatch = previous.batch
-            if (oldBatch != null && oldBatch.batchId == proposal.journal.batch?.batchId) {
-                val nextBatch = requireNotNull(proposal.journal.batch)
-                require(oldBatch.planDigest == nextBatch.planDigest && oldBatch.selectedCatalogRevision == nextBatch.selectedCatalogRevision)
-                require(oldBatch.tree == null || oldBatch.tree == nextBatch.tree)
-                require(nextBatch.activeIndex >= oldBatch.activeIndex)
-                oldBatch.items.take(oldBatch.activeIndex).forEachIndexed { index, item -> require(nextBatch.items[index] == item) }
-            }
-        }
-        val old = requireNotNull(before.data); val next = requireNotNull(proposal.proposed.data)
-        require(next.mediaJournalRevision == nextRevision(old.mediaJournalRevision) && next.mediaJournalEnvelope != null)
-        require(next.copy(catalogEnvelope = old.catalogEnvelope, catalogRevision = old.catalogRevision,
-            mediaJournalEnvelope = old.mediaJournalEnvelope, mediaJournalRevision = old.mediaJournalRevision) == old)
-        if (catalogChange) require(next.catalogRevision == nextRevision(old.catalogRevision))
-        else require(next.catalogRevision == old.catalogRevision && next.catalogEnvelope == old.catalogEnvelope)
+        validateVaultMediaProposalShape(before, proposal, catalogChange, mediaJournal)
         pins.values.forEach { pin ->
             if (proposal.operation.operationId != pin.operation.operationId && !pin.sourceDeleted)
                 throw VaultOperationException(VaultFailure.INCOMPLETE)
@@ -646,6 +627,40 @@ internal class AndroidVaultStore(
         credentialWrite = null
         completedCredentialReset = null
     }
+}
+
+/** Pure store media proposal shape gate; keeps credential/ledger fields immutable across media CAS steps. */
+internal fun validateVaultMediaProposalShape(
+    before: VaultStoredSnapshot,
+    proposal: VaultMediaProposal,
+    catalogChange: Boolean,
+    previousJournal: VaultMediaJournal? = null,
+) {
+    require(before.phase == VaultStorePhase.READY && proposal.proposed.phase == VaultStorePhase.READY)
+    require(before.storeRevision < Long.MAX_VALUE - 1 && proposal.proposed.storeRevision == before.storeRevision + 1)
+    require(before.identity == proposal.proposed.identity)
+    require(proposal.operation == proposal.journal.operation && proposal.phase == proposal.journal.phase && proposal.source == proposal.journal.source)
+    VaultPhoneStoreFacts.requireBatchShape(proposal.journal)
+    previousJournal?.let { previous ->
+        val oldBatch = previous.batch
+        if (oldBatch != null && oldBatch.batchId == proposal.journal.batch?.batchId) {
+            val nextBatch = requireNotNull(proposal.journal.batch)
+            require(oldBatch.planDigest == nextBatch.planDigest && oldBatch.selectedCatalogRevision == nextBatch.selectedCatalogRevision)
+            require(oldBatch.tree == null || oldBatch.tree == nextBatch.tree)
+            require(nextBatch.activeIndex >= oldBatch.activeIndex)
+            oldBatch.items.take(oldBatch.activeIndex).forEachIndexed { index, item -> require(nextBatch.items[index] == item) }
+        }
+    }
+    val old = requireNotNull(before.data); val next = requireNotNull(proposal.proposed.data)
+    require(old.mediaJournalRevision < Long.MAX_VALUE - 1 && next.mediaJournalRevision == old.mediaJournalRevision + 1 && next.mediaJournalEnvelope != null)
+    require(next.copy(
+        catalogKeysetEnvelope = if (catalogChange) old.catalogKeysetEnvelope else next.catalogKeysetEnvelope,
+        catalogEnvelope = old.catalogEnvelope, catalogRevision = old.catalogRevision,
+        mediaJournalEnvelope = old.mediaJournalEnvelope, mediaJournalRevision = old.mediaJournalRevision,
+    ) == old)
+    if (catalogChange) require(old.catalogRevision < Long.MAX_VALUE - 1 && next.catalogRevision == old.catalogRevision + 1)
+    else require(next.catalogRevision == old.catalogRevision && next.catalogEnvelope == old.catalogEnvelope &&
+        next.catalogKeysetEnvelope == old.catalogKeysetEnvelope)
 }
 
 /** Pure shape gate. Device-AEAD authentication remains mandatory in the production adapter. */

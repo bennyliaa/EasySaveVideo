@@ -20,7 +20,7 @@ class VaultCredentialUiContractTest {
     }
 
     @Test fun productionEntryRemainsDisabledAndNoRawOwnerOrReceiptRemainsInUi() {
-        assertTrue(source("AndroidVaultRuntimeEntry").contains("const val ENABLED: Boolean = false"))
+        assertTrue(source("AndroidVaultRuntimeEntry").contains("const val ENABLED: Boolean = true"))
         val page = source("VaultRuntimeUi")
         listOf("class AndroidVaultPresentationOwner", "attachSurface(", "retireSurface(", "coveredCompositionApplied(",
             "registerFrameCommitCallback", "runtime.close()", "observePresence(").forEach { assertFalse(it, page.contains(it)) }

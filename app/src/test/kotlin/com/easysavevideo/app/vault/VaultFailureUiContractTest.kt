@@ -75,7 +75,7 @@ class VaultFailureUiContractTest {
         val cover = owner.substringAfter("override fun cover").substringBefore("fun retireOrdinarySource")
         assertTrue(cover.contains("if (latest.coverGeneration != generation) return@main"))
         assertTrue(cover.contains("rendered = latest; host")); assertFalse(cover.contains("rendered = value"))
-        assertTrue(source("AndroidVaultRuntimeEntry").contains("const val ENABLED: Boolean = false"))
+        assertTrue(source("AndroidVaultRuntimeEntry").contains("const val ENABLED: Boolean = true"))
     }
     @Test fun trustedLeafDoesNotParseExceptionMessagesOrRecreateKeysAndKeepsPreCredentialLedgerChecks() {
         val auth = source("crypto/AndroidVaultAuthentication"); val keys = source("crypto/AndroidVaultKeystore")

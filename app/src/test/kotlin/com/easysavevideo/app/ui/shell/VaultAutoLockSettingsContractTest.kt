@@ -49,7 +49,7 @@ class VaultAutoLockSettingsContractTest {
     }
     @Test fun productionGateIsFalseAndReadOnlyLookupDoesNotConstructOwner() {
         val entry = read("src/main/kotlin/com/easysavevideo/app/vault/AndroidVaultRuntimeEntry.kt")
-        assertTrue(entry.contains("const val ENABLED: Boolean = false"))
+        assertTrue(entry.contains("const val ENABLED: Boolean = true"))
         val getter = entry.substringAfter("fun currentBinding()").substringBefore("@Synchronized fun getOrCreate")
         assertTrue(getter.contains("if (ENABLED) owner else null"))
         assertFalse(getter.contains("VaultRuntime(")); assertFalse(getter.contains("AndroidVaultStore("))

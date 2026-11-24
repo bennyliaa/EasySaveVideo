@@ -195,7 +195,12 @@ internal class VaultMediaFiles(private val directory: () -> File, private val sy
             return requireNotNull(reader).read(ByteBuffer.wrap(bytes, offset, length), position)
         }
         @Synchronized override fun size(): Long {
-            require(sealed && !closed && !closeUnconfirmed)
+            require(!closed && !closeUnconfirmed)
+            if (!sealed) {
+                val size = requireNotNull(writer).size()
+                require(size == appended && size in 0..VaultMediaLimits.MAX_CIPHERTEXT_BYTES)
+                return size
+            }
             return requireNotNull(reader).size().also { require(it in 1..VaultMediaLimits.MAX_CIPHERTEXT_BYTES) }
         }
         @Synchronized override fun closeAndObserve(): ExportRelease {

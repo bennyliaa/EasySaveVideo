@@ -753,6 +753,9 @@ class MainActivity : ComponentActivity() {
                     LibraryScreen(library,
                         onBack = { libraryExportReference = null; libraryBatchExportSelection=null; backTo() },
                         onPreview = { libraryPreviewReference = it },
+                        onOpenVault = if (!AndroidVaultRuntimeEntry.ENABLED || vaultHost == null) null else {
+                            { navigate(EsvDestination.VAULT) }
+                        },
                         onMoveToVault = if (!AndroidVaultRuntimeEntry.ENABLED || vaultHost == null) null else { ref ->
                             if (isForeground && activeDestination == EsvDestination.LIBRARY && libraryPreviewReference == null &&
                                 previewReceipt == null && editor?.state?.busy != true && exports?.state?.busy != true &&

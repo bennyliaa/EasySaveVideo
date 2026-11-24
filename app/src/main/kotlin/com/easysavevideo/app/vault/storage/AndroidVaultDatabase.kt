@@ -22,7 +22,9 @@ import com.easysavevideo.app.vault.VaultStorePhase
  * one native platform connection or prove storage hardware's response to physical power loss.
  */
 internal class AndroidVaultDatabase(context: Context) {
-    private val parent = context.applicationContext.noBackupFilesDir
+    // Canonical base: in the app process /data/user/0 resolves to /data/data, and VaultMediaFiles
+    // compares canonical paths against this exact root rather than the context alias.
+    private val parent = context.applicationContext.noBackupFilesDir.canonicalFile
     private val directory = File(parent, "vault_v1")
     private val file = File(directory, "vault.db")
     private val lockFile = File(directory, "owner.lock")

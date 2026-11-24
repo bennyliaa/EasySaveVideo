@@ -16,6 +16,7 @@ internal class VaultControlledMediaReader(
     private val operation: VaultOperationContext,
     private val requireOwner: () -> Unit,
     private val onReleased: () -> Unit,
+    private val observedCiphertextProgress: (() -> Long)? = null,
 ) : VaultMediaReadCapability {
     private val ioLock = Any()
     private val revoked = AtomicBoolean(false)
@@ -62,11 +63,20 @@ internal class VaultControlledMediaReader(
 
     private fun readProgress(buffer: ByteBuffer, context: VaultOperationContext): Int {
         var zero = 0
+        var segmentReads = 0
+        var lastCipherProgress = observedCiphertextProgress?.invoke()
         while (true) {
             check(context)
             val count = channel.read(buffer)
             if (count != 0) return count
-            if (++zero > VaultMediaLimits.MAX_ZERO_PROGRESS) throw VaultOperationException(VaultFailure.CORRUPT)
+            val currentCipherProgress = observedCiphertextProgress?.invoke()
+            if (lastCipherProgress != null && currentCipherProgress != null && currentCipherProgress > lastCipherProgress) {
+                lastCipherProgress = currentCipherProgress
+                zero = 0
+                if (++segmentReads > MAX_SEGMENT_CIPHERTEXT_READS) throw VaultOperationException(VaultFailure.CORRUPT)
+            } else {
+                if (++zero > VaultMediaLimits.MAX_ZERO_PROGRESS) throw VaultOperationException(VaultFailure.CORRUPT)
+            }
         }
     }
     private fun check(context: VaultOperationContext) {
@@ -94,6 +104,10 @@ internal class VaultControlledMediaReader(
         }
     }
     override fun toString() = "VaultMediaReadCapability(REDACTED)"
+
+    private companion object {
+        const val MAX_SEGMENT_CIPHERTEXT_READS = 32
+    }
 }
 
 /** Non-owning per-pass channel: the store anchor is retired by its workflow, never by Tink. */
@@ -106,6 +120,7 @@ internal class VaultCiphertextReadChannel(
 ) : SeekableByteChannel {
     private var open = true
     private var position = 0L
+    var bytesRead: Long = 0L; private set
     private val transfer = ByteArray(VaultMediaLimits.BUFFER_BYTES)
     override fun isOpen() = open
     override fun close() { open = false; transfer.fill(0) }
@@ -136,7 +151,7 @@ internal class VaultCiphertextReadChannel(
                     require(++zero <= VaultMediaLimits.MAX_ZERO_PROGRESS) { "media-cipher-zero-progress" }
                     continue
                 }
-                check(); destination.put(transfer, 0, count); position += count
+                check(); destination.put(transfer, 0, count); position += count; bytesRead += count
                 return count
             } finally { transfer.fill(0); permit.close() }
         }

@@ -116,7 +116,7 @@ class LibraryV5ContractTest {
     }
 
     @Test fun vaultLockPreviewExistsOnlyInDebugAndIsStatic() {
-        assertFalse(com.easysavevideo.app.vault.AndroidVaultRuntimeEntry.ENABLED)
+        assertTrue(com.easysavevideo.app.vault.AndroidVaultRuntimeEntry.ENABLED)
         val srcRoot = root.parentFile
         val debug = File(srcRoot, "debug/kotlin/com/easysavevideo/app/library/VaultLockedPreview.kt").readText()
         val release = File(srcRoot, "release/kotlin/com/easysavevideo/app/library/VaultLockedPreview.kt").readText()
@@ -134,8 +134,10 @@ class LibraryV5ContractTest {
         val tools = activity.substringAfter("evaluationControls = { com.easysavevideo.app.ui.DeveloperToolsEntry {").substringBefore("} },")
         assertTrue(tools.contains("com.easysavevideo.app.library.VaultLockedPreviewEntry()"))
         assertEquals(1, Regex("VaultLockedPreviewEntry\\(").findAll(activity).count())
-        // The existing release library entry stays a disabled "Vault unavailable" button.
-        assertTrue(source("library/LibraryScreen.kt").contains(
+        // Vault runtime is enabled and reachable via onOpenVault; unavailable fallback remains preserved.
+        val screen = source("library/LibraryScreen.kt")
+        assertTrue(screen.contains("EsvButton(stringResource(R.string.vault_runtime_open), onClick = onOpenVault, enabled = interactive)"))
+        assertTrue(screen.contains(
             "EsvButton(stringResource(R.string.flow_libraryscreen_2), onClick = runtime::unavailableVault, enabled = false)"))
         // Debug visual: takes no input, reads no media, both unlock rows disabled, paired strings.
         val visual = debug.substringAfter("private fun VaultLockedVisual(").substringBefore("private fun LockedPlaceholderTile(")

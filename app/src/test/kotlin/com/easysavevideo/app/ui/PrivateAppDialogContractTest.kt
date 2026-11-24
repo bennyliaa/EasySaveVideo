@@ -145,6 +145,15 @@ class PrivateAppDialogContractTest {
         assertTrue(code.contains("PrivateInputBoundary(true, ownedRoot.inputLifetime, generation)"))
     }
 
+    @Test fun privateInputBoundaryPreservesContentIdentityAcrossPrivateModeToggle() {
+        val boundary = source().substringAfter("internal fun PrivateInputBoundary(")
+            .substringBefore("private class PrivateReferenceKey")
+        assertTrue(boundary.contains("rememberUpdatedState(content)"))
+        assertTrue(boundary.contains("movableContentOf"))
+        assertTrue(boundary.contains("content = stableContent"))
+        assertTrue(boundary.contains("InterceptPlatformTextInput(interceptor, stableContent)"))
+    }
+
     @Test fun originalWidthBackOutsideAndImeContractsRemainExplicit() {
         val code = source()
         listOf("dismissOnClickOutside", "dismissOnBackPress", "usePlatformDefaultWidth", "decorFitsSystemWindows",

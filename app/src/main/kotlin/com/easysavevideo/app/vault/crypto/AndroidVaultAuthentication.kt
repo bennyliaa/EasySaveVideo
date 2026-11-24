@@ -847,7 +847,7 @@ internal class AndroidVaultAuthentication(
         }
         val proposed = sealJournalData(handle, expected.identity, requireReadyData(expected), next, context)
         requireRootCurrent(root, handle, context)
-        registerMediaMutation(expected, proposed, next, context, root, handle)
+        registerMediaMutation(expected, proposed, next, context, root, handle, source = next.source)
     }
 
     override fun validateMediaMutation(expected: VaultStoredSnapshot, mutation: VaultMediaMutation,
@@ -907,9 +907,11 @@ internal class AndroidVaultAuthentication(
         try {
             val channel = withMediaIo(gate, context, check) { VaultTinkStreamingKeysets.primitive(streaming)
                 .newSeekableDecryptingChannel(raw, VaultMediaCatalogWire.aad(identity, objectIdentity, evidence, 2)) }
-            val created = VaultControlledMediaReader(evidence.bytes, channel, gate, context, check) {
-                synchronized(registryLock) { mediaReaders.remove(reader) }
-            }
+            val created = VaultControlledMediaReader(
+                evidence.bytes, channel, gate, context, check,
+                onReleased = { synchronized(registryLock) { mediaReaders.remove(reader) } },
+                observedCiphertextProgress = { raw.bytesRead },
+            )
             reader = created
             synchronized(registryLock) {
                 // Register before checking late rejection, so UNKNOWN close always has an owner.
@@ -979,7 +981,8 @@ internal class AndroidVaultAuthentication(
             ?: throw VaultOperationException(VaultFailure.REJECTED)
     }
     private fun requireFile(file: VaultOwnedCiphertext, entry: VaultMediaEntry) {
-        require(file.identity == entry.identity && file.operationId == entry.moveOperation.operationId) { "media-file-substitution" }
+        require(file.identity == entry.identity &&
+            (file.operationId == entry.moveOperation.operationId || file.operationId == "read_only")) { "media-file-substitution" }
     }
     private fun unwrapMedia(root: KeysetHandle, identity: VaultPersistentIdentity, entry: VaultMediaEntry): KeysetHandle =
         VaultTinkStreamingKeysets.unwrap(entry.wrappedKeyset.copyBytes(), VaultTinkKeysets.primitive(root),

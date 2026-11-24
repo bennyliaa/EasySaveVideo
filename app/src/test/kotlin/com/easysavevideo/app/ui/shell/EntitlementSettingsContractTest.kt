@@ -36,7 +36,8 @@ class EntitlementSettingsContractTest {
             assertEquals(format.findAll(en.getValue(key)).map{it.value}.toList(),format.findAll(zh.getValue(key)).map{it.value}.toList())
             assertTrue(en.getValue(key).isNotBlank());assertTrue(zh.getValue(key).isNotBlank())
         }
-        assertTrue(en.getValue("entitlements_free_vault").contains("disabled"))
+        assertTrue(en.getValue("entitlements_free_vault").contains("permanently free"))
+        assertTrue(en.getValue("entitlements_free_vault").contains("Pro"))
         assertTrue(en.getValue("entitlements_debug_notice").contains("not purchases"))
         assertTrue(en.getValue("entitlements_store_unconfigured").contains("undecided"))
         assertTrue(en.getValue("entitlements_recording_dependency").contains("basic recording entitlement"))

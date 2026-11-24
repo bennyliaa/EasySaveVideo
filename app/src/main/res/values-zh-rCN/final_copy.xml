@@ -3,7 +3,7 @@
     <string name="final_copy_0">对已入库的普通视频做时长裁剪、顺序拼接、二次画面裁切与压缩。新文件验证并入库后才算完成，原件始终保留。</string>
     <string name="final_copy_1">时间裁剪向内对齐实际来源帧：入点和出点各可能缩短最多一个帧间隔。会记录实际执行边界，不承诺任意微秒边界精确。</string>
     <string name="final_copy_2">当前上限：8 个片段、单来源及成片 30 分钟、请求片段至少 0.25 秒，帧对齐后至少 3 帧。支持范围与输出参数会在开始前再次验证。</string>
-    <string name="final_copy_3">录制页提供比例示意选区与私有片段编排，尚无实际画面截图框选。这里的二次裁切不改变此前系统捕获范围，也不是区域独占录屏。保险箱未启用。</string>
+    <string name="final_copy_3">录制页提供比例示意选区与私有片段编排，尚无实际画面截图框选。这里的二次裁切不改变此前系统捕获范围，也不是区域独占录屏。</string>
     <string name="final_copy_4">预览已入库的新视频</string>
     <string name="final_copy_5">从下方添加视频。同一来源可以重复添加，每个片段分别设置入点、出点与画面裁切。</string>
     <string name="final_copy_6">正在编辑</string>

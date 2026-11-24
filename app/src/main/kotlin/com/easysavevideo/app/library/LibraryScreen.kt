@@ -71,6 +71,7 @@ fun LibraryScreen(
     onPreview: (MediaReadRef) -> Unit,
     /** Opens the explicit export confirmation; a non-null destination preselects it (PPT 20). */
     onExport: ((MediaReadRef, LibraryExportDestination?) -> Unit)? = null,
+    onOpenVault: (() -> Unit)? = null,
     onMoveToVault: ((MediaReadRef) -> Unit)? = null,
     onBatchExport: ((LibraryBatchSelection) -> Unit)? = null,
     onEdit: ((MediaItem) -> Unit)? = null,
@@ -321,7 +322,7 @@ fun LibraryScreen(
                                 ) {
                                     Icon(EsvGlyphs.lock, contentDescription = null, modifier = Modifier.size(18.dp), tint = v.colors.muted)
                                     EsvText(
-                                        stringResource(R.string.flow_libraryscreen_2) + " · " + stringResource(R.string.lib5_export_heading),
+                                        stringResource(if (onOpenVault != null) R.string.ui_vault else R.string.flow_libraryscreen_2) + " · " + stringResource(R.string.lib5_export_heading),
                                         style = v.captionTextStyle,
                                         color = v.colors.muted,
                                         modifier = Modifier.weight(1f),
@@ -347,8 +348,11 @@ fun LibraryScreen(
                                         .padding(v.spacingSmall),
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    // Unchanged release entry: Vault stays disabled (plan V5: the entry stays closed).
-                                    EsvButton(stringResource(R.string.flow_libraryscreen_2), onClick = runtime::unavailableVault, enabled = false)
+                                    if (onOpenVault != null) {
+                                        EsvButton(stringResource(R.string.vault_runtime_open), onClick = onOpenVault, enabled = interactive)
+                                    } else {
+                                        EsvButton(stringResource(R.string.flow_libraryscreen_2), onClick = runtime::unavailableVault, enabled = false)
+                                    }
                                     EsvText(stringResource(R.string.flow_libraryscreen_4), style = v.captionTextStyle, color = v.colors.muted)
                                     EsvText(stringResource(R.string.flow_libraryscreen_31), style = v.captionTextStyle, color = v.colors.muted)
                                 }

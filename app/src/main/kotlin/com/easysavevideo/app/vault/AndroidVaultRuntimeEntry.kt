@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit
 
 /** Single production construction gate. No property, debug intent, or saved setting overrides it. */
 internal object AndroidVaultRuntimeEntry {
-    const val ENABLED: Boolean = false
+    const val ENABLED: Boolean = true
     private var owner: AndroidVaultRuntimeBinding? = null
 
     /** Read-only binding lookup; settings composition and persistence cannot create a Vault. */

@@ -23,6 +23,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -98,8 +99,10 @@ internal fun PrivateInputBoundary(
     generation: Long,
     content: @Composable () -> Unit,
 ) {
+    val latestContent = rememberUpdatedState(content)
+    val stableContent = remember { movableContentOf { latestContent.value() } }
     if (!privateMode) {
-        CompositionLocalProvider(LocalPrivateInputAdmission provides { true }, content = content)
+        CompositionLocalProvider(LocalPrivateInputAdmission provides { true }, content = stableContent)
         return
     }
     val owner = LocalView.current
@@ -127,7 +130,7 @@ internal fun PrivateInputBoundary(
         }
     }
     CompositionLocalProvider(LocalPrivateInputAdmission provides admission) {
-        InterceptPlatformTextInput(interceptor, content)
+        InterceptPlatformTextInput(interceptor, stableContent)
     }
 }
 

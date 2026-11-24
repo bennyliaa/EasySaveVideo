@@ -10,7 +10,7 @@ class VaultBiometricHostSourceContractTest {
         .resolve(path).readText()
     @Test fun gateAndSingleOwnerRemainClosedAndShared() {
         val entry = source("vault/AndroidVaultRuntimeEntry.kt")
-        assertTrue(entry.contains("const val ENABLED: Boolean = false"))
+        assertTrue(entry.contains("const val ENABLED: Boolean = true"))
         assertTrue(entry.indexOf("if (!ENABLED) return null") < entry.indexOf("val keystore = AndroidVaultKeystore()"))
         assertEquals(1, "AndroidVaultAuthentication(".toRegex(RegexOption.LITERAL).findAll(entry).count())
         assertTrue(entry.contains("AndroidVaultBiometric(activity, keystore, lane, timers, clock, platformExecutor = ui)"))

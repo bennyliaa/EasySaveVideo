@@ -10,7 +10,7 @@
     <string name="set6_group_record_edit">Recording and editing</string>
     <string name="set6_group_record_edit_sub">Editing defaults</string>
     <string name="set6_group_private">Private space</string>
-    <string name="set6_group_private_sub">Vault auto-lock · not open yet</string>
+    <string name="set6_group_private_sub">Vault and auto-lock</string>
     <string name="set6_group_privacy">Privacy and diagnostics</string>
     <string name="set6_group_privacy_sub">Clear history, cache and source progress separately</string>
     <string name="set6_group_entitlements">Features and entitlements</string>
@@ -43,7 +43,7 @@
     <string name="set6_free_library">Library</string>
     <string name="set6_free_library_sub">Manage and play</string>
     <string name="set6_free_vault">Private vault</string>
-    <string name="set6_free_vault_sub">Free · not open yet</string>
+    <string name="set6_free_vault_sub">Free · enabled</string>
     <string name="set6_status_unknown">Status unknown</string>
     <string name="set6_status_unavailable">Unavailable</string>
     <string name="set6_status_sim_satisfied">Debug simulation: requirements met</string>

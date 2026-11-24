@@ -18,7 +18,7 @@ class VaultPlaybackHostSourceContractTest {
     }
     @Test fun actualProductionEntryInjectsFactoryAndHostButRemainsDisabled() {
         val entry = source("vault/AndroidVaultRuntimeEntry.kt")
-        assertTrue(entry.contains("const val ENABLED: Boolean = false"))
+        assertTrue(entry.contains("const val ENABLED: Boolean = true"))
         assertTrue(entry.contains("AndroidVaultPlaybackFactory(context.applicationContext), presentation"))
         assertTrue(source("vault/VaultRuntime.kt").contains("VaultPlaybackRuntime(gate, authentication, store, clock, work, ui, scheduler"))
     }

@@ -3,7 +3,7 @@
     <string name="final_copy_0">Trim, join, crop and compress ordinary library videos. Completion requires verification and library publication. Originals are retained.</string>
     <string name="final_copy_1">Trim boundaries align inward to source frames. Each boundary may shorten by up to one frame interval. Actual boundaries are recorded; arbitrary microsecond accuracy is not guaranteed.</string>
     <string name="final_copy_2">Limits: 8 segments; 30 minutes per source and output; at least 0.25 seconds per requested segment and 3 frames after alignment. Compatibility and output settings are checked again before processing.</string>
-    <string name="final_copy_3">The recording page provides proportional selection and private segment processing. Cropping here does not change the earlier system capture scope or guarantee region-exclusive capture. Vault is disabled.</string>
+    <string name="final_copy_3">The recording page provides proportional selection and private segment processing. Cropping here does not change the earlier system capture scope or guarantee region-exclusive capture.</string>
     <string name="final_copy_4">Preview new library video</string>
     <string name="final_copy_5">Add videos below. A source may be added more than once; set trim and crop parameters for each segment.</string>
     <string name="final_copy_6">Editing</string>

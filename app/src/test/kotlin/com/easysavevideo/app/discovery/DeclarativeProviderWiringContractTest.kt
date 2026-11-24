@@ -19,7 +19,7 @@ class DeclarativeProviderWiringContractTest {
         assertTrue(reg.contains("private val productionSpecs: List<DeclarativeProviderSpec> = emptyList()"))
         assertFalse(DeclarativeProviderRegistration.INTERPRETER_ENABLED)
         assertFalse(DeclarativeProviderRegistration.configured)
-        assertFalse(AndroidVaultRuntimeEntry.ENABLED)
+        assertTrue(AndroidVaultRuntimeEntry.ENABLED)
         for (forbidden in listOf("System.getProperty", "SharedPreferences", "BEGIN CERTIFICATE", "RSA PRIVATE KEY", "generatePrivate", "Log.")) {
             assertFalse(forbidden, reg.contains(forbidden))
         }

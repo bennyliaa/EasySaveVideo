@@ -46,4 +46,22 @@ class PrivateWindowReadinessTest {
         assertFalse(active.copy(pending = setOf(PrivateWindowPendingGate.ANDROID_DEVICE_VALIDATION)).ready)
     }
 
+    @Test fun vaultBarriersStillFailClosedWithoutPlatformProtections() {
+        val vaultPending = ready(PrivateRecentsCapability.LEGACY_EVIDENCE_UNAVAILABLE).copy(
+            pending = setOf(
+                PrivateWindowPendingGate.RETAINED_INPUT_CONNECTION,
+                PrivateWindowPendingGate.NATIVE_PRESENTATIONS,
+                PrivateWindowPendingGate.ANDROID_DEVICE_VALIDATION,
+            )
+        )
+        assertFalse(vaultPending.ready)
+        assertTrue(vaultPending.barriersReady)
+        assertFalse(vaultPending.copy(ownedRootAttached = false).barriersReady)
+        assertFalse(vaultPending.copy(secureRequested = false).barriersReady)
+        assertFalse(vaultPending.copy(viewTreeOwnersInstalled = false).barriersReady)
+        assertFalse(vaultPending.copy(structureExcluded = false).barriersReady)
+        assertFalse(vaultPending.copy(contentCapture = PrivateContentCaptureCapability.UNAVAILABLE).barriersReady)
+        assertFalse(vaultPending.copy(recents = PrivateRecentsCapability.UNAVAILABLE).barriersReady)
+    }
+
 }

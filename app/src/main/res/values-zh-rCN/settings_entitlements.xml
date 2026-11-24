@@ -6,7 +6,7 @@
     <string name="entitlements_store_unconfigured">此构建尚未配置真实商店。这里不提供购买或恢复购买；价格与最终商店商品标识尚未确定。</string>
     <string name="entitlements_free_title">免费基础</string>
     <string name="entitlements_free_available">浏览器、直链保存和普通媒体库管理无需付费权益。商店状态未知不会阻断这些免费能力。</string>
-    <string name="entitlements_free_vault">保险箱规划为免费功能，但此构建仍未开放。本页面不会启用认证或加密。</string>
+    <string name="entitlements_free_vault">私密保险箱永久免费，不计入付费 Pro 功能。首次使用需在私密空间设置本地密码与加密保护；本页面不执行解锁或加密操作。</string>
     <string name="entitlements_planned_scope">以下为产品规格中的规划模块。每行仅展示该功能的授权要求当前是否满足，不代表最终商店商品。</string>
     <string name="entitlements_provider_plus">Provider Plus（规划模块）</string>
     <string name="entitlements_save_pro">Save Pro（规划模块）</string>
