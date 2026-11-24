@@ -7,6 +7,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CommonsProtocolTest {
+    @Test fun commonsLimitsDefaultAndRangeMatchExpandedPageSize() {
+        assertEquals(10, CommonsLimits().pageSize)
+        assertEquals(20, CommonsLimits(pageSize = 20).pageSize)
+        assertThrows(IllegalArgumentException::class.java) { CommonsLimits(pageSize = 0) }
+        assertThrows(IllegalArgumentException::class.java) { CommonsLimits(pageSize = 21) }
+    }
+
     @Test fun malformedUtf16CannotCollapseDifferentQueriesIntoOneKey() {
         for (bad in listOf("\uD800", "\uD801", "\uDC00", "x\uD800y", "\uDC00\uD800")) {
             try { CommonsSearchRequest(bad); fail("Malformed UTF-16 accepted") } catch (_: IllegalArgumentException) { }

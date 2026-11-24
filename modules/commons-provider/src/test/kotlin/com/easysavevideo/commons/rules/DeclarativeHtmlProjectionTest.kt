@@ -154,7 +154,8 @@ class DeclarativeHtmlProjectionTest {
 
     @Test fun treeDepthNodeCountAttributesAndAttributeValuesHaveIndependentBounds() {
         fails(list("<div>".repeat(65) + row() + "</div>".repeat(65)))
-        fails(list("<span></span>".repeat(4096)))
+        assertEquals(1, page(list("<span></span>".repeat(4096) + row())).candidates.size)
+        fails(list("<span></span>".repeat(HtmlProjectionTree.MAX_NODES)))
         fails(list(row(attributes = (1..17).joinToString(" ") { "data-$it=x" })))
         fails(list(row(attributes = "data-extra='${"x".repeat(4097)}'")))
         assertEquals(1, page(list(row(attributes = "data-extra='${"x".repeat(4096)}'"))).candidates.size)
@@ -185,12 +186,61 @@ class DeclarativeHtmlProjectionTest {
     @Test fun strictUtf8AndAllThreeBodyCapsAreAppliedBeforeParsing() {
         val rule = plan()
         RuleFixtures.fails(DiscoveryError.INVALID_RESULT) { HttpRuleFixtures.project(rule, endpoint, byteArrayOf(0xc3.toByte(), 0x28)) }
-        RuleFixtures.fails(DiscoveryError.RESPONSE_TOO_LARGE) { HttpRuleFixtures.project(rule, endpoint, ByteArray(65_537)) }
+        RuleFixtures.fails(DiscoveryError.RESPONSE_TOO_LARGE) {
+            HttpRuleFixtures.project(rule, endpoint, ByteArray(BoundedHttpRule.MAX_RESPONSE_BYTES.toInt() + 1))
+        }
         RuleFixtures.fails(DiscoveryError.RESPONSE_TOO_LARGE) { page(list(), limits = DiscoveryLimits(maxResponseBytes = 1)) }
         val executor = executor(rule)
         RuleFixtures.fails(DiscoveryError.RESPONSE_TOO_LARGE) { executor.execute(list().toByteArray(), RuleFixtures.operation(maxBytes = 1)) }
         val empty = list("").toByteArray()
-        assertTrue(executor.execute(empty + ByteArray(65_536 - empty.size) { 32 }, RuleFixtures.operation()).exhausted)
+        assertTrue(executor.execute(empty + ByteArray(BoundedHttpRule.MAX_RESPONSE_BYTES.toInt() - empty.size) { 32 },
+            RuleFixtures.operation()).exhausted)
+    }
+
+    @Test fun perPageLimitSupportsUpToFiftyItemsBoundedByCallerLimits() {
+        val fiftyRows = (1..50).joinToString("") { row("/v/$it", "Item $it") }
+        val page50 = page(list(fiftyRows), limits = DiscoveryLimits(maxCandidatesPerResponse = 100))
+        assertEquals(50, page50.candidates.size)
+        val fiftyOneRows = (1..51).joinToString("") { row("/v/$it", "Item $it") }
+        RuleFixtures.fails(DiscoveryError.TOO_MANY_CANDIDATES) {
+            page(list(fiftyOneRows), limits = DiscoveryLimits(maxCandidatesPerResponse = 100))
+        }
+    }
+
+    @Test fun expandedSafeTagsAttributesThumbnailDurationTextAndSourceIdAreExtractedSafely() {
+        val response = """{"format":"html","container":[{"axis":"descendant","tag":"main","id":"results"}],"items":[{"axis":"child","tag":"figure","class":"card"}],"fields":{"pageUrl":{"path":[{"axis":"child","tag":"a","class":"watch"}],"attribute":"href"},"title":{"path":[{"axis":"child","tag":"figcaption"}],"text":true},"thumbnailUrl":{"path":[{"axis":"descendant","tag":"img"}],"attribute":"data-src"},"sourceVideoId":{"path":[{"axis":"descendant","tag":"video"}],"attribute":"data-video-id"},"reportedDurationText":{"path":[{"axis":"descendant","tag":"time"}],"attribute":"datetime"}}}"""
+        val compiled = plan(response)
+        val html = list(
+            """<figure class="card"><a class="watch" href="/watch/42" title="Watch">Play</a>""" +
+                """<img data-src="/thumbs/42.jpg" src="/ignored.jpg"/>""" +
+                """<video data-video-id="vid-42" poster="/poster.jpg"></video>""" +
+                """<time datetime="PT4M12S">4:12</time>""" +
+                """<figcaption>Expanded Card</figcaption></figure>""" +
+                """<figure class="card"><a class="watch" href="/watch/43">Play</a>""" +
+                """<img data-src="http://insecure.example.org/43.jpg"/>""" +
+                """<video data-video-id="vid-43"></video>""" +
+                """<time datetime="01:02:03">1:02:03</time>""" +
+                """<figcaption>Insecure Thumb Dropped</figcaption></figure>""",
+        )
+        val result = page(html, compiled)
+        assertEquals(2, result.candidates.size)
+        val first = result.candidates[0].sourceReported!!
+        assertEquals("Expanded Card", first.title)
+        assertEquals("https://html-fixture.invalid/thumbs/42.jpg", first.reportedThumbnailUrl)
+        assertEquals(252_000L, first.reportedDurationMs)
+        val second = result.candidates[1].sourceReported!!
+        assertNull(second.reportedThumbnailUrl)
+        assertEquals(3_723_000L, second.reportedDurationMs)
+
+        val metaResponse = """{"format":"html","container":[{"axis":"descendant","tag":"main","id":"results"}],"items":[{"axis":"child","tag":"article","class":"result"}],"fields":{"pageUrl":{"path":[{"axis":"child","tag":"a"}],"attribute":"href"},"title":{"path":[{"axis":"child","tag":"a"}],"attribute":"title"},"thumbnailUrl":{"path":[{"axis":"child","tag":"meta"}],"attribute":"content"},"sourceVideoId":{"path":[{"axis":"child","tag":"div"}],"attribute":"data-id"},"reportedDurationText":{"path":[{"axis":"child","tag":"span"}],"text":true}}}"""
+        val metaHtml = list("""<article class="result"><a href="/v/7" title="Meta &amp; Title">x</a><meta content="https://cdn.example.org/7.png"><div data-id="id-7"></div><span>12:30</span></article>""")
+        val metaResult = page(metaHtml, plan(metaResponse)).candidates.single().sourceReported!!
+        assertEquals("Meta & Title", metaResult.title)
+        assertEquals("https://cdn.example.org/7.png", metaResult.reportedThumbnailUrl)
+        assertEquals(750_000L, metaResult.reportedDurationMs)
+
+        val badIdHtml = list("""<article class="result"><a href="/v/8" title="Bad">x</a><div data-id="bad&#10;id"></div></article>""")
+        fails(badIdHtml, plan = plan(metaResponse))
     }
 
     @Test fun cancellationAndDeadlineChecksCoverBeforeParseAndProjectionWork() {

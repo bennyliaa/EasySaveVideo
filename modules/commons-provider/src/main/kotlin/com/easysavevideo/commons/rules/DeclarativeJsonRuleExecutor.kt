@@ -71,14 +71,21 @@ class DeclarativeJsonRuleExecutor(
             val title = text(fields.title?.read(row, ::check), MAX_TITLE_LENGTH)
             val description = text(fields.description?.read(row, ::check), MAX_DESCRIPTION_LENGTH)
             val duration = number(fields.durationMs?.read(row, ::check), positive = true)
+            val durationFromText = durationText(fields.reportedDurationText?.read(row, ::check))
             val published = number(fields.publishedAtEpochMillis?.read(row, ::check), positive = false)
+            val thumbnailUrl = safeThumbnailUrl(fields.thumbnailUrl?.read(row, ::check))
+            // Validate optional identity hint types/bounds cleanly; source-reported hints never assert cross-page identity.
+            text(fields.sourceVideoId?.read(row, ::check), MAX_SOURCE_VIDEO_ID_LENGTH)
+            text(fields.sourceNamespace?.read(row, ::check), MAX_SOURCE_NAMESPACE_LENGTH)
             // Missing/null or unsafe page links are ordinary unusable candidates, not authority.
             // URL normalization performs no DNS lookup or fetch; downstream network gates still apply.
             val url = rawUrl?.takeIf { it.length <= MAX_URL_LENGTH }
                 ?.let(ResultNormalizer::canonicalUrl)?.takeIf { it.length <= MAX_URL_LENGTH } ?: continue
             found.putIfAbsent(url, CandidateUrl(url, SourceReportedCandidateMetadata(
                 title = title, sourceName = sourceName, description = description,
-                reportedDurationMs = duration, reportedPublishedAtEpochMillis = published)))
+                reportedDurationMs = duration ?: durationFromText,
+                reportedPublishedAtEpochMillis = published,
+                reportedThumbnailUrl = thumbnailUrl)))
         }
         check()
         return ProviderPage(candidates = found.values.toList(), nextCursor = nextCursor,
@@ -96,8 +103,20 @@ class DeclarativeJsonRuleExecutor(
 
     private fun text(value: Json?, maximum: Int): String? {
         val raw = string(value) ?: return null
-        if (raw.length > maximum) invalidRuleResponse()
+        if (raw.length > maximum || !isWellFormedUnicode(raw)) invalidRuleResponse()
         return CommonsText.plain(raw, maximum).text
+    }
+
+    private fun durationText(value: Json?): Long? {
+        val raw = text(value, MAX_DURATION_TEXT_LENGTH) ?: return null
+        return DeclarativeDurationParser.parseMillis(raw)
+    }
+
+    private fun safeThumbnailUrl(value: Json?): String? {
+        val raw = string(value) ?: return null
+        return raw.takeIf { it.length <= MAX_URL_LENGTH }
+            ?.let(ResultNormalizer::canonicalUrl)
+            ?.takeIf { it.length <= MAX_URL_LENGTH && it.startsWith("https://") }
     }
 
     private fun number(value: Json?, positive: Boolean): Long? {
@@ -115,11 +134,14 @@ class DeclarativeJsonRuleExecutor(
     }
 
     companion object {
-        const val MAX_RESPONSE_BYTES = 256L * 1024
+        const val MAX_RESPONSE_BYTES = 524_288L
         const val MAX_ITEMS = 100
         const val MAX_URL_LENGTH = 4096
         const val MAX_TITLE_LENGTH = 512
         const val MAX_DESCRIPTION_LENGTH = 2048
         const val MAX_CURSOR_BYTES = 2048
+        const val MAX_DURATION_TEXT_LENGTH = 64
+        const val MAX_SOURCE_VIDEO_ID_LENGTH = 512
+        const val MAX_SOURCE_NAMESPACE_LENGTH = 128
     }
 }

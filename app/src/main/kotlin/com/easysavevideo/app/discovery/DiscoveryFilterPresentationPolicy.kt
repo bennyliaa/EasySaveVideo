@@ -4,6 +4,8 @@ import com.easysavevideo.commons.CommonsIdentity
 import com.easysavevideo.discovery.ProviderDescriptor
 import com.easysavevideo.discovery.SearchFilters
 import com.easysavevideo.discovery.SearchProfile
+import com.easysavevideo.providers.archive.ArchiveOrgVideoSearchProvider
+import com.easysavevideo.providers.peertube.PeerTubeVideoSearchProvider
 
 /** In-memory editor only. Applied profiles are still persisted by the existing checkpoint codec. */
 data class DiscoveryFilterDraft(
@@ -39,11 +41,16 @@ object DiscoveryFilterPresentationPolicy {
         declarativeChoices: List<DiscoverySourceChoice> = DeclarativeProviderRegistration.sourceChoices(descriptors)): List<DiscoverySourceChoice> {
         val declarativeById = declarativeChoices.associateBy { it.namespace }
         return descriptors.mapNotNull { descriptor ->
+            val searxngOrdinal = SearxngConfigurationPolicy.ordinal(descriptor.id)
             when {
                 !demo && descriptor.id == CommonsIdentity.PROVIDER_ID ->
                     DiscoverySourceChoice(CommonsIdentity.PROVIDER_ID, CommonsIdentity.SOURCE)
-                !demo && descriptor.id in setOf("searxng-1", "searxng-2", "searxng-3") ->
-                    DiscoverySourceChoice(descriptor.id, text.get(FilterCopy.C0, descriptor.id.last()))
+                !demo && searxngOrdinal != null ->
+                    DiscoverySourceChoice(descriptor.id, text.get(FilterCopy.C0, searxngOrdinal.toString()))
+                !demo && descriptor.id == PeerTubeVideoSearchProvider.PROVIDER_ID ->
+                    DiscoverySourceChoice(PeerTubeVideoSearchProvider.PROVIDER_ID, OpenVideoProvidersRegistration.PEERTUBE_LABEL)
+                !demo && descriptor.id == ArchiveOrgVideoSearchProvider.PROVIDER_ID ->
+                    DiscoverySourceChoice(ArchiveOrgVideoSearchProvider.PROVIDER_ID, ArchiveOrgVideoSearchProvider.SOURCE_NAME)
                 !demo && descriptor.version != "unavailable" && descriptor.id in declarativeById ->
                     declarativeById[descriptor.id]
                 demo && descriptor.id == DEMO_NAMESPACE ->
@@ -163,18 +170,36 @@ object DiscoveryFilterPresentationPolicy {
             text.get(FilterCopy.C11, filters.maximumDurationMs?.let { seconds(it) + text.get(FilterCopy.C8) } ?: text.get(FilterCopy.C9)) +
             text.get(FilterCopy.C14, if (filters.includeUnknownDuration) text.get(FilterCopy.C12) else text.get(FilterCopy.C13))
 
-    fun capabilityText(choice: DiscoverySourceChoice, text: FilterCopyText = FilterCopyText.CHINESE): List<String> = if (choice.synthetic) listOf(
-        text.get(FilterCopy.C15),
-        text.get(FilterCopy.C16),
-    ) else if (choice.candidateOnly || choice.namespace in setOf("searxng-1", "searxng-2", "searxng-3")) listOf(
-        text.get(FilterCopy.C17, choice.label),
-        text.get(FilterCopy.C18),
-        text.get(FilterCopy.C19),
-    ) else listOf(
-        text.get(FilterCopy.C20, choice.label),
-        text.get(FilterCopy.C21),
-        text.get(FilterCopy.C22),
-    )
+    fun capabilityText(
+        choice: DiscoverySourceChoice,
+        text: FilterCopyText = FilterCopyText.CHINESE,
+        openText: OpenSourceCopyText = OpenSourceCopyText.DEFAULT,
+    ): List<String> = when {
+        choice.synthetic -> listOf(
+            text.get(FilterCopy.C15),
+            text.get(FilterCopy.C16),
+        )
+        choice.candidateOnly || SearxngConfigurationPolicy.ordinal(choice.namespace) != null -> listOf(
+            text.get(FilterCopy.C17, choice.label),
+            text.get(FilterCopy.C18),
+            text.get(FilterCopy.C19),
+        )
+        choice.namespace == PeerTubeVideoSearchProvider.PROVIDER_ID -> listOf(
+            openText.get(OpenSourceCopy.PEERTUBE_SAFE_SEARCH, choice.label),
+            openText.get(OpenSourceCopy.CAPABILITY_DURATION),
+            openText.get(OpenSourceCopy.CAPABILITY_METADATA),
+        )
+        choice.namespace == ArchiveOrgVideoSearchProvider.PROVIDER_ID -> listOf(
+            openText.get(OpenSourceCopy.ARCHIVE_SAFE_SEARCH, choice.label),
+            openText.get(OpenSourceCopy.CAPABILITY_DURATION),
+            openText.get(OpenSourceCopy.CAPABILITY_METADATA),
+        )
+        else -> listOf(
+            text.get(FilterCopy.C20, choice.label),
+            text.get(FilterCopy.C21),
+            text.get(FilterCopy.C22),
+        )
+    }
 
     fun unknownDescriptorIds(descriptors: List<ProviderDescriptor>, choices: List<DiscoverySourceChoice>): List<String> =
         descriptors.map { it.id }.distinct().filter { id -> choices.none { it.namespace == id } }

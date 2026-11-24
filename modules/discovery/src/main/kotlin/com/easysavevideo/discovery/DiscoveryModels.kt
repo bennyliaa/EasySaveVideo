@@ -29,8 +29,10 @@ data class SearchFilters(
         minimumDurationMs.toString(), maximumDurationMs.toString(), includeUnknownDuration.toString(), safeSearch.toString())
 }
 
-/** Local ordering of unallocated results. RELEVANCE preserves provider arrival, not an inferred score. */
+/** Local ordering of unallocated results. RELEVANCE ranks locally when query is non-blank, otherwise arrival order. */
 enum class ResultSort { RELEVANCE, NEWEST, DURATION_SHORTEST, DURATION_LONGEST }
+
+enum class ValidationLevel { UNVERIFIED, SOURCE_REPORTED, STATIC_METADATA, STATIC_DOM, DYNAMIC_XHR }
 
 /** Functional data, never a diagnostic or telemetry payload. History and sort are not source-query parameters. */
 data class SearchProfile(
@@ -64,6 +66,8 @@ data class RawVideoResult(
     val description: String? = null,
     val publishedAtEpochMillis: Long? = null,
     val rights: ResultRights = ResultRights(),
+    val validationLevel: ValidationLevel = ValidationLevel.UNVERIFIED,
+    val validationConfidence: Int = 0,
 ) { override fun toString(): String = "RawVideoResult([redacted])" }
 
 data class VideoSearchResult(
@@ -81,6 +85,8 @@ data class VideoSearchResult(
     val identityAliases: Set<String>,
     val identityVersion: Int = 1,
     val rights: ResultRights = ResultRights(),
+    val validationLevel: ValidationLevel = ValidationLevel.UNVERIFIED,
+    val validationConfidence: Int = 0,
 ) {
     val resultId: String get() = fingerprint
     override fun toString(): String = "VideoSearchResult([redacted])"
@@ -95,6 +101,8 @@ data class SourceReportedCandidateMetadata(
     val reportedDurationMs: Long? = null,
     val reportedPublishedAtEpochMillis: Long? = null,
     val metadataLevel: CandidateMetadataLevel = CandidateMetadataLevel.SOURCE_REPORTED,
+    val reportedThumbnailUrl: String? = null,
+    val reportedEngines: Set<String> = emptySet(),
 ) { override fun toString(): String = "SourceReportedCandidateMetadata([redacted])" }
 
 data class CandidateUrl(val pageUrl: String, val sourceReported: SourceReportedCandidateMetadata? = null) { override fun toString(): String = "CandidateUrl([redacted])" }

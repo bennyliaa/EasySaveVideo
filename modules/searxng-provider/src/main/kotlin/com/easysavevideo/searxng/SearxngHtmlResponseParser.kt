@@ -38,6 +38,17 @@ internal object SearxngHtmlResponseParser {
     private val voidTags = setOf("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr")
     private val rawTags = setOf("script", "style", "title", "textarea", "iframe", "noembed", "noframes", "xmp")
     private val omittedTextTags = setOf("script", "style", "iframe", "object", "embed", "svg", "math", "template", "noscript", "noembed", "noframes")
+    private val optionalEndTags = setOf("p", "li", "dt", "dd", "option", "optgroup", "rb", "rt", "rtc", "rp",
+        "thead", "tbody", "tfoot", "tr", "td", "th", "colgroup", "head")
+    private val inlinePhrasingTags = setOf("span", "i", "b", "em", "strong", "small", "code", "label", "font", "u", "s", "sub", "sup", "mark", "abbr", "time")
+    private val pClosingTags = setOf("address", "article", "aside", "blockquote", "details", "dialog", "dd", "div", "dl", "dt",
+        "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6",
+        "header", "hgroup", "hr", "li", "main", "nav", "ol", "p", "pre", "section", "table", "ul")
+    private val emptyResultPhrases = listOf(
+        "no results", "there are no more results", "未找到", "没有找到", "没有更多", "暂无结果", "找不到",
+        "aucun résultat", "keine ergebnisse", "no hay resultados", "не найдено", "該当する結果", "検索結果がありません", "결과가 없습니다",
+    )
+    private val errorAlertMarkers = listOf("unavailable", "error", "timeout", "blocked", "denied", "captcha", "failed", "错误", "超时", "拒绝")
     private val blockedMarkers = setOf("captcha", "g-recaptcha", "h-captcha", "cf-turnstile", "cf-challenge", "cf-error-details", "challenge", "challenge-form", "challenge-stage", "challenge-running", "cf-challenge-running", "anubis", "anubis_challenge", "anubis_version", "login", "login-form", "error", "error-page", "dialog-error")
 
     fun parse(bytes: ByteArray, endpoint: SearxngEndpoint, currentPage: Int, maxCandidates: Int, check: () -> Unit): SearxngHtmlPage {
@@ -51,7 +62,7 @@ internal object SearxngHtmlResponseParser {
         } catch (_: CharacterCodingException) { invalidResponse() }
         check()
         preflight(html, check)
-        val parser = Parser.htmlParser().setTrackErrors(1)
+        val parser = Parser.htmlParser()
         // A bounded read size provides cancellation checkpoints while Jsoup consumes input.
         val document = object : StringReader(html) {
             override fun read(buffer: CharArray, offset: Int, length: Int): Int {
@@ -60,7 +71,6 @@ internal object SearxngHtmlResponseParser {
             }
         }.use { parser.parseInput(it, "") }
         check()
-        if (parser.errors.isNotEmpty()) invalidResponse()
         val elements = descendants(document, check)
         val ids = linkedMapOf<String, Element>()
         for (element in elements) {
@@ -152,9 +162,12 @@ internal object SearxngHtmlResponseParser {
             !alert.attr("role").equals("alert", true) || urls.children().size != 1 ||
             urls.childNodes().any { it is TextNode && !it.isBlank }) return false
         val children = alert.children()
-        if (children.size != 3 || children[0].normalName() != "p" || children[1].normalName() != "p" || children[2].normalName() != "ul") return false
-        val message = plainText(children[1], 512, check)?.lowercase(Locale.ROOT) ?: return false
-        return message.startsWith("no results were found.") || message.startsWith("there are no more results.")
+        if (children.size !in 2..4 || children.any { it.normalName() !in setOf("p", "ul") }) return false
+        val paragraphs = children.filter { it.normalName() == "p" }
+        if (paragraphs.isEmpty()) return false
+        val texts = paragraphs.mapNotNull { plainText(it, 512, check)?.lowercase(Locale.ROOT) }
+        if (texts.isEmpty() || texts.any { text -> errorAlertMarkers.any(text::contains) }) return false
+        return texts.any { text -> emptyResultPhrases.any(text::contains) }
     }
 
     private fun descendants(root: Node, check: () -> Unit): List<Element> {
@@ -202,16 +215,63 @@ internal object SearxngHtmlResponseParser {
         return out.toString().dropLastWhile { it.isHighSurrogate() }.trim().takeIf { it.isNotEmpty() }
     }
 
-    /** Linear lexical gate before any DOM allocation; intentionally rejects omitted end tags. */
+    /** Linear lexical gate before any DOM allocation; relaxes HTML5 optional end tags while preserving bounds. */
     private fun preflight(html: String, check: () -> Unit) {
         var offset = 0
         var tokens = 0
         var doctype = false
         var rootSeen = false
+        var rootClosed = false
         var headSeen = false
         var bodySeen = false
+        var bodyClosed = false
         val stack = mutableListOf<String>()
         fun tick() { if (offset % 256 == 0) check() }
+        fun popOptionalBefore(name: String) {
+            if (name in pClosingTags && stack.lastOrNull() == "p") {
+                stack.removeAt(stack.lastIndex)
+            }
+            if (name == "li") {
+                val boundary = maxOf(stack.lastIndexOf("ul"), stack.lastIndexOf("ol"), stack.lastIndexOf("menu"), stack.lastIndexOf("body"))
+                val liIndex = stack.lastIndexOf("li")
+                if (liIndex > boundary) {
+                    while (stack.size > liIndex) stack.removeAt(stack.lastIndex)
+                }
+            }
+            if (name in setOf("dt", "dd")) {
+                val boundary = maxOf(stack.lastIndexOf("dl"), stack.lastIndexOf("body"))
+                val prev = maxOf(stack.lastIndexOf("dt"), stack.lastIndexOf("dd"))
+                if (prev > boundary) {
+                    while (stack.size > prev) stack.removeAt(stack.lastIndex)
+                }
+            }
+            if (name in setOf("td", "th")) {
+                val boundary = maxOf(stack.lastIndexOf("tr"), stack.lastIndexOf("table"), stack.lastIndexOf("body"))
+                val prev = maxOf(stack.lastIndexOf("td"), stack.lastIndexOf("th"))
+                if (prev > boundary) {
+                    while (stack.size > prev) stack.removeAt(stack.lastIndex)
+                }
+            }
+            if (name == "tr") {
+                val boundary = maxOf(stack.lastIndexOf("thead"), stack.lastIndexOf("tbody"), stack.lastIndexOf("tfoot"),
+                    stack.lastIndexOf("table"), stack.lastIndexOf("body"))
+                val prev = stack.lastIndexOf("tr")
+                if (prev > boundary) {
+                    while (stack.size > prev) stack.removeAt(stack.lastIndex)
+                }
+            }
+            if (name in setOf("thead", "tbody", "tfoot")) {
+                val boundary = maxOf(stack.lastIndexOf("table"), stack.lastIndexOf("body"))
+                val prev = maxOf(stack.lastIndexOf("thead"), stack.lastIndexOf("tbody"), stack.lastIndexOf("tfoot"))
+                if (prev > boundary) {
+                    while (stack.size > prev) stack.removeAt(stack.lastIndex)
+                }
+            }
+            if (name == "option" && stack.lastOrNull() == "option") stack.removeAt(stack.lastIndex)
+            if (name == "optgroup") {
+                while (stack.lastOrNull() in setOf("option", "optgroup")) stack.removeAt(stack.lastIndex)
+            }
+        }
         while (offset < html.length) {
             tick()
             if (html[offset] == '\u0000') invalidResponse()
@@ -253,7 +313,7 @@ internal object SearxngHtmlResponseParser {
             while (offset < html.length) {
                 tick()
                 val char = html[offset]
-                if (char == '\u0000' || offset - start >= MAX_TAG_CHARS || char == '<') invalidResponse()
+                if (char == '\u0000' || offset - start >= MAX_TAG_CHARS || (quote == null && char == '<')) invalidResponse()
                 if (quote != null) { if (char == quote) quote = null }
                 else if (char == '\'' || char == '"') quote = char
                 else if (char == '>') break
@@ -261,7 +321,8 @@ internal object SearxngHtmlResponseParser {
             }
             if (offset == html.length || quote != null) invalidResponse()
             val token = html.substring(start + 1, offset++)
-            if (token.equals("!doctype html", true)) {
+            val normalizedDoctype = token.trim().lowercase(Locale.ROOT)
+            if (normalizedDoctype == "!doctype html" || normalizedDoctype.startsWith("!doctype html ") || normalizedDoctype.startsWith("!doctype html\t")) {
                 if (doctype || rootSeen || stack.isNotEmpty()) invalidResponse()
                 doctype = true
                 continue
@@ -273,8 +334,20 @@ internal object SearxngHtmlResponseParser {
             val remainder = content.substring(name.length)
             if (remainder.isNotEmpty() && !remainder[0].isWhitespace() && remainder != "/") invalidResponse()
             if (closing) {
-                if (remainder.isNotBlank() || stack.lastOrNull() != name) invalidResponse()
-                stack.removeAt(stack.lastIndex)
+                if (remainder.isNotBlank()) invalidResponse()
+                while (stack.isNotEmpty() && stack.last() != name &&
+                    (stack.last() in optionalEndTags || stack.last() in inlinePhrasingTags)) {
+                    stack.removeAt(stack.lastIndex)
+                }
+                if (stack.lastOrNull() == name) {
+                    stack.removeAt(stack.lastIndex)
+                    if (name == "body") bodyClosed = true
+                    if (name == "html") rootClosed = true
+                } else if (name in optionalEndTags || name in inlinePhrasingTags || name in voidTags) {
+                    // Benign stray closing tag for optional/inline/void HTML5 element.
+                } else {
+                    invalidResponse()
+                }
             } else {
                 if (stack.isEmpty()) {
                     if (!doctype || rootSeen || name != "html") invalidResponse()
@@ -285,12 +358,15 @@ internal object SearxngHtmlResponseParser {
                     headSeen = true
                 }
                 if (name == "body") {
+                    if (stack.lastOrNull() == "head") stack.removeAt(stack.lastIndex)
                     if (!headSeen || bodySeen || stack.lastOrNull() != "html") invalidResponse()
                     bodySeen = true
                 }
+                popOptionalBefore(name)
                 if (name in setOf("a", "form", "article") && name in stack) invalidResponse()
                 val selfClosing = token.trimEnd().endsWith('/')
-                if (selfClosing && name !in voidTags && name !in setOf("svg", "math") && "svg" !in stack && "math" !in stack) invalidResponse()
+                if (selfClosing && name !in voidTags && name !in inlinePhrasingTags &&
+                    name !in setOf("svg", "math") && "svg" !in stack && "math" !in stack) invalidResponse()
                 if (name !in voidTags && !selfClosing) {
                     stack += name
                     if (stack.size > MAX_DEPTH) invalidResponse()
@@ -298,6 +374,6 @@ internal object SearxngHtmlResponseParser {
             }
         }
         check()
-        if (!doctype || !rootSeen || !headSeen || !bodySeen || stack.isNotEmpty()) invalidResponse()
+        if (!doctype || !rootSeen || !headSeen || !bodySeen || !bodyClosed || !rootClosed || stack.isNotEmpty()) invalidResponse()
     }
 }

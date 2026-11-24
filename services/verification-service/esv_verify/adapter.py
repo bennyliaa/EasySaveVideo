@@ -9,7 +9,11 @@ import re
 import time
 from pathlib import Path
 from urllib.parse import urljoin
-from .protocol import InvalidRequest, page_url, public_thumbnail, strict_json, valid_title
+from .adaptive import relocate_from_registry
+from .capability import PublicSourceCapability
+from .extractors import extract_html_evidence, extract_primary_video_dom, extract_xhr_evidence, parse_dom
+from .protocol import InvalidRequest, encode_result, page_url, public_thumbnail, strict_json, valid_title
+from .public_policy import PublicHttpsFetcher, PublicPolicyRejected, PublicPolicyTimeout, PublicPolicyUnavailable
 
 MAX_HTML = 256 * 1024
 MAX_XHR = 32 * 1024
@@ -311,8 +315,98 @@ def dynamic_evidence(html, request, capability, rule, deadline):
     return request.result('PAGE_EVIDENCE', 'DYNAMIC_VIDEO_XHR', title, thumbnail, duration)
 
 
+def verify_public(
+    request,
+    capability,
+    deadline,
+    *,
+    fetcher=None,
+    dynamic_fetcher=None,
+    adaptive_registry=None,
+):
+    """Opt-in public source verification (L1 multi-tier HTML -> scoped adaptive -> optional L2 XHR)."""
+    if capability is None or not isinstance(capability, PublicSourceCapability):
+        return request.result('UNSUPPORTED')
+    rule = capability.rule_for(request.candidateUrl)
+    if rule is None:
+        return request.result('UNSUPPORTED')
+    try:
+        remaining(deadline)
+        active_fetcher = fetcher or PublicHttpsFetcher()
+        fetched = active_fetcher.fetch_html(
+            request.candidateUrl,
+            user_agent=capability.user_agent,
+            max_redirects=capability.max_redirects,
+            max_bytes=capability.max_html_bytes,
+            robots_ttl_seconds=rule.robots_ttl_seconds,
+            min_request_interval_seconds=rule.min_request_interval_seconds,
+            deadline=deadline,
+        )
+        remaining(deadline)
+        dom = parse_dom(fetched.body, fetched.final_url)
+        evidence = extract_html_evidence(dom, fetched.final_url)
+        if evidence is not None:
+            result = request.result(
+                'PAGE_EVIDENCE', 'HTML_VIDEO',
+                evidence.title, evidence.thumbnail_url, evidence.duration_ms,
+            )
+            encode_result(request, result)
+            return result
+
+        if rule.allow_adaptive and adaptive_registry is not None:
+            relocated = relocate_from_registry(
+                dom, adaptive_registry,
+                host=rule.host, rule_version=rule.rule_version, page_url_str=fetched.final_url,
+            )
+            if relocated.matched and relocated.node is not None:
+                reloc_ev = extract_primary_video_dom(relocated.node, fetched.final_url)
+                if reloc_ev is not None:
+                    result = request.result(
+                        'PAGE_EVIDENCE', 'HTML_VIDEO',
+                        reloc_ev.title, reloc_ev.thumbnail_url, reloc_ev.duration_ms,
+                    )
+                    encode_result(request, result)
+                    return result
+
+        if request.dynamicAllowed and rule.allow_dynamic and dynamic_fetcher is not None:
+            dyn_html_or_dom, captured_xhr = dynamic_fetcher(fetched.final_url, capability, rule, deadline)
+            remaining(deadline)
+            dyn_dom = parse_dom(dyn_html_or_dom, fetched.final_url)
+            dom_ev = extract_primary_video_dom(dyn_dom, fetched.final_url)
+            xhr_ev = extract_xhr_evidence(
+                captured_xhr, fetched.final_url,
+                max_xhr_bytes=capability.max_xhr_bytes, dom_evidence=dom_ev,
+            )
+            if xhr_ev is not None:
+                title = dom_ev.title if (dom_ev is not None and dom_ev.title is not None) else xhr_ev.title
+                thumb = dom_ev.thumbnail_url if (dom_ev is not None and dom_ev.thumbnail_url is not None) else xhr_ev.thumbnail_url
+                duration = dom_ev.duration_ms if (dom_ev is not None and dom_ev.duration_ms is not None) else xhr_ev.duration_ms
+                result = request.result('PAGE_EVIDENCE', 'DYNAMIC_VIDEO_XHR', title, thumb, duration)
+                encode_result(request, result)
+                return result
+            if dom_ev is not None:
+                result = request.result(
+                    'PAGE_EVIDENCE', 'DYNAMIC_VIDEO_DOM',
+                    dom_ev.title, dom_ev.thumbnail_url, dom_ev.duration_ms,
+                )
+                encode_result(request, result)
+                return result
+
+        return request.result('INSUFFICIENT')
+    except (PublicPolicyRejected, Rejected):
+        return request.result('REJECTED')
+    except (PublicPolicyTimeout, TimeoutError):
+        return request.result('TIMEOUT')
+    except (PublicPolicyUnavailable, Unavailable, InvalidRequest, Exception):
+        return request.result('UNAVAILABLE')
+
+
 def verify(request, capability, deadline):
-    if capability is None or (rule := capability.rule_for(request.candidateUrl)) is None:
+    if capability is None:
+        return request.result('UNSUPPORTED')
+    if isinstance(capability, PublicSourceCapability):
+        return verify_public(request, capability, deadline)
+    if (rule := capability.rule_for(request.candidateUrl)) is None:
         return request.result('UNSUPPORTED')
     try:
         if importlib.metadata.version('scrapling') != '0.4.15':

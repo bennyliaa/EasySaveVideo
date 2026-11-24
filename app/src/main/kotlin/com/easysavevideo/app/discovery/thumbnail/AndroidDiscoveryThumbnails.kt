@@ -86,6 +86,12 @@ private object CommonsImageProcess {
         ?: CommonsThumbnailReader(context.applicationContext).also { reader = it }
 }
 
+private object PublicImageProcess {
+    private var reader: GenericDiscoveryThumbnailReader? = null
+    @Synchronized fun reader(context: Context): GenericDiscoveryThumbnailReader = reader
+        ?: GenericDiscoveryThumbnailReader(context.applicationContext).also { reader = it }
+}
+
 internal data class DiscoveryThumbnailImageState(val status: DiscoveryThumbnailStatus, val image: ImageBitmap? = null)
 
 internal class AndroidDiscoveryThumbnails : AutoCloseable {
@@ -202,5 +208,7 @@ internal class AndroidDiscoveryThumbnails : AutoCloseable {
     companion object {
         fun read(context: Context, url: String, cancellation: com.easysavevideo.discovery.DiscoveryCancellation) =
             CommonsImageProcess.reader(context).read(url, cancellation)
+        fun readPublic(context: Context, url: String, cancellation: com.easysavevideo.discovery.DiscoveryCancellation) =
+            PublicImageProcess.reader(context).read(url, cancellation)
     }
 }

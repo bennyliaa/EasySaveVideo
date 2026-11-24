@@ -13,9 +13,9 @@ class LocalVerificationEngineTest {
     private fun operation():DiscoveryOperation {
         val c=DiscoveryCancellation();return DiscoveryOperation(OperationContext("owned",System.currentTimeMillis()+5000,c),c)
     }
-    private fun request(url:String,cap:Long=262144,budget:Long=1500,allowed:Boolean=true,dynamic:Boolean=false)=EngineRequest(
-        "0123456789abcdef0123456789abcdef","generation",CandidateUrl(url),System.nanoTime()/1_000_000+budget,1,cap,dynamic,false,
-        EngineNetworkConstraints(if(allowed)setOf(url.substringBeforeLast('/')) else emptySet(),false))
+    private fun request(url:String,cap:Long=262144,budget:Long=1500,allowed:Boolean=true,dynamic:Boolean=false,maxRedirects:Int=0,maxRequests:Int=1)=EngineRequest(
+        "0123456789abcdef0123456789abcdef","generation",CandidateUrl(url),System.nanoTime()/1_000_000+budget,maxRequests,cap,dynamic,false,
+        EngineNetworkConstraints(if(allowed)setOf(url.substringBeforeLast('/')) else emptySet(),false,maxRedirects=maxRedirects))
     private fun fixture(code:Int=200,body:String=html,action:(String,AtomicInteger)->Unit) {
         val calls=AtomicInteger();val server=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
         server.createContext("/page") {x ->calls.incrementAndGet();x.responseHeaders.add("Content-Type","text/html; charset=utf-8")
@@ -52,11 +52,88 @@ class LocalVerificationEngineTest {
         val e=LocalVerificationEngine(fixtureLoopbackOnly=true);e.close()
         assertFalse(e.isAvailable());assertEquals(EngineOutcome.UNAVAILABLE,e.verify(request(url),operation()).outcome);assertEquals(0,calls.get())
     }
-    @Test fun captchaStopsSourceAndNeverPromotesVideo()=fixture(body=html+"<p>Verify you are human</p>") {url,calls ->
-        val e=LocalVerificationEngine(fixtureLoopbackOnly=true)
-        assertEquals(EngineOutcome.DENIED,e.verify(request(url),operation()).outcome)
-        assertEquals(EngineOutcome.DENIED,e.verify(request(url),operation()).outcome)
-        assertEquals(1,calls.get());e.close()
+    @Test fun standaloneChallengeStopsSourceWhileVideoPageWithLoginAndWidevineConfirms() {
+        val challengeHtml = "<html><head><title>Just a moment...</title></head><body><form id='challenge-form'><p>Verify you are human</p></form></body></html>"
+        fixture(body=challengeHtml) {url,calls ->
+            val e=LocalVerificationEngine(fixtureLoopbackOnly=true)
+            assertEquals(EngineOutcome.DENIED,e.verify(request(url),operation()).outcome)
+            assertEquals(EngineOutcome.DENIED,e.verify(request(url),operation()).outcome)
+            assertEquals(1,calls.get());e.close()
+        }
+        val normalVideoWithMarkers = html + "<form><input type='password'></form><div>captcha</div><script>/* widevine encrypted-media */</script>"
+        fixture(body=normalVideoWithMarkers) {url,calls ->
+            val e=LocalVerificationEngine(fixtureLoopbackOnly=true)
+            assertEquals(EngineOutcome.PAGE_EVIDENCE,e.verify(request(url),operation()).outcome)
+            assertEquals(EngineOutcome.PAGE_EVIDENCE,e.verify(request(url),operation()).outcome)
+            assertEquals(2,calls.get());e.close()
+        }
+    }
+
+    @Test fun gzipResponseUpTo512KiBAndBoundedLoopbackRedirectsSucceed() {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(out).use { it.write(html.toByteArray()) }
+        val gz = out.toByteArray()
+        val bombOut = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(bombOut).use { it.write((html + "x".repeat(20_000)).toByteArray()) }
+        val bombGz = bombOut.toByteArray()
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/start") { x ->
+            x.responseHeaders.add("Location", "/hop1")
+            x.sendResponseHeaders(302, -1)
+            x.responseBody.close()
+        }
+        server.createContext("/hop1") { x ->
+            x.responseHeaders.add("Location", "/final")
+            x.sendResponseHeaders(301, -1)
+            x.responseBody.close()
+        }
+        server.createContext("/too-many") { x ->
+            x.responseHeaders.add("Location", "/start")
+            x.sendResponseHeaders(302, -1)
+            x.responseBody.close()
+        }
+        server.createContext("/bad-host") { x ->
+            x.responseHeaders.add("Location", "https://evil.example/watch")
+            x.sendResponseHeaders(302, -1)
+            x.responseBody.close()
+        }
+        server.createContext("/final") { x ->
+            x.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+            x.responseHeaders.add("Content-Encoding", "gzip")
+            x.sendResponseHeaders(200, gz.size.toLong())
+            x.responseBody.use { it.write(gz) }
+        }
+        server.createContext("/bomb") { x ->
+            x.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+            x.responseHeaders.add("Content-Encoding", "gzip")
+            x.sendResponseHeaders(200, bombGz.size.toLong())
+            x.responseBody.use { it.write(bombGz) }
+        }
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            LocalVerificationEngine(fixtureLoopbackOnly = true).use { e ->
+                val twoHop = e.verify(request("$base/start", cap = 524_288L, maxRedirects = 2, maxRequests = 3), operation())
+                assertEquals(EngineOutcome.PAGE_EVIDENCE, twoHop.outcome)
+                assertEquals("$base/start", twoHop.raw?.pageUrl)
+                assertEquals(3, twoHop.requestsConsumed)
+            }
+            LocalVerificationEngine(fixtureLoopbackOnly = true).use { e ->
+                val threeHop = e.verify(request("$base/too-many", cap = 524_288L, maxRedirects = 2, maxRequests = 4), operation())
+                assertEquals(EngineOutcome.DENIED, threeHop.outcome)
+            }
+            LocalVerificationEngine(fixtureLoopbackOnly = true).use { e ->
+                val badRedirect = e.verify(request("$base/bad-host", cap = 524_288L, maxRedirects = 2, maxRequests = 3), operation())
+                assertEquals(EngineOutcome.DENIED, badRedirect.outcome)
+            }
+            LocalVerificationEngine(fixtureLoopbackOnly = true).use { e ->
+                val bomb = e.verify(request("$base/bomb", cap = 1024L, maxRedirects = 0, maxRequests = 1), operation())
+                assertEquals(EngineOutcome.UNKNOWN, bomb.outcome)
+            }
+        } finally {
+            server.stop(0)
+        }
     }
     @Test fun bodyLimitNeverConfirms()=fixture(body=html+"x".repeat(4096)) {url,_ ->
         assertEquals(EngineOutcome.UNKNOWN,LocalVerificationEngine(fixtureLoopbackOnly=true).verify(request(url,cap=64),operation()).outcome)

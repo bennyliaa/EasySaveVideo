@@ -14,19 +14,54 @@ no TLS termination, authentication, public target policy or hosting configuratio
 No environment variable, HTTP field or CLI option enables fixture access.
 
 The test harness directly constructs `FixtureCapability` with exact owned
-127.0.0.1 origin/path rules. A constructor-only logical alias, restricted to
-`https://fixture.example.org`, supports the genuine Kotlin-client integration
-checks. Fetcher still reads only the exact owned loopback mapping; neither the
-alias nor any public URL is resolved or fetched. The browser sees replayed
-responses at the logical page identity. This is not public-source admission.
+127.0.0.1 origin/path rules (or constructor-injected `PublicSourceCapability`
+for explicit opt-in public source evaluation). A constructor-only logical alias,
+restricted to `https://fixture.example.org`, supports the genuine Kotlin-client
+integration checks. Fetcher still reads only the exact owned loopback mapping;
+neither the alias nor any public URL is resolved or fetched unless an explicit
+constructor-injected `PublicSourceCapability` is supplied. No environment
+variable, CLI option, or HTTP field can enable public sources or fixtures.
+
+## Opt-in public policy, multi-tier extractors, and scoped adaptive relocation
+
+- `esv_verify/public_policy.py` (`PublicHttpsFetcher`, `RobotsPolicyCache`,
+  `OriginRateLimiter`, `read_bounded_body`): constructor opt-in SSRF guard
+  enforcing HTTPS-only public hostnames, DNS resolution with public IPv4/IPv6
+  validation (rejecting loopback, private, link-local, CGNAT, multicast, ULA,
+  and cloud metadata IPs and failing closed on mixed DNS answers), IP-pinned TLS
+  connections, at most 2 safe redirects re-validating every hop, a bounded
+  per-origin `/robots.txt` TTL cache (treating HTTP 404 as `ALLOW` per RFC 9309),
+  per-origin rate limiting, and streaming `gzip`/`identity` reads with zip-bomb
+  bounds up to 512 KiB.
+- `esv_verify/extractors.py` (`extract_html_evidence`, `extract_json_ld_video`,
+  `extract_opengraph_video`, `extract_primary_video_dom`, `extract_xhr_evidence`):
+  multi-tier L1/L2 extractors operating over Scrapling `Selector` when
+  `scrapling` is installed, with a bounded pure-stdlib `HTMLParser` fallback when
+  `scrapling` is absent:
+  - Tier 1A: JSON-LD `VideoObject` (`@graph` and arrays) -> `title`,
+    `thumbnailUrl`, ISO-8601 `durationMs`, and media/embed evidence;
+  - Tier 1B: OpenGraph (`og:video:secure_url`, `og:video:url`, `og:video`,
+    `og:title`, `og:image`, `video:duration`) and Twitter Player Card;
+  - Tier 2: primary `<video>` DOM extraction filtering ads/hidden/suppressed
+    nodes and preferring `<main>` and `controls`;
+  - L2 XHR: bounded JSON response validation (`videoId`, `title`,
+    `thumbnailUrl`, `durationMs`/`duration`, `mediaUrl`/`pageUrl`) with optional
+    DOM cross-checking.
+- `esv_verify/adaptive.py` (`ElementSignature`, `ScopedAdaptiveRegistry`,
+  `relocate_element`, `relocate_from_registry`): bounded element-signature
+  relocator strictly scoped to `(host, rule_version)` with confidence scoring
+  in `0.0..1.0`, strict uniqueness checks, and acceptance threshold `>= 0.75`.
+  Ambiguous multi-matches or scores `< 0.75` explicitly report `DEGRADED` or
+  `INSUFFICIENT` and never silently promote false positives.
 
 ## Real framework integration
 
-The adapter imports the separately evaluated, unmodified **Scrapling 0.4.15**.
-It uses real Fetcher requests with a bounded streaming callback, real Selector
-CSS extraction, and real DynamicFetcher JavaScript execution/XHR capture. It
-contains no replacement HTML parser, copied upstream implementation, fake success
-response or mock runtime on the end-to-end path. Adaptive matching is not used.
+The loopback fixture adapter imports the separately evaluated, unmodified
+**Scrapling 0.4.15**. It uses real Fetcher requests with a bounded streaming
+callback, real Selector CSS extraction, and real DynamicFetcher JavaScript
+execution/XHR capture. It contains no fake success response or mock runtime on
+the end-to-end fixture path. Loopback fixture `FixtureCapability` adaptive
+matching remains disabled (`adaptive=False`).
 
 L1 only accepts exactly one video in one main region, bearing the admitted fixture
 rule's explicit `data-esv-primary="true"` marker and usable source evidence.

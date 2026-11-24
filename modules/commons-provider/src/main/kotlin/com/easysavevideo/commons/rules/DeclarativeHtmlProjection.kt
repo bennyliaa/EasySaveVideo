@@ -49,7 +49,10 @@ class DeclarativeHtmlProjection private constructor(
                 HtmlRulePath.parse(values["items"], false, check), Collections.unmodifiableMap(fields),
                 if ("nextCursor" in values) HtmlRuleField.parse(values["nextCursor"], "nextCursor", check) else null)
         }
-        private val FIELD_NAMES = setOf("pageUrl", "title", "description", "reportedDurationMs", "reportedPublishedAtEpochMillis")
+        private val FIELD_NAMES = setOf(
+            "pageUrl", "title", "description", "reportedDurationMs", "reportedPublishedAtEpochMillis",
+            "thumbnailUrl", "sourceVideoId", "reportedDurationText",
+        )
     }
 }
 
@@ -59,16 +62,20 @@ internal class HtmlRuleField private constructor(val path: HtmlRulePath, val att
             val values = (value as? Json.Obj)?.fields ?: invalidRule()
             if (values.keys != setOf("path", "text") && values.keys != setOf("path", "attribute")) invalidRule()
             val attribute = if ("text" in values) {
-                if (field !in setOf("title", "description") || (values["text"] as? Json.Bool)?.value != true) invalidRule()
+                if (field !in setOf("title", "description", "reportedDurationText") ||
+                    (values["text"] as? Json.Bool)?.value != true) invalidRule()
                 null
             } else {
                 val name = (values["attribute"] as? Json.Str)?.value ?: invalidRule()
                 val allowed = when (field) {
                     "pageUrl" -> setOf("href", "data-url")
-                    "title" -> setOf("data-title")
-                    "description" -> setOf("data-description")
+                    "title" -> setOf("data-title", "title", "content")
+                    "description" -> setOf("data-description", "content")
                     "reportedDurationMs" -> setOf("data-duration-ms")
+                    "reportedDurationText" -> setOf("content", "datetime", "title", "data-title")
                     "reportedPublishedAtEpochMillis" -> setOf("data-published-at-ms")
+                    "thumbnailUrl" -> setOf("src", "data-src", "poster", "content")
+                    "sourceVideoId" -> setOf("data-video-id", "data-id", "content")
                     "nextCursor" -> setOf("data-cursor")
                     else -> invalidRule()
                 }
@@ -144,10 +151,15 @@ internal class HtmlRulePath private constructor(private val steps: List<Step>) {
     }
 
     companion object {
-        private val TAGS = setOf("html", "body", "main", "section", "article", "div", "ul", "ol", "li",
-            "a", "span", "h1", "h2", "h3", "p", "time")
-        private val ATTRIBUTES = setOf("href", "data-url", "data-duration-ms", "data-published-at-ms",
-            "data-title", "data-description", "data-cursor")
+        private val TAGS = setOf(
+            "html", "body", "main", "section", "article", "div", "ul", "ol", "li",
+            "a", "span", "h1", "h2", "h3", "p", "time", "img", "video", "meta", "figure", "figcaption",
+        )
+        private val ATTRIBUTES = setOf(
+            "href", "data-url", "data-duration-ms", "data-published-at-ms",
+            "data-title", "data-description", "data-cursor",
+            "src", "data-src", "poster", "content", "datetime", "title", "data-video-id", "data-id",
+        )
 
         fun parse(value: Json?, allowEmpty: Boolean, check: () -> Unit): HtmlRulePath {
             val values = (value as? Json.Arr)?.values ?: invalidRule()
@@ -293,11 +305,11 @@ internal class HtmlProjectionTree(root: Node, private val check: () -> Unit) {
     }
 
     companion object {
-        const val MAX_NODES = 4096
+        const val MAX_NODES = 8192
         const val MAX_DEPTH = 64
         const val MAX_ATTRIBUTES = 16
         const val MAX_ATTRIBUTE_LENGTH = 4096
-        const val MAX_WORK = 200_000
+        const val MAX_WORK = 400_000
         private val SUPPRESSED_TEXT = setOf("script", "style", "template", "iframe", "object", "svg", "math", "noscript")
         private fun plainSpace(char: Char): Boolean = char.isWhitespace() || Character.isSpaceChar(char) ||
             char.isISOControl() || char in '\u202a'..'\u202e' || char in '\u2066'..'\u2069' ||
@@ -346,7 +358,7 @@ class DeclarativeHtmlProjectionExecutor(
         val tree = HtmlProjectionTree(document, ::check)
         val container = projection.container.find(document, tree).singleOrNull() ?: invalidRuleResponse()
         val items = projection.items.find(container, tree)
-        if (items.size > minOf(10, limits.maxCandidatesPerResponse)) ruleFailure(DiscoveryError.TOO_MANY_CANDIDATES)
+        if (items.size > minOf(MAX_ITEMS, limits.maxCandidatesPerResponse)) ruleFailure(DiscoveryError.TOO_MANY_CANDIDATES)
         structureRecognized()
         val next = projection.nextCursor?.let { extract(it, container, tree, 2048) }
         if (next != null && (next.isBlank() || !isWellFormedUnicode(next) || next.any { it.isISOControl() } ||
@@ -356,21 +368,38 @@ class DeclarativeHtmlProjectionExecutor(
             check()
             val fields = projection.fields
             val raw = extract(fields.getValue("pageUrl"), item, tree, 4096)
-            val title = fields["title"]?.let { extract(it, item, tree, 512) }
-            val description = fields["description"]?.let { extract(it, item, tree, 2048) }
+            val title = fields["title"]?.let { extract(it, item, tree, 512, plainText = true) }
+            val description = fields["description"]?.let { extract(it, item, tree, 2048, plainText = true) }
             val duration = number(fields["reportedDurationMs"]?.let { extract(it, item, tree, 19) }, true)
+            val durationFromText = fields["reportedDurationText"]
+                ?.let { extract(it, item, tree, 64, plainText = true) }
+                ?.let(DeclarativeDurationParser::parseMillis)
             val published = number(fields["reportedPublishedAtEpochMillis"]?.let { extract(it, item, tree, 19) }, false)
+            val thumbnailUrl = fields["thumbnailUrl"]?.let { extract(it, item, tree, 4096) }
+                ?.let { candidateUrl(base, it) }
+                ?.takeIf { it.startsWith("https://") }
+            fields["sourceVideoId"]?.let { extract(it, item, tree, 512) }?.let { rawId ->
+                if (!isWellFormedUnicode(rawId) || rawId.any { it.isISOControl() }) invalidRuleResponse()
+            }
             val url = raw?.let { candidateUrl(base, it) } ?: continue
             candidates.putIfAbsent(url, CandidateUrl(url, SourceReportedCandidateMetadata(title = title,
-                sourceName = sourceName, description = description, reportedDurationMs = duration,
-                reportedPublishedAtEpochMillis = published)))
+                sourceName = sourceName, description = description,
+                reportedDurationMs = duration ?: durationFromText,
+                reportedPublishedAtEpochMillis = published,
+                reportedThumbnailUrl = thumbnailUrl)))
         }
         check()
         return ProviderPage(candidates = candidates.values.toList(), nextCursor = next, exhausted = next == null,
             responseBytes = bytes.size.toLong())
     }
 
-    private fun extract(field: HtmlRuleField, scope: Element, tree: HtmlProjectionTree, maximum: Int): String? {
+    private fun extract(
+        field: HtmlRuleField,
+        scope: Element,
+        tree: HtmlProjectionTree,
+        maximum: Int,
+        plainText: Boolean = false,
+    ): String? {
         val selected = field.path.find(scope, tree)
         if (selected.size > 1) invalidRuleResponse()
         val element = selected.singleOrNull() ?: return null
@@ -378,7 +407,7 @@ class DeclarativeHtmlProjectionExecutor(
         if (!element.hasAttr(name)) return null
         val value = element.attr(name)
         if (value.length > maximum) invalidRuleResponse()
-        return if (name == "data-title" || name == "data-description") tree.plain(value, maximum) else value
+        return if (plainText || name == "data-title" || name == "data-description") tree.plain(value, maximum) else value
     }
 
     private fun number(value: String?, positive: Boolean): Long? {
@@ -405,4 +434,8 @@ class DeclarativeHtmlProjectionExecutor(
     } catch (_: Exception) { null }
 
     override fun toString(): String = "DeclarativeHtmlProjectionExecutor([redacted])"
+
+    companion object {
+        const val MAX_ITEMS = 50
+    }
 }

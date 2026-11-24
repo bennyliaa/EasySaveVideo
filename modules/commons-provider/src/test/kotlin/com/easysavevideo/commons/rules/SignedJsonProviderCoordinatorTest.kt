@@ -193,7 +193,7 @@ class SignedJsonProviderCoordinatorTest {
 
     @Test fun signedReadBudgetClosesBodyAndKeepsOversizeBytesOutOfPending() {
         val clock = Clock()
-        Fixture("alpha", clock, limits = CommonsLimits(maxResponseBytes = 128), response = { ByteArray(129) { ' '.code.toByte() } }).use { f ->
+        Fixture("alpha", clock, limits = CommonsLimits(pageSize = 5, maxResponseBytes = 128), response = { ByteArray(129) { ' '.code.toByte() } }).use { f ->
             Harness(listOf(f), clock).use { h ->
                 h.start(); waitUntil { f.source.requests.size == 1 }; h.settled()
                 assertEquals(128L, f.source.requests.single().maximumBytes)

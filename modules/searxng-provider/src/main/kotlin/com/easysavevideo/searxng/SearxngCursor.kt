@@ -5,8 +5,10 @@ import java.util.Base64
 /** Local progress only; never follows server-provided continuation URLs or trusts total counts. */
 internal object SearxngCursor {
     const val TTL_MILLIS = 5 * 60_000L
-    fun key(endpoint: SearxngEndpoint, query: String, language: String, profileKey: String, limits: SearxngLimits): String =
-        sha256(listOf(endpoint.id, endpoint.version, query, language, profileKey, "safesearch=0", limits.maxPages.toString(),
+    fun key(endpoint: SearxngEndpoint, query: String, language: String, profileKey: String, limits: SearxngLimits,
+        safeSearch: Boolean = false): String =
+        sha256(listOf(endpoint.id, endpoint.version, query, language, profileKey,
+            if (safeSearch) "safesearch=1" else "safesearch=0", limits.maxPages.toString(),
             limits.maxCandidates.toString()).joinToString("") { "${it.length}:$it" })
 
     fun encode(page: Int, key: String, expires: Long): String = Base64.getUrlEncoder().withoutPadding()

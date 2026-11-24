@@ -72,4 +72,25 @@ class PendingCandidateTest {
             .validate("source", ProviderPage(candidates = listOf(candidate)), filters, op); fail() }
         catch (expected: DiscoveryFailure) { assertEquals(DiscoveryError.CANCELLED, expected.code) }
     }
+    @Test fun preservesSafeHttpsThumbnailAndEnginesWhileSanitizingUnsafeOnes() {
+        val engines = mutableSetOf("peertube", "youtube\u202e")
+        val rich = candidate.copy(sourceReported = SourceReportedCandidateMetadata(
+            title = "Sample",
+            reportedThumbnailUrl = "https://img.example/thumb.jpg?utm_source=search&w=320",
+            reportedEngines = engines,
+        ))
+        val normalized = PendingCandidatePolicy.normalize(rich, "source", filters)!!
+        engines.clear()
+        assertEquals("https://img.example/thumb.jpg?w=320", normalized.sourceReported!!.reportedThumbnailUrl)
+        assertEquals(setOf("peertube", "youtube"), normalized.sourceReported!!.reportedEngines)
+
+        for (unsafe in listOf("http://img.example/thumb.jpg", "javascript:alert(1)", "https://img.example/a\ud800.jpg")) {
+            val bad = candidate.copy(sourceReported = SourceReportedCandidateMetadata(
+                title = "Sample",
+                reportedThumbnailUrl = unsafe,
+            ))
+            val cleaned = PendingCandidatePolicy.normalize(bad, "source", filters)!!
+            assertNull(unsafe, cleaned.sourceReported!!.reportedThumbnailUrl)
+        }
+    }
 }

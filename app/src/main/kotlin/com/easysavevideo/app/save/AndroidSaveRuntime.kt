@@ -560,9 +560,10 @@ class AndroidSaveRuntime private constructor(context: Context) {
         }
         val pageUrl = captured.pageUrl ?: return
         val evaluationLease = browser.beginEvaluationPage()
+        val cues = browser.observedMediaCues(captured.context, captured.epoch, captured.documentRevision)
         fun isCurrent(): Boolean = captured.matches(inspectionPage(browser), foreground)
         scanning = true; selection = null; notice = null
-        detector.inspectFromUserClick(view, captured.context, captured.epoch, pageUrl, ::isCurrent) { result ->
+        detector.inspectFromUserClick(view, captured.context, captured.epoch, pageUrl, ::isCurrent, cues) { result ->
             scanning = false
             when (result) {
                 is PageSaveDetection.Found -> {

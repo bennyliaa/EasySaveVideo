@@ -173,7 +173,7 @@ class SessionCandidateAdmissionTest {
     @Test fun sharedRequestAndByteBudgetsNeverRefundUnknownConsumption() {
         for (requestLimited in listOf(true, false)) {
             val f = Fixture(if (requestLimited) SessionCandidateLimits(maxRequests = 5)
-                else SessionCandidateLimits(maxBytes = 512L * 1024 + 2048))
+                else SessionCandidateLimits(maxBytes = 1024L * 1024 + 2048))
             f.engine.known = false
             assertTrue(f.page().results.isEmpty())
             assertTrue(f.page(f.b, "https://second.example.org/page").results.isEmpty())
@@ -280,7 +280,7 @@ class SessionCandidateAdmissionTest {
 
 
     @Test fun busyPhysicalSlotDoesNotSpendGrantAndLaterSourceMayClaimUnrunCandidate() {
-        val f = Fixture(SessionCandidateLimits(maxRequests = 9, maxBytes = 2L * 512 * 1024 + 3L * 1024))
+        val f = Fixture(SessionCandidateLimits(maxRequests = 9, maxBytes = 2L * 1024 * 1024 + 3L * 1024))
         val entered = CountDownLatch(1); val release = CountDownLatch(1)
         var stale: EngineRequest? = null; var staleOperation: DiscoveryOperation? = null
         f.intercept = { candidate, op ->
@@ -407,6 +407,85 @@ class SessionCandidateAdmissionTest {
             coordinator.setLifecycle(true, true, saveActive = false, recordingActive = false, suspensionGeneration = staleGen)
             assertEquals(DiscoveryState.SUSPENDED, coordinator.status().state)
             assertEquals(afterSearch, f.a.searches + f.b.searches)
+        } finally { coordinator.close() }
+    }
+
+    @Test fun limitsDefaultsAllowExpandedBudgetAndRedirectsInZeroToTwo() {
+        val defaults = SessionCandidateLimits()
+        assertEquals(120, defaults.maxUniquePages)
+        assertEquals(240, defaults.maxRequests)
+        assertEquals(32L * 1024 * 1024, defaults.maxBytes)
+        assertEquals(60_000L, defaults.lifetimeMillis)
+        assertEquals(3, defaults.requestsPerPage)
+        assertEquals(1024L * 1024, defaults.bytesPerPage)
+        assertEquals(128L * 1024 * 1024, SessionCandidateLimits(maxBytes = 128L * 1024 * 1024).maxBytes)
+        assertThrows(IllegalArgumentException::class.java) {
+            SessionCandidateLimits(maxBytes = 128L * 1024 * 1024 + 1)
+        }
+        val f = Fixture()
+        f.intercept = { candidate, op ->
+            val network = f.admission.network(candidate, op)!!
+            assertEquals(2, network.maxRedirects)
+        }
+        assertEquals(1, f.page().results.size)
+        assertEquals(2, f.engine.request!!.network.maxRedirects)
+
+        // OWNED_LOOPBACK_FIXTURE remains strictly maxRedirects == 0.
+        val loopbackEngine = object : VerificationEngine {
+            override val id = "loopback"
+            override val capabilities = setOf(EngineCapability.STATIC_PAGE)
+            override val sendsDataToAnotherProcess = false
+            override fun isAvailable() = true
+            override fun isPhysicallyIdle() = true
+            override fun verify(request: EngineRequest, operation: DiscoveryOperation) =
+                EngineResult(request.requestId, request.generation, id, EngineOutcome.UNKNOWN)
+        }
+        val loopback = VerificationEngineRegistry().apply {
+            register(loopbackEngine, EngineAccessBoundary.OWNED_LOOPBACK_FIXTURE)
+        }.all()
+        val loopbackReq = EngineRequest(
+            "r", "g", CandidateUrl("http://127.0.0.1:8080/p"), 3000, 1, 1024, false, false,
+            EngineNetworkConstraints(setOf("http://127.0.0.1:8080"), requireTls = false, maxRedirects = 2),
+        )
+        assertEquals(EngineOutcome.DENIED, f.scheduler.verify(loopbackReq, operation(), loopback).outcome)
+    }
+
+    @Test fun requestMoreRenewsActiveLeaseOnlyWhenGateIsOpenAndQueryAuthorized() {
+        val f = Fixture()
+        val clock = FakeClock(); val timer = FakeTimer(clock); val store = InMemoryDiscoveryStore()
+        val runtime = object : ProviderRuntime {
+            override fun execute(provider: VideoSearchProvider, request: SearchRequest, operation: DiscoveryOperation,
+                callback: (ProviderOutcome) -> Unit): CancellationHandle {
+                try {
+                    operation.check(clock.now)
+                    f.pipeline.reserveTrustedSource(provider, request, null, operation)
+                    val page = provider.search(request, operation)
+                    callback(ProviderOutcome.Success(f.pipeline.validateTrusted(provider, request, null, page, operation)))
+                } catch (failure: DiscoveryFailure) { callback(ProviderOutcome.Failure(failure.code)) }
+                finally { f.pipeline.endTrustedSource(operation) }
+                return CancellationHandle { operation.cancellation.cancel() }
+            }
+        }
+        val coordinator = VideoDiscoveryCoordinator(f.registry, runtime, store, timer, clock, sessionAdmission = f.admission)
+        try {
+            coordinator.setVisibility(true, true)
+            coordinator.start("session", f.profile, allowSessionCandidateVerification = true)
+            assertEquals(SessionAdmissionStatus.ACTIVE, f.admission.status())
+            f.monotonic = 45_000L
+            coordinator.requestMore()
+            assertEquals(SessionAdmissionStatus.ACTIVE, f.admission.status())
+            // Original 60_000 deadline would have expired at 60_000; renewal extended it to 105_000.
+            f.monotonic = 95_000L
+            assertEquals(SessionAdmissionStatus.ACTIVE, f.admission.status())
+            f.monotonic = 105_000L
+            assertEquals(SessionAdmissionStatus.EXPIRED, f.admission.status())
+
+            // Background requestMore never revives a revoked lease.
+            coordinator.start("session", f.profile, allowSessionCandidateVerification = true)
+            coordinator.setVisibility(false, false)
+            assertEquals(SessionAdmissionStatus.INACTIVE, f.admission.status())
+            coordinator.requestMore()
+            assertEquals(SessionAdmissionStatus.INACTIVE, f.admission.status())
         } finally { coordinator.close() }
     }
 }

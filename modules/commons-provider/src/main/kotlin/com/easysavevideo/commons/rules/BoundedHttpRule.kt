@@ -44,7 +44,7 @@ class BoundedHttpRule private constructor(
     companion object {
         const val SCHEMA_VERSION = 1
         const val MAX_RULE_BYTES = 16_384
-        const val MAX_RESPONSE_BYTES = 65_536L
+        const val MAX_RESPONSE_BYTES = 524_288L
 
         fun compile(bytes: ByteArray, endpoint: RuleHttpEndpoint, check: () -> Unit = {}): BoundedHttpRule {
             fun checked() {

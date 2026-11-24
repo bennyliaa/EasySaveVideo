@@ -92,9 +92,9 @@ class BrowserVideoPresenceControllerTest {
     }
     @Test fun globalBudgetSurvivesNewDocumentsAndHasNoEndlessRetry() {
         val f = Fixture()
-        repeat(6) { f.controller.update(f.target()); f.advance(1500); f.replies.lastOrNull()?.invoke("true") }
-        assertEquals(4, f.replies.size); f.advance(60000); assertEquals(4, f.replies.size)
-        f.controller.update(f.target()); f.advance(); assertEquals(5, f.replies.size)
+        repeat(10) { f.controller.update(f.target()); f.advance(1500); f.replies.lastOrNull()?.invoke("true") }
+        assertEquals(8, f.replies.size); f.advance(60000); assertEquals(8, f.replies.size)
+        f.controller.update(f.target()); f.advance(); assertEquals(9, f.replies.size)
     }
     @Test fun closeCancelsAndCannotRestart() {
         val f = Fixture(); f.controller.update(f.target()); f.advance(); f.controller.close()
@@ -117,14 +117,14 @@ class BrowserVideoPresenceControllerTest {
     @Test fun rateBudgetIsRollingAcrossThirtySecondBoundary() {
         val f = Fixture()
         f.controller.update(f.target()); f.advance(); f.replies.last()("true")
-        f.advance(26000)
-        repeat(3) { f.advance(1500); f.controller.update(f.target()); f.advance(); f.replies.last()("true") }
-        assertEquals(4, f.replies.size)
-        // The first attempt aged out, but the three recent attempts still consume their slots.
+        f.advance(18000)
+        repeat(7) { f.advance(1500); f.controller.update(f.target()); f.advance(); f.replies.last()("true") }
+        assertEquals(8, f.replies.size)
+        // The first attempt aged out at 30_000ms, while the seven recent attempts still consume their slots.
         f.advance(1500); f.controller.update(f.target()); f.advance(); f.replies.last()("true")
-        assertEquals(5, f.replies.size)
+        assertEquals(9, f.replies.size)
         f.controller.update(f.target()); f.advance(1500)
-        assertEquals(5, f.replies.size)
+        assertEquals(9, f.replies.size)
     }
 
     @Test fun pauseResumeSameTargetStillRejectsOldGeneration() {
@@ -136,4 +136,85 @@ class BrowserVideoPresenceControllerTest {
         assertEquals(2, target.document.attempts)
     }
 
+    @Test fun budgetsIncreasedToFourPerDocumentAndEightPerWindow() {
+        assertEquals(4, BrowserVideoPresenceController.MAX_PER_DOCUMENT)
+        assertEquals(8, BrowserVideoPresenceController.MAX_PER_WINDOW)
+    }
+
+    @Test fun userInteractionRechecksOnceWithinRateAndDocumentBudget() {
+        val f = Fixture()
+        val target = f.target()
+        f.controller.update(target); f.advance(); f.replies[0]("false")
+        f.advance(1500); f.replies[1]("false")
+        f.advance(60000)
+        assertEquals(2, f.replies.size)
+        assertEquals(BrowserVideoPresence.NOT_OBSERVED, f.state)
+
+        // Rapid interactions coalesce and respect MIN_INTERVAL_MILLIS.
+        f.controller.notifyUserInteraction(target)
+        f.controller.notifyUserInteraction(target)
+        f.advance()
+        assertEquals(3, f.replies.size)
+        f.replies[2]("false")
+        f.advance(60000)
+        // Does not endlessly poll after interaction re-check.
+        assertEquals(3, f.replies.size)
+
+        // Next interaction after cooldown runs immediately and promotes PRESENT.
+        f.controller.notifyUserInteraction(target)
+        f.advance()
+        assertEquals(4, f.replies.size)
+        f.replies[3]("true")
+        assertEquals(BrowserVideoPresence.PRESENT, f.state)
+        assertEquals(4, target.document.attempts)
+
+        // Budget exhausted at MAX_PER_DOCUMENT = 4; switching away and back does not refund.
+        f.controller.update(null)
+        f.controller.update(target.copy(interaction = 2))
+        f.advance(60000)
+        assertEquals(4, f.replies.size)
+    }
+
+    @Test fun userInteractionStopsAtMaxPerDocumentEvenWhenStillNotObserved() {
+        val f = Fixture()
+        val target = f.target()
+        f.controller.update(target); f.advance(); f.replies[0]("false")
+        f.advance(1500); f.replies[1]("false")
+        f.advance(1500); f.controller.notifyUserInteraction(target); f.advance(); f.replies[2]("false")
+        f.advance(1500); f.controller.notifyUserInteraction(target); f.advance(); f.replies[3]("false")
+        f.advance(5000); f.controller.notifyUserInteraction(target); f.advance(60000)
+        assertEquals(4, f.replies.size)
+        assertEquals(4, target.document.attempts)
+    }
+
+    @Test fun userInteractionIgnoredWhenHiddenClosedOrAlreadyPresent() {
+        val f = Fixture()
+        val target = f.target()
+        f.controller.notifyUserInteraction(null)
+        f.controller.notifyUserInteraction(target)
+        f.advance(60000)
+        assertTrue(f.replies.isEmpty())
+
+        f.controller.update(target); f.advance(); f.replies[0]("true")
+        assertEquals(BrowserVideoPresence.PRESENT, f.state)
+        f.advance(5000); f.controller.notifyUserInteraction(target); f.advance(60000)
+        assertEquals(1, f.replies.size)
+
+        f.controller.close()
+        f.controller.notifyUserInteraction(f.target()); f.advance(60000)
+        assertEquals(1, f.replies.size)
+    }
+
+    @Test fun userInteractionRespectsMinIntervalAfterRecentAttempt() {
+        val f = Fixture()
+        val target = f.target()
+        f.controller.update(target); f.advance(); f.replies[0]("false")
+        f.advance(1500); f.replies[1]("false")
+        f.advance(500)
+        f.controller.notifyUserInteraction(target)
+        f.advance(999)
+        assertEquals(2, f.replies.size)
+        f.advance(1)
+        assertEquals(3, f.replies.size)
+    }
 }

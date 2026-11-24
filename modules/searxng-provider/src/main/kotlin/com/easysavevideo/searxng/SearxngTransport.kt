@@ -90,8 +90,13 @@ object SearxngUrlPolicy {
     }
 
     /** Display/validation candidates only. This function never resolves or fetches a result URL. */
-    fun candidate(value: String): String? = try {
-        if (value.length !in 1..4096) null else URI(value).takeIf { safeBase(it, allowHttp = true) }
+    fun candidate(value: String): String? = validateCandidate(value, allowHttp = true)
+
+    /** Public HTTPS-only URL validation for reported thumbnails and rich metadata links. */
+    internal fun httpsCandidate(value: String): String? = validateCandidate(value, allowHttp = false)
+
+    private fun validateCandidate(value: String, allowHttp: Boolean): String? = try {
+        if (value.length !in 1..4096) null else URI(value).takeIf { safeBase(it, allowHttp = allowHttp) }
             ?.toASCIIString()?.takeIf { it.length <= 4096 }
     } catch (_: Exception) { null }
 

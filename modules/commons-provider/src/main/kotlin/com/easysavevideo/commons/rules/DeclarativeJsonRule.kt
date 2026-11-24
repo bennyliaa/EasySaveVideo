@@ -56,15 +56,27 @@ class DeclarativeJsonRule private constructor(
             if (version <= 0 || !values.keys.containsAll(setOf("itemsPath", "fields")) ||
                 values.keys.any { it !in setOf("itemsPath", "fields", "nextCursorPath") }) invalidRule()
             val mappings = (values["fields"] as? Json.Obj)?.fields ?: invalidRule()
-            if ("pageUrl" !in mappings || mappings.keys.any {
-                    it !in setOf("pageUrl", "title", "description", "reportedDurationMs", "reportedPublishedAtEpochMillis")
-                }) invalidRule()
+            if ("pageUrl" !in mappings || mappings.keys.any { it !in FIELD_NAMES }) invalidRule()
             fun field(name: String): JsonRulePath? = if (name in mappings) JsonRulePath.parse(mappings[name]) else null
             return DeclarativeJsonRule(version, JsonRulePath.parse(values["itemsPath"]),
-                JsonRuleFields(field("pageUrl") ?: invalidRule(), field("title"), field("description"),
-                    field("reportedDurationMs"), field("reportedPublishedAtEpochMillis")),
+                JsonRuleFields(
+                    pageUrl = field("pageUrl") ?: invalidRule(),
+                    title = field("title"),
+                    description = field("description"),
+                    durationMs = field("reportedDurationMs"),
+                    publishedAtEpochMillis = field("reportedPublishedAtEpochMillis"),
+                    thumbnailUrl = field("thumbnailUrl"),
+                    sourceVideoId = field("sourceVideoId"),
+                    sourceNamespace = field("sourceNamespace"),
+                    reportedDurationText = field("reportedDurationText"),
+                ),
                 if ("nextCursorPath" in values) JsonRulePath.parse(values["nextCursorPath"]) else null)
         }
+
+        private val FIELD_NAMES = setOf(
+            "pageUrl", "title", "description", "reportedDurationMs", "reportedPublishedAtEpochMillis",
+            "thumbnailUrl", "sourceVideoId", "sourceNamespace", "reportedDurationText",
+        )
 
         private fun positiveInteger(value: Json?): Long {
             val raw = (value as? Json.Num)?.raw ?: invalidRule()
@@ -80,6 +92,10 @@ internal class JsonRuleFields(
     val description: JsonRulePath?,
     val durationMs: JsonRulePath?,
     val publishedAtEpochMillis: JsonRulePath?,
+    val thumbnailUrl: JsonRulePath? = null,
+    val sourceVideoId: JsonRulePath? = null,
+    val sourceNamespace: JsonRulePath? = null,
+    val reportedDurationText: JsonRulePath? = null,
 )
 
 /** Literal object keys and exact array indexes only. No dotted paths, wildcard, recursion or code. */

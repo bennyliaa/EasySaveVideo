@@ -308,6 +308,26 @@ class SystemSearxngTransportTest {
         assertTrue(wire.output.toString("US-ASCII").contains("EasySaveVideo/1.0"))
     }
 
+    @Test fun acceptsGzipIdentityAcceptEncodingWhileStillRejectingBareGzip() {
+        val plain = "{\"results\":[]}".toByteArray(Charsets.UTF_8)
+        val compressed = ByteArrayOutputStream().also { out ->
+            java.util.zip.GZIPOutputStream(out).use { it.write(plain) }
+        }.toByteArray()
+        val wireBytes = ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" +
+            "Content-Encoding: gzip\r\nContent-Length: ${compressed.size}\r\n\r\n")
+            .toByteArray(Charsets.ISO_8859_1) + compressed
+        val wire = Fixture()
+        wire.input = ByteArrayInputStream(wireBytes)
+        val response = wire.transport().create(
+            request(headers = headers() + ("Accept-Encoding" to "gzip, identity")),
+        ).execute()
+        assertEquals(200, response.status)
+        assertEquals(listOf("gzip"), response.headers["content-encoding"])
+        assertArrayEquals(compressed, response.body.readBytes())
+        assertTrue(wire.output.toString("US-ASCII").contains("Accept-Encoding: gzip, identity\r\n"))
+        response.close()
+    }
+
     @Test fun endpointAndBudgetValidationDoesNoIo() {
         val urls = listOf("http://search.example.org/search?a=b", "https://search.example.org:443/search?a=b",
             "https://user@search.example.org/search?a=b", "https://search.example.org/search?a=b#x",

@@ -16,8 +16,10 @@ class StrictJsonUnicodeTest {
     }
 
     @Test fun signedAndNonAsciiDigitsAreRejectedInEveryPosition() {
-        for (digits in listOf("+041", "-001", "+000", "-000", "0x41", " 041"))
+        for (digits in listOf("+041", "-001", "+000", "-000", "0x41", " 041")) {
             invalid("\"\\u$digits\"")
+            invalid("""{"x":"\u$digits"}""")
+        }
         for (bad in listOf('+', '-', 'g', 'G', ' ', '\t', '０', 'Ａ', '١')) {
             for (position in 0..3) {
                 val digits = "0041".toCharArray().also { it[position] = bad }.concatToString()

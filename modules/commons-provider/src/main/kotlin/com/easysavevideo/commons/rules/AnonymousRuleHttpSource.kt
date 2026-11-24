@@ -253,7 +253,7 @@ class AnonymousRuleHttpSource private constructor(
 
     override fun toString(): String = "AnonymousRuleHttpSource([redacted])"
     companion object {
-        internal const val MAX_BODY_BYTES = 65_536L
+        internal const val MAX_BODY_BYTES = BoundedHttpRule.MAX_RESPONSE_BYTES
         private const val MAX_HEADER_BYTES = 16_384L
         private const val MAX_HEADER_FIELDS = 64
 

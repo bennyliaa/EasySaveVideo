@@ -279,4 +279,59 @@ class DeclarativeJsonRuleExecutorTest {
             for (future in futures) assertEquals(original, future.get(5, TimeUnit.SECONDS))
         } finally { workers.shutdownNow() }
     }
+
+    @Test fun optionalThumbnailDurationTextAndSourceHintsParseSafelyAndRejectWrongTypes() {
+        val rule = DeclarativeJsonRule.compile(RuleFixtures.bytes(
+            fields = "\"pageUrl\":[\"url\"],\"title\":[\"title\"],\"thumbnailUrl\":[\"thumb\"]," +
+                "\"sourceVideoId\":[\"vid\"],\"sourceNamespace\":[\"ns\"],\"reportedDurationText\":[\"durText\"]," +
+                "\"reportedDurationMs\":[\"durMs\"]",
+        ))
+        val executor = RuleFixtures.executor(rule)
+        val rows = """
+            {"url":"https://example.org/1","title":"One","thumb":"https://cdn.example.org/1.jpg","vid":"v1","ns":"site","durText":"04:12"},
+            {"url":"https://example.org/2","title":"Two","thumb":"http://insecure.example.org/2.jpg","vid":"v2","ns":"site","durText":"1:02:03"},
+            {"url":"https://example.org/3","title":"Three","thumb":"javascript:alert(1)","durText":"PT1M30.5S"},
+            {"url":"https://example.org/4","title":"Four","durText":"90s"},
+            {"url":"https://example.org/5","title":"Five","durText":"45"},
+            {"url":"https://example.org/6","title":"Six","durText":"LIVE"},
+            {"url":"https://example.org/7","title":"Seven","durMs":5000,"durText":"04:12"}
+        """.trimIndent().replace("\n", "")
+        val page = executor.execute(RuleFixtures.response(rows), RuleFixtures.operation())
+        assertEquals(7, page.candidates.size)
+        assertEquals("https://cdn.example.org/1.jpg", page.candidates[0].sourceReported!!.reportedThumbnailUrl)
+        assertEquals(252_000L, page.candidates[0].sourceReported!!.reportedDurationMs)
+        assertNull(page.candidates[1].sourceReported!!.reportedThumbnailUrl)
+        assertEquals(3_723_000L, page.candidates[1].sourceReported!!.reportedDurationMs)
+        assertNull(page.candidates[2].sourceReported!!.reportedThumbnailUrl)
+        assertEquals(90_500L, page.candidates[2].sourceReported!!.reportedDurationMs)
+        assertEquals(90_000L, page.candidates[3].sourceReported!!.reportedDurationMs)
+        assertEquals(45_000L, page.candidates[4].sourceReported!!.reportedDurationMs)
+        assertNull(page.candidates[5].sourceReported!!.reportedDurationMs)
+        assertEquals(5_000L, page.candidates[6].sourceReported!!.reportedDurationMs)
+
+        for (badField in listOf("\"thumb\":123", "\"vid\":true", "\"ns\":[]", "\"durText\":{}")) {
+            RuleFixtures.fails(DiscoveryError.INVALID_RESULT) {
+                executor.execute(RuleFixtures.response("{\"url\":\"https://example.org/bad\",$badField}"), RuleFixtures.operation())
+            }
+        }
+        RuleFixtures.fails(DiscoveryError.INVALID_RESULT) {
+            executor.execute(RuleFixtures.response("{\"url\":\"https://example.org/bad\",\"durText\":\"${"1".repeat(65)}\"}"), RuleFixtures.operation())
+        }
+    }
+
+    @Test fun linearDurationParserBoundsAndRejectsBacktrackingOrInvalidInputs() {
+        assertEquals(3_723_000L, DeclarativeDurationParser.parseMillis("PT1H2M3S"))
+        assertEquals(252_000L, DeclarativeDurationParser.parseMillis("pt4m12s"))
+        assertEquals(90_500L, DeclarativeDurationParser.parseMillis("  PT1M30.5S "))
+        assertEquals(500L, DeclarativeDurationParser.parseMillis("00:00.5"))
+        assertEquals(7_205_000L, DeclarativeDurationParser.parseMillis("120:05"))
+        assertNull(DeclarativeDurationParser.parseMillis(""))
+        assertNull(DeclarativeDurationParser.parseMillis("0"))
+        assertNull(DeclarativeDurationParser.parseMillis("00:00"))
+        assertNull(DeclarativeDurationParser.parseMillis("PT0S"))
+        assertNull(DeclarativeDurationParser.parseMillis("PT1S2H"))
+        assertNull(DeclarativeDurationParser.parseMillis("04:60"))
+        assertNull(DeclarativeDurationParser.parseMillis("-10"))
+        assertNull(DeclarativeDurationParser.parseMillis("1".repeat(65)))
+    }
 }

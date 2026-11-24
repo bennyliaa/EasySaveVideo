@@ -4,16 +4,16 @@ import java.util.IdentityHashMap
 
 /** Finite, nonrefunding limits shared by every source in one explicitly started user search. */
 data class SessionCandidateLimits(
-    val maxUniquePages: Int = 24,
-    val maxRequests: Int = 72,
-    val maxBytes: Long = 12L * 1024 * 1024,
+    val maxUniquePages: Int = 120,
+    val maxRequests: Int = 240,
+    val maxBytes: Long = 32L * 1024 * 1024,
     val lifetimeMillis: Long = 60_000,
     val requestsPerPage: Int = 3,
-    val bytesPerPage: Long = 512L * 1024,
+    val bytesPerPage: Long = 1024L * 1024,
 ) {
     init {
         require(maxUniquePages in 1..500 && maxRequests in 1..1500)
-        require(maxBytes in 1..64L * 1024 * 1024 && lifetimeMillis in 1..60_000)
+        require(maxBytes in 1..128L * 1024 * 1024 && lifetimeMillis in 1..60_000)
         require(requestsPerPage in 1..4 && bytesPerPage in 1..2_097_152)
     }
 }
@@ -50,7 +50,7 @@ class SessionCandidateAdmission(
     private val monotonicMillis: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private class Source(val provider: VideoSearchProvider, val descriptor: ProviderDescriptor)
-    private class Session(val stamp: SessionStamp, val queryKey: String, val until: Long, val sources: Map<String, Source>) {
+    private class Session(val stamp: SessionStamp, val queryKey: String, var until: Long, val sources: Map<String, Source>) {
         val pages = linkedMapOf<String, Entry>()
         val operations = IdentityHashMap<DiscoveryOperation, SourceOperation>()
         var reservedRequests = 0
@@ -111,6 +111,17 @@ class SessionCandidateAdmission(
         return minOf(proposedEpochDeadline, end)
     }
 
+
+    /** Extend the active matching lease window on explicit user demand (never in background). */
+    internal fun renewForExplicitDemand(stamp: SessionStamp) {
+        val now = monotonicMillis()
+        val nextUntil = if (now > Long.MAX_VALUE - limits.lifetimeMillis) Long.MAX_VALUE else now + limits.lifetimeMillis
+        synchronized(lock) {
+            val active = session ?: return
+            if (active.stamp != stamp) return
+            if (nextUntil > active.until) active.until = nextUntil
+        }
+    }
 
     /** Immediate, permanent retirement of the current lease. Resuming a UI never renews it. */
     fun revoke() { synchronized(lock) { session = null; candidates.clear() } }
@@ -185,7 +196,7 @@ class SessionCandidateAdmission(
         val entry = synchronized(lock) { candidates[candidate]?.takeIf { !it.finished } } ?: return null
         if (entry.operation !== operation || !entryCurrent(entry, candidate, operation, requireConsumed = false)) return null
         val origin = VerificationOriginPolicy.origin(candidate.pageUrl) ?: return null
-        return EngineNetworkConstraints(setOf(origin), requireTls = true, maxRedirects = 0,
+        return EngineNetworkConstraints(setOf(origin), requireTls = true, maxRedirects = 2,
             sourceAdmissionRequired = true, requiresRobotsCheck = true, candidateGrant = entry.grant ?: return null)
     }
 

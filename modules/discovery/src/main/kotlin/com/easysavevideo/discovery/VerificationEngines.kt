@@ -96,7 +96,7 @@ class VerificationEngineScheduler(private val monotonicMillis: () -> Long = { Sy
             val origin = VerificationOriginPolicy.origin(inputRequest.candidate.pageUrl)
             if (origin == null || inputRequest.network.allowedOrigins != setOf(origin) ||
                 !inputRequest.network.requireTls || !inputRequest.network.requiresRobotsCheck ||
-                !inputRequest.network.sourceAdmissionRequired || inputRequest.network.maxRedirects != 0)
+                !inputRequest.network.sourceAdmissionRequired || inputRequest.network.maxRedirects !in 0..2)
                 return EngineResult(inputRequest.requestId, inputRequest.generation, "scheduler", EngineOutcome.DENIED)
             grant.consume(inputRequest.candidate, operation, inputRequest.maxRequests, inputRequest.maxBytes)
                 ?: return EngineResult(inputRequest.requestId, inputRequest.generation, "scheduler", EngineOutcome.DENIED)
@@ -130,7 +130,7 @@ class VerificationEngineScheduler(private val monotonicMillis: () -> Long = { Sy
                     EngineAccessBoundary.LOCAL_TARGET -> {
                         val origin = VerificationOriginPolicy.origin(request.candidate.pageUrl)
                         if (origin == null || origin !in request.network.allowedOrigins || !request.network.requireTls ||
-                            request.network.maxRedirects != 0) return terminal(EngineOutcome.DENIED)
+                            request.network.maxRedirects !in 0..2) return terminal(EngineOutcome.DENIED)
                     }
                     EngineAccessBoundary.OWNED_LOOPBACK_FIXTURE -> {
                         val uri = try { java.net.URI(request.candidate.pageUrl) } catch (_: Exception) { return terminal(EngineOutcome.DENIED) }

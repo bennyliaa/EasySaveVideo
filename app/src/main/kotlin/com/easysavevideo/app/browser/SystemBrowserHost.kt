@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Parcel
 import java.util.WeakHashMap
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.*
@@ -62,10 +63,10 @@ class SystemBrowserHost(
     private var openingGeneration = 0L
     private var transitioning = false
     private var checkingPrivateAudio = false
-    private var retiringPrivate = false
-    private var privacyBlocked = false
+    @Volatile private var retiringPrivate = false
+    @Volatile private var privacyBlocked = false
     private var privateReleaseFailed = false
-    private var closing = false
+    @Volatile private var closing = false
     private val privateViews = WeakHashMap<WebView, PrivateBrowsingSession>()
     // Failed native releases must stay strongly owned until process-level recovery; GC is not drain.
     private val quarantinedViews = mutableSetOf<WebView>()
@@ -173,7 +174,7 @@ class SystemBrowserHost(
         // Remove live authority before invoking any native/user callback. Local lease revocation
         // dispatches real network-source cancellations before page destruction; independent projection is not a source.
         privateMode = false; privateSession = null; privateLease = null
-        interactionChanged(); authenticationDocuments.clear()
+        interactionChanged(); authenticationDocuments.clear(); mediaCueStore.clearPrivate()
         lease?.revokeAndDrain { }
         // Fullscreen and file/JS results are independent native holders; retire them even when
         // one callback throws, and never acknowledge pages released after uncertain teardown.
@@ -218,6 +219,7 @@ class SystemBrowserHost(
         }
         try { fullScreenView?.visibility = View.INVISIBLE } catch (_: Exception) { }
         state = BrowserSessionState()
+        mediaCueStore.clearPrivate()
         notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_private_unconfirmed)
         if (retire && !transitioning && !retiringPrivate) exitPrivateSession()
     }
@@ -316,6 +318,13 @@ class SystemBrowserHost(
         var jsDialogsBlocked: Boolean = false,
         var historyPosition: Int? = null,
         var captureDocumentIdentity: Any = Any(),
+        @Volatile var activeCueScope: CueScope? = null,
+    )
+    private data class CueScope(
+        val tabId: String,
+        val epoch: Long,
+        val documentRevision: Long,
+        val incognito: Boolean,
     )
     /** URL-only history in RAM. Never a Bundle, checkpoint, diagnostic, or restored authority. */
     internal class PrivateNavigation {
@@ -340,10 +349,11 @@ class SystemBrowserHost(
     private val entries = LinkedHashMap<String, Entry>(4, 0.75f, true)
     private val history = mutableMapOf<String, Bundle>()
     private val authenticationDocuments = AuthenticationOriginDocuments(android.os.SystemClock::elapsedRealtime)
+    private val mediaCueStore = DocumentMediaCueStore()
     private enum class ReleaseState { RELEASING, RELEASED, QUARANTINED }
     private val released = WeakHashMap<WebView, ReleaseState>()
     private val handler = Handler(Looper.getMainLooper())
-    private var closed = false
+    @Volatile private var closed = false
     private var foreground = true
     private var videoPresenceUiVisible = false
     internal var videoPresence by mutableStateOf(BrowserVideoPresence.UNKNOWN); private set
@@ -379,6 +389,10 @@ class SystemBrowserHost(
             interactionRevision, entry.presenceNavigationRevision)
     }
     private fun syncVideoPresence() { videoPresenceController.update(videoPresenceTarget()) }
+    internal fun notifyVideoPresenceInteraction() {
+        requireMain()
+        videoPresenceController.notifyUserInteraction(videoPresenceTarget())
+    }
     private var jsDialogUiVisible = false
     private var jsDialogUiBlocked = false
     internal var jsDialog by mutableStateOf<BrowserJsDialogRequest?>(null); private set
@@ -463,6 +477,21 @@ class SystemBrowserHost(
     val hasUserInteracted: Boolean get() = interactionRevision > 0
     /** Fences user-selected detection across tab switches, including switch-away-and-back. */
     val saveInspectionRevision: Long get() = interactionRevision
+    /** Passive in-memory media cue readback for the currently active accepted document only. */
+    internal fun observedMediaCues(
+        context: BrowserContextRef,
+        epoch: Long,
+        documentRevision: Long,
+    ): List<ObservedMediaCue> {
+        requireMain()
+        if (!canAct() || !foreground || !browserSurfaceAllowed()) return emptyList()
+        val tab = state.selectedTab ?: return emptyList()
+        if (tab.context != context || tab.epoch != epoch) return emptyList()
+        val entry = authenticationEntry(context) ?: return emptyList()
+        if (!entryLive(entry) || !isSelected(entry) || entry.suppressed ||
+            entry.inspectionDocument.revision != documentRevision) return emptyList()
+        return mediaCueStore.cues(context.tabId, epoch, documentRevision)
+    }
     /** Only a host-accepted live document can authorize explicit media inspection. */
     internal fun saveInspectionPage(): SaveInspectionPage? {
         requireMain()
@@ -665,6 +694,7 @@ class SystemBrowserHost(
         else if (entry.session != null) privateRuntime.revokeViewInput(entry.view)
         entry.captureDocumentIdentity = Any()
         entry.inspectionDocument.started(); authenticationDocuments.invalidate(entry)
+        entry.activeCueScope = null; mediaCueStore.clearTab(entry.context.tabId)
     }
     internal fun captureSaveRequestContext(selection: PageSaveSelection, source: String): BrowserSaveRequestContext? {
         requireMain()
@@ -934,6 +964,8 @@ class SystemBrowserHost(
             val address = request.address ?: return false
             entry.request = request; entry.suppressed = false; entry.admission = NavigationAdmission(address.value)
             entry.historyPosition = historyPosition
+            mediaCueStore.clearTab(entry.context.tabId)
+            entry.activeCueScope = CueScope(entry.context.tabId, request.epoch, entry.inspectionDocument.revision, entry.session != null)
             if (evaluationAdmission != null && !evaluationAdmission(entry.view)) return false
             try {
                 entry.view.stopLoading()
@@ -1000,6 +1032,8 @@ class SystemBrowserHost(
         val entry = recreateEntry(tab.context) ?: return false
         if (!entryLive(entry) || !owner.isCurrent(request)) return false
         entry.request = request; entry.admission = NavigationAdmission(target)
+        mediaCueStore.clearTab(entry.context.tabId)
+        entry.activeCueScope = CueScope(entry.context.tabId, request.epoch, entry.inspectionDocument.revision, entry.session != null)
         entry.historyRecorder?.controlledNavigationRequested()
         if (delta < 0) entry.view.goBack() else entry.view.goForward()
         publish(); return true
@@ -1282,13 +1316,14 @@ class SystemBrowserHost(
     private fun recreateEntry(ref: BrowserContextRef): Entry? {
         val old = authenticationEntry(ref)
         if (old != null) {
+            old.activeCueScope = null; mediaCueStore.clearTab(ref.tabId)
             entries.remove(ref.tabId); old.historyRecorder?.cancel(); authenticationDocuments.invalidate(old)
             saveHistory(old)
             if (!releaseView(old.view) && old.session != null) { blockPrivateExposure(); return null }
         }
         return ensureEntry(ref)
     }
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun ensureEntry(ref: BrowserContextRef): Entry? {
         if (!canAct()) return null
         entries[ref.tabId]?.let { return it.takeIf { value -> value.context == ref && entryLive(value) } }
@@ -1322,6 +1357,17 @@ class SystemBrowserHost(
             view.setDownloadListener { _, _, _, _, _ ->
                 if (entryLive(entry) && isSelected(entry)) notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_download_not_started)
             }
+            view.setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_UP && entryLive(entry) && isSelected(entry)) {
+                    notifyVideoPresenceInteraction()
+                }
+                false
+            }
+            view.setOnScrollChangeListener { _, _, _, _, _ ->
+                if (entryLive(entry) && isSelected(entry)) {
+                    notifyVideoPresenceInteraction()
+                }
+            }
             if (foreground) view.resumeTimers()
             if (!foreground || !isSelected(entry)) view.onPause()
             if (session != null) privateRuntime.mute(view)
@@ -1347,6 +1393,7 @@ class SystemBrowserHost(
             val id = entries.keys.firstOrNull { it != except && it != visible }
                 ?: entries.keys.firstOrNull { it != visible } ?: break
             val entry = entries.remove(id) ?: break
+            entry.activeCueScope = null; mediaCueStore.clearTab(id)
             entry.historyRecorder?.cancel(); authenticationDocuments.invalidate(entry); saveHistory(entry)
             entry.owner.cancelNavigation(id)
             if (!releaseView(entry.view) && entry.session != null) { blockPrivateExposure(); break }
@@ -1359,6 +1406,7 @@ class SystemBrowserHost(
     }
     private fun destroyEntry(context: BrowserContextRef): Boolean {
         discoveryOrigins.invalidate(context); history.remove(context.tabId); privateNavigation.remove(context.tabId)
+        mediaCueStore.clearTab(context.tabId)
         val entry = authenticationEntry(context) ?: return true
         entries.remove(context.tabId)
         entry.historyRecorder?.cancel(); authenticationDocuments.invalidate(entry)
@@ -1385,7 +1433,8 @@ class SystemBrowserHost(
         if (!rendererDead) {
             attempt { view.stopLoading() }; attempt { view.onPause() }
             attempt { view.webChromeClient = null }; attempt { view.webViewClient = WebViewClient() }
-            attempt { view.setDownloadListener(null) }; attempt { view.removeAllViews() }
+            attempt { view.setDownloadListener(null) }; attempt { view.setOnTouchListener(null) }
+            attempt { view.setOnScrollChangeListener(null) }; attempt { view.removeAllViews() }
         }
         attempt { view.destroy() }
         if (success && privateView) attempt { privateRuntime.viewReleased(view) }
@@ -1441,6 +1490,16 @@ class SystemBrowserHost(
         }
     }
     private fun client(entry: Entry) = object : WebViewClient() {
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            if (view !== entry.view || closed || closing || privacyBlocked) return null
+            val scope = entry.activeCueScope ?: return null
+            if (scope.incognito && retiringPrivate) return null
+            val url = request.url?.toString() ?: return null
+            try {
+                mediaCueStore.record(scope.tabId, scope.epoch, scope.documentRevision, url, privateMode = scope.incognito)
+            } catch (_: Exception) { }
+            return null
+        }
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (view !== entry.view || !entryLive(entry)) return true
             val address = BrowserInputPolicy.address(request.url.toString())
@@ -1492,6 +1551,9 @@ class SystemBrowserHost(
             }
             if (entry.admission?.onStarted(address.value) != true) return
             val acceptedStart = owner.acceptPageStarted(request, address, System.currentTimeMillis())
+            if (acceptedStart) {
+                entry.activeCueScope = CueScope(entry.context.tabId, request.epoch, entry.inspectionDocument.revision, entry.session != null)
+            }
             entry.historyRecorder?.started(request,
                 owner.state.tabs.firstOrNull { it.context == entry.context }, owner.state.selectedTab?.context,
                 view, address.value, entry.admission, currentEntry = current(entry) === request && !entry.suppressed,
@@ -1520,7 +1582,13 @@ class SystemBrowserHost(
                     view, view.url, address.value, entry.admission, view.title,
                     currentEntry = current(entry) === request && !entry.suppressed, acceptedFinish = true,
                     active = entryLive(entry) && isSelected(entry) && foreground && browserSurfaceAllowed(), nowMillis = nowMillis)
+                val preFinishRevision = entry.inspectionDocument.revision
                 entry.inspectionDocument.finished(address.value, view.url)
+                val finishedRevision = entry.inspectionDocument.revision
+                mediaCueStore.promoteRevision(entry.context.tabId, tab.epoch, preFinishRevision, finishedRevision)
+                entry.activeCueScope = if (entry.inspectionDocument.address != null) {
+                    CueScope(entry.context.tabId, tab.epoch, finishedRevision, entry.session != null)
+                } else null
                 if (entryLive(entry) && isSelected(entry) && entry.session == null && foreground)
                     evaluationOwner?.documentFinished(request, view, entry.inspectionDocument.revision)
                 entry.bookmarkAddress = address.value; entry.presenceNavigationRevision++
@@ -1548,6 +1616,10 @@ class SystemBrowserHost(
                 tab?.loadState == BrowserLoadState.READY)
             val observedAddress = entry.inspectionDocument.address
             val observedRevision = entry.inspectionDocument.revision
+            mediaCueStore.clearTab(entry.context.tabId)
+            entry.activeCueScope = if (observedAddress != null && tab != null && request != null && !entry.suppressed) {
+                CueScope(entry.context.tabId, tab.epoch, observedRevision, entry.session != null)
+            } else null
             entry.bookmarkAddress = url?.takeIf { actual ->
                 !isReload && current(entry) != null && tab?.loadState == BrowserLoadState.READY && view.url == actual &&
                     BrowserInputPolicy.origin(actual) != null && BrowserInputPolicy.origin(actual) == BrowserInputPolicy.origin(tab.address?.value)
@@ -1694,7 +1766,7 @@ class SystemBrowserHost(
         if (closed) return
         if (transitioning || checkingPrivateAudio || retiringPrivate) { handler.post { completeClose() }; return }
         cancelPrivateOpening(); exitPrivateSession()
-        closed = true; authenticationDocuments.clear()
+        closed = true; authenticationDocuments.clear(); mediaCueStore.clearAll()
         try { jsDialogs.cancel() } catch (_: Exception) { }
         videoPresenceController.close(); handler.removeCallbacks(timeout)
         try { cancelFiles() } catch (_: Exception) { }

@@ -54,7 +54,9 @@ import com.easysavevideo.app.discovery.DiscoveryFilterDraft
 import com.easysavevideo.app.discovery.DiscoveryFilterClaim
 import com.easysavevideo.app.discovery.DiscoveryFilterTextField
 import androidx.compose.ui.platform.LocalContext
+import com.easysavevideo.app.discovery.DiscoveryWebFallbackPolicy
 import com.easysavevideo.app.discovery.FilterCopyText
+import com.easysavevideo.app.discovery.OpenSourceCopyText
 import com.easysavevideo.app.discovery.DiscoveryFilterPresentationPolicy
 import com.easysavevideo.app.discovery.RightsPresentationPolicy
 import com.easysavevideo.app.theme.*
@@ -142,6 +144,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     val rightsCopy = rightsPresentationCopy()
     val copyResources = LocalContext.current.resources
     val filterCopy = FilterCopyText { key, args -> copyResources.getString(key.resource, *args) }
+    val openSourceCopy = OpenSourceCopyText { key, args -> copyResources.getString(key.resource, *args) }
     val validation = DiscoveryFilterPresentationPolicy.validate(draft, filterCopy)
     val choices = DiscoveryFilterPresentationPolicy.admittedSources(state.admittedProviderDescriptors, state.demo, filterCopy)
     val editable = state.ready && !state.storageUnavailable && !controller.filterControlsBusy &&
@@ -208,6 +211,9 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     var advancedOptions by rememberSaveable { mutableStateOf(false) }
     // PPT 25: an empty body gets the space; the pager appears once any page exists.
     val showPager = !newTab && (state.results.isNotEmpty() || state.materializedPages > 0)
+    val webFallbackUrl = DiscoveryWebFallbackPolicy.searchUrl(
+        if (draft.query.isNotBlank()) draft.query else state.profile.query,
+    )
     val page = state.page
     LaunchedEffect(page, state.controlTarget) { cardOpenRejected = false }
     PreserveDiscoveryReadingAnchor(
@@ -340,7 +346,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             // Advanced: source capabilities, source management and local history controls.
             if (advancedOptions) {
             EsvText(stringResource(R.string.flow_discoveryscreen_45), style = v.titleTextStyle)
-            choices.forEach { choice -> DiscoveryFilterPresentationPolicy.capabilityText(choice, filterCopy).forEach {
+            choices.forEach { choice -> DiscoveryFilterPresentationPolicy.capabilityText(choice, filterCopy, openSourceCopy).forEach {
                 EsvText(it, style = v.captionTextStyle)
             } }
             DiscoveryFilterPresentationPolicy.unknownDescriptorIds(state.admittedProviderDescriptors, choices).forEach {
@@ -791,6 +797,13 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                         }
                     }
                     EsvSecondaryButton(stringResource(R.string.flow_discoveryscreen_14), onClick = onBrowser)
+                    webFallbackUrl?.let { fallbackUrl ->
+                        EsvSecondaryButton(
+                            stringResource(R.string.discovery_web_search_fallback),
+                            onClick = { onLink(fallbackUrl) },
+                            enabled = active,
+                        )
+                    }
                     if (bodyState == DiscoveryBodyState.SUSPENDED &&
                         state.osPower.state == com.easysavevideo.app.discovery.OsObservationState.OBSERVING) {
                         EsvButton(
@@ -878,6 +891,13 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             } else if (bodyState == DiscoveryBodyState.CONTENT && DiscoveryPagerPolicy.sourcesExhausted(state.status)) {
                 // An empty body already states why; this footer line only accompanies visible results.
                 EsvText(stringResource(R.string.discovery_pages_exhausted), style = v.captionTextStyle)
+                webFallbackUrl?.let { fallbackUrl ->
+                    EsvSecondaryButton(
+                        stringResource(R.string.discovery_web_search_fallback),
+                        onClick = { onLink(fallbackUrl) },
+                        enabled = active,
+                    )
+                }
             }
 
             }

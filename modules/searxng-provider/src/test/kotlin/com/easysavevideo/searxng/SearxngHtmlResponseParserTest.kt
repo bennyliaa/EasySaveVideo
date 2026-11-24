@@ -81,6 +81,11 @@ class SearxngHtmlResponseParserTest {
         assertTrue(parse(page(empty())).candidates.isEmpty())
         assertFalse(parse(page(empty())).hasNext)
         assertTrue(parse(page(empty("There are no more results.")), currentPage = 2).candidates.isEmpty())
+        for (localized in listOf("未找到相关结果。", "没有找到任何视频。", "没有更多结果了。")) {
+            val emptyResult = parse(page(empty(localized)))
+            assertTrue(localized, emptyResult.candidates.isEmpty())
+            assertFalse(localized, emptyResult.hasNext)
+        }
         for (rows in listOf("", "<p>No results were found.</p>", empty("Service unavailable."), empty("Unknown translated empty state.")))
             fails { parse(page(rows)) }
         fails { parse(page(row(), outside = "<div class='dialog-error' role='alert'>Service error</div>")) }
@@ -99,9 +104,20 @@ class SearxngHtmlResponseParserTest {
         for (html in listOf("", "{\"results\":[]}", "<h3><a href='https://videos.example.org/a'>x</a></h3>",
             good.substringBeforeLast("</html>"), good.substringBeforeLast("</body>"),
             good.replace("</article>", ""), good.replace("</h3>", "</h2>"), good.replace("</a></h3>", "</h3></a>"),
-            good.replace("href='https://videos.example.org/watch/one'", "href='https://videos.example.org/a' href='https://videos.example.org/b'"),
             good.replace("Synthetic film", "bad\u0000text"), good + "trailing data", good + "<!-- unfinished",
             good.replace("<p class='content'>", "<p class='content'"))) fails { parse(html) }
+    }
+
+    @Test fun html5OmittedOptionalEndTagsAndBenignParserQuirksParseCleanly() {
+        val relaxed = "<!doctype html><html><head><meta charset='UTF-8'><meta name='generator' content='searxng/synthetic'><title>Fixture</title>" +
+            "<body class='search_endpoint'><main id='main_results'><div id='results'><div id='urls'>" +
+            "<article class='result result-videos'><h3><a href='https://videos.example.org/watch?a=1&b=2'>Film &amp; Clip</a></h3>" +
+            "<p class='content'>First paragraph<p>Second unclosed paragraph<span class='icon'/><ul><li>One<li>Two</ul></article>" +
+            "</div></div></main></body></html>"
+        val parsed = parse(relaxed)
+        assertEquals(1, parsed.candidates.size)
+        assertEquals("https://videos.example.org/watch?a=1&b=2", parsed.candidates.single().pageUrl)
+        assertEquals("Film & Clip", parsed.candidates.single().sourceReported!!.title)
     }
 
     @Test fun ambiguousNestedAnchorsRowsAndHeadingsAreRejected() {

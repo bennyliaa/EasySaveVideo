@@ -149,10 +149,11 @@ class VerificationService:
     Server CLI and HTTP input cannot create one. No optional runtime is imported
     for the normal, unconfigured service, including health/unsupported requests.
     """
-    def __init__(self, fixture_capability=None, max_workers=2):
+    def __init__(self, fixture_capability=None, max_workers=2, public_capability=None):
         if type(max_workers) is not int or not 1 <= max_workers <= 4:
             raise ValueError('WORKER_LIMIT')
         self._capability = fixture_capability
+        self._public_capability = public_capability
         self._slots = threading.BoundedSemaphore(max_workers)
         self._closed = threading.Event()
         self._lock = threading.Lock()
@@ -178,6 +179,8 @@ class VerificationService:
         if time.monotonic() >= deadline:
             return request.result('TIMEOUT')
         if self._capability is None or self._capability.rule_for(request.candidateUrl) is None:
+            if self._public_capability is not None and self._public_capability.rule_for(request.candidateUrl) is not None:
+                return self._verify_public_bounded(request, cancelled, deadline)
             return request.result('UNSUPPORTED')
         try:
             envelope = encode_envelope(request, self._capability, deadline)
@@ -315,3 +318,29 @@ class VerificationService:
                     # Do not release physical capacity if cleanup cannot be proven.
                     self._poisoned = True
         return response
+
+    def _verify_public_bounded(self, request, cancelled, deadline):
+        from .adapter import verify_public
+        identity = (request.requestId, request.generation)
+        with self._lock:
+            if self._poisoned or identity in self._active or not self._slots.acquire(blocking=False):
+                return request.result('BUSY')
+            self._active.add(identity)
+        try:
+            if cancelled() or self._closed.is_set():
+                return request.result('CANCELLED')
+            if time.monotonic() >= deadline:
+                return request.result('TIMEOUT')
+            result = verify_public(request, self._public_capability, deadline)
+            if cancelled() or self._closed.is_set():
+                return request.result('CANCELLED')
+            if time.monotonic() >= deadline:
+                return request.result('TIMEOUT')
+            encode_result(request, result)
+            return result
+        except Exception:
+            return request.result('UNAVAILABLE')
+        finally:
+            with self._lock:
+                self._active.remove(identity)
+                self._slots.release()

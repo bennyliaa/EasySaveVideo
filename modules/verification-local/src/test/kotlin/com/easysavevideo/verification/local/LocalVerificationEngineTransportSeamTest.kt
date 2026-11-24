@@ -105,7 +105,7 @@ class LocalVerificationEngineTransportSeamTest {
             assertTrue(index < 2)
             assertEquals(if (index == 0) "/robots.txt" else "/watch", request.url.encodedPath)
             assertEquals(if (index == 0) "text/plain" else "text/html", request.header("Accept"))
-            assertEquals("identity", request.header("Accept-Encoding")); assertEquals(LocalRobotsPolicy.USER_AGENT, request.header("User-Agent"))
+            assertEquals("gzip, identity", request.header("Accept-Encoding")); assertEquals(LocalRobotsPolicy.USER_AGENT, request.header("User-Agent"))
             assertEquals("GET", request.method); assertNotNull(request.tag(LocalSingleExchange::class.java))
             assertNull(request.header("Cookie")); assertNull(request.header("Authorization")); assertNull(request.header("Proxy-Authorization"))
             ScriptedCall(request) { call ->
@@ -133,9 +133,9 @@ class LocalVerificationEngineTransportSeamTest {
             Triple(200, "", EngineOutcome.UNKNOWN),
             Triple(200, "User-agent: *\nAllow: /\nCrawl-delay: 10", EngineOutcome.UNKNOWN),
             Triple(200, "User-agent: *\nAllow: /\nMalformed", EngineOutcome.UNKNOWN),
-            Triple(200, "Verify you are human", EngineOutcome.DENIED),
+            Triple(200, "Verify you are human", EngineOutcome.UNKNOWN),
             Triple(201, robots, EngineOutcome.UNKNOWN), Triple(204, robots, EngineOutcome.UNKNOWN),
-            Triple(404, robots, EngineOutcome.UNKNOWN), Triple(410, robots, EngineOutcome.UNKNOWN),
+            Triple(410, robots, EngineOutcome.UNKNOWN),
             Triple(500, robots, EngineOutcome.UNKNOWN), Triple(503, robots, EngineOutcome.UNKNOWN),
             Triple(301, robots, EngineOutcome.DENIED), Triple(302, robots, EngineOutcome.DENIED),
             Triple(307, robots, EngineOutcome.DENIED), Triple(308, robots, EngineOutcome.DENIED),
@@ -159,7 +159,8 @@ class LocalVerificationEngineTransportSeamTest {
     @Test fun duplicateHeadersWrongTypeEncodingAndAuthAreRejectedBeforeBodyRead() {
         val modifiers: List<(Response.Builder) -> Response.Builder> = listOf(
             { it.addHeader("Content-Type", "text/plain") }, { it.header("Content-Type", "text/html") },
-            { it.header("Content-Encoding", "gzip") }, { it.header("WWW-Authenticate", "Basic realm=private") },
+            { it.header("Content-Encoding", "br") }, { it.header("Content-Encoding", "deflate") },
+            { it.header("WWW-Authenticate", "Basic realm=private") },
             { it.header("cf-mitigated", "challenge") },
             { it.header("Content-Length", "garbage") }, { it.header("Transfer-Encoding", "chunked").header("Content-Length", "23") },
             { it.header("X-Large", "x".repeat(17000)) })
@@ -245,17 +246,215 @@ class LocalVerificationEngineTransportSeamTest {
         }
     }
 
-    @Test fun pageChallengeAndLoginNeverBecomeEvidence() {
-        for (marker in listOf("<div>captcha</div>", "<input type='password'>", "<script>widevine</script>")) {
+    @Test fun normalVideoPageWithLoginAndWidevineConfirmsWhileStandaloneChallengeRefuses() {
+        for (marker in listOf("<div>captcha</div>", "<input type='password'>", "<script>widevine</script>", "<script>encrypted-media</script>")) {
             val calls = AtomicInteger()
             LocalVerificationEngine.withScriptedPublicCalls({ request ->
                 val index = calls.getAndIncrement()
                 ScriptedCall(request) { response(request, TrackedBody(if (index == 0) robots else html + marker,
                     if (index == 0) "text/plain" else "text/html")) }
             }, { 1000L }).use { engine -> SessionRun(engine).use { run ->
+                assertEquals(EngineOutcome.PAGE_EVIDENCE, run.await().outcome); assertEquals(2, calls.get())
+            } }
+        }
+        val challengePages = listOf(
+            "<html><head><title>Just a moment...</title></head><body><div>Please wait</div></body></html>",
+            "<html><head><title>Attention Required! | Cloudflare</title></head><body></body></html>",
+            "<html><body><form id='challenge-form'></form></body></html>",
+            "<html><body><div id='cf-challenge-running'></div></body></html>",
+        )
+        for (challenge in challengePages) {
+            val calls = AtomicInteger()
+            LocalVerificationEngine.withScriptedPublicCalls({ request ->
+                val index = calls.getAndIncrement()
+                ScriptedCall(request) { response(request, TrackedBody(if (index == 0) robots else challenge,
+                    if (index == 0) "text/plain" else "text/html")) }
+            }, { 1000L }).use { engine -> SessionRun(engine).use { run ->
                 assertEquals(EngineOutcome.DENIED, run.await().outcome); assertEquals(2, calls.get())
             } }
         }
+    }
+
+    @Test fun robots404TreatedAsAllowAndCachedWithTtlAcrossRequests() {
+        val now = AtomicLong(1000L)
+        val robotsCalls = AtomicInteger()
+        val pageCalls = AtomicInteger()
+        LocalVerificationEngine.withScriptedPublicCalls({ request ->
+            if (request.url.encodedPath == "/robots.txt") {
+                robotsCalls.incrementAndGet()
+                ScriptedCall(request) { response(request, TrackedBody("", "text/plain"), code = 404) }
+            } else {
+                pageCalls.incrementAndGet()
+                ScriptedCall(request) { response(request, TrackedBody(html, "text/html")) }
+            }
+        }, now::get).use { engine ->
+            SessionRun(engine, now = now).use { run ->
+                assertEquals(EngineOutcome.PAGE_EVIDENCE, run.await().outcome)
+                assertEquals(1, robotsCalls.get())
+                assertEquals(1, pageCalls.get())
+            }
+            // Within 10-minute TTL: cache hit skips /robots.txt.
+            now.set(1000L + 599_000L)
+            SessionRun(engine, now = now).use { run ->
+                assertEquals(EngineOutcome.PAGE_EVIDENCE, run.await().outcome)
+                assertEquals(1, robotsCalls.get())
+                assertEquals(2, pageCalls.get())
+            }
+            // Past 10-minute TTL: /robots.txt is re-fetched.
+            now.set(1000L + 600_000L)
+            SessionRun(engine, now = now).use { run ->
+                assertEquals(EngineOutcome.PAGE_EVIDENCE, run.await().outcome)
+                assertEquals(2, robotsCalls.get())
+                assertEquals(3, pageCalls.get())
+            }
+        }
+    }
+
+    @Test fun publicRedirectsCheckOriginRobotsAndPreserveOriginalCandidatePageUrl() {
+        val calls = mutableListOf<String>()
+        LocalVerificationEngine.withScriptedPublicCalls({ request ->
+            calls += "${request.url.host}${request.url.encodedPath}"
+            when {
+                request.url.host == "transport-seam.example" && request.url.encodedPath == "/robots.txt" ->
+                    ScriptedCall(request) { response(request, TrackedBody(robots, "text/plain")) }
+                request.url.host == "transport-seam.example" && request.url.encodedPath == "/watch" ->
+                    ScriptedCall(request) {
+                        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(302).message("Found")
+                            .header("Location", "https://cdn-video.example/final/clip")
+                            .body(TrackedBody("", "text/html")).build()
+                    }
+                request.url.host == "cdn-video.example" && request.url.encodedPath == "/robots.txt" ->
+                    ScriptedCall(request) { response(request, TrackedBody(robots, "text/plain")) }
+                request.url.host == "cdn-video.example" && request.url.encodedPath == "/final/clip" ->
+                    ScriptedCall(request) { response(request, TrackedBody("<main><h1>Redirected</h1><video controls src='media.mp4'></video></main>", "text/html")) }
+                else -> error("Unexpected request ${request.url}")
+            }
+        }, { 1000L }).use { engine ->
+            SessionRun(engine, maxRequests = 4, limits = SessionCandidateLimits(requestsPerPage = 4)).use { run ->
+                val result = run.await()
+                assertEquals(EngineOutcome.PAGE_EVIDENCE, result.outcome)
+                assertEquals(pageUrl, result.raw?.pageUrl)
+                assertEquals("Redirected", result.raw?.title)
+                assertEquals(
+                    listOf(
+                        "transport-seam.example/robots.txt",
+                        "transport-seam.example/watch",
+                        "cdn-video.example/robots.txt",
+                        "cdn-video.example/final/clip",
+                    ),
+                    calls,
+                )
+            }
+        }
+    }
+
+    @Test fun sameOriginRedirectReusesRobotsCacheAndRejectsUnsafeOrDisallowedRedirectTargets() {
+        val policy = "User-agent: *\nAllow: /watch\nDisallow: /private\n"
+        val sameOriginCalls = mutableListOf<String>()
+        LocalVerificationEngine.withScriptedPublicCalls({ request ->
+            sameOriginCalls += request.url.encodedPath
+            when (request.url.encodedPath) {
+                "/robots.txt" -> ScriptedCall(request) { response(request, TrackedBody(policy, "text/plain")) }
+                "/watch" -> ScriptedCall(request) {
+                    Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(302).message("Found")
+                        .header("Location", "/watch/final").body(TrackedBody("", "text/html")).build()
+                }
+                "/watch/final" -> ScriptedCall(request) { response(request, TrackedBody(html, "text/html")) }
+                else -> error("Unexpected path ${request.url.encodedPath}")
+            }
+        }, { 1000L }).use { engine ->
+            SessionRun(engine, maxRequests = 3).use { run ->
+                val result = run.await()
+                assertEquals(EngineOutcome.PAGE_EVIDENCE, result.outcome)
+                assertEquals(listOf("/robots.txt", "/watch", "/watch/final"), sameOriginCalls)
+            }
+        }
+
+        // Redirect to a robots-disallowed path on the same origin must fail DENIED via cached policy without fetching /private.
+        val disallowedCalls = mutableListOf<String>()
+        LocalVerificationEngine.withScriptedPublicCalls({ request ->
+            disallowedCalls += request.url.encodedPath
+            when (request.url.encodedPath) {
+                "/robots.txt" -> ScriptedCall(request) { response(request, TrackedBody(policy, "text/plain")) }
+                "/watch" -> ScriptedCall(request) {
+                    Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(302).message("Found")
+                        .header("Location", "/private/secret").body(TrackedBody("", "text/html")).build()
+                }
+                else -> error("Must not fetch ${request.url.encodedPath}")
+            }
+        }, { 1000L }).use { engine ->
+            SessionRun(engine, maxRequests = 3).use { run ->
+                assertEquals(EngineOutcome.DENIED, run.await().outcome)
+                assertEquals(listOf("/robots.txt", "/watch"), disallowedCalls)
+            }
+        }
+
+        // Redirect to insecure http:// or loopback 127.0.0.1 must fail DENIED without contacting target.
+        for (unsafe in listOf("http://cdn-video.example/watch", "https://127.0.0.1/watch")) {
+            val unsafeCalls = AtomicInteger()
+            LocalVerificationEngine.withScriptedPublicCalls({ request ->
+                unsafeCalls.incrementAndGet()
+                when (request.url.encodedPath) {
+                    "/robots.txt" -> ScriptedCall(request) { response(request, TrackedBody(robots, "text/plain")) }
+                    "/watch" -> ScriptedCall(request) {
+                        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(302).message("Found")
+                            .header("Location", unsafe).body(TrackedBody("", "text/html")).build()
+                    }
+                    else -> error("Must not contact $unsafe")
+                }
+            }, { 1000L }).use { engine ->
+                SessionRun(engine, maxRequests = 3).use { run ->
+                    assertEquals(EngineOutcome.DENIED, run.await().outcome)
+                    assertEquals(2, unsafeCalls.get())
+                }
+            }
+        }
+    }
+
+    @Test fun publicGzipHtmlDecompressesAndZipBombIsCapped() {
+        val gzHtml = gzip(html.toByteArray())
+        LocalVerificationEngine.withScriptedPublicCalls({ request ->
+            if (request.url.encodedPath == "/robots.txt") {
+                ScriptedCall(request) { response(request, TrackedBody(robots, "text/plain")) }
+            } else {
+                ScriptedCall(request) {
+                    Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("Synthetic")
+                        .header("Content-Type", "text/html; charset=utf-8")
+                        .header("Content-Encoding", "gzip")
+                        .body(TrackedBody(gzHtml, "text/html; charset=utf-8")).build()
+                }
+            }
+        }, { 1000L }).use { engine ->
+            SessionRun(engine, maxRequests = 2, maxBytes = 524_288L).use { run ->
+                val result = run.await()
+                assertEquals(EngineOutcome.PAGE_EVIDENCE, result.outcome)
+                assertEquals(pageUrl, result.raw?.pageUrl)
+            }
+        }
+
+        val bombGz = gzip((html + "x".repeat(20_000)).toByteArray())
+        LocalVerificationEngine.withScriptedPublicCalls({ request ->
+            if (request.url.encodedPath == "/robots.txt") {
+                ScriptedCall(request) { response(request, TrackedBody(robots, "text/plain")) }
+            } else {
+                ScriptedCall(request) {
+                    Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("Synthetic")
+                        .header("Content-Type", "text/html; charset=utf-8")
+                        .header("Content-Encoding", "gzip")
+                        .body(TrackedBody(bombGz, "text/html; charset=utf-8")).build()
+                }
+            }
+        }, { 1000L }).use { engine ->
+            SessionRun(engine, maxRequests = 2, maxBytes = 1024L).use { run ->
+                assertEquals(EngineOutcome.UNKNOWN, run.await().outcome)
+            }
+        }
+    }
+
+    private fun gzip(bytes: ByteArray): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(out).use { it.write(bytes) }
+        return out.toByteArray()
     }
 
     @Test(timeout = 10000) fun cancellationKeepsPhysicalSlotUntilLateResponseCleanupCompletes() {
@@ -338,9 +537,11 @@ class LocalVerificationEngineTransportSeamTest {
         override fun timeout(): Timeout { if (timeoutFails) throw IOException("ESV_SCRIPTED_TIMEOUT_FAILURE"); return timeout }
         override fun clone(): Call = error("Unexpected clone")
     }
-    private class TrackedBody(text: String, private val type: String, onClose: () -> Unit = {},
-        private val declaredLength: Long = text.toByteArray().size.toLong()) : ResponseBody() {
-        private val bytes = text.toByteArray(); val closed = AtomicBoolean(); val readBytes = AtomicInteger()
+    private class TrackedBody(private val bytes: ByteArray, private val type: String, onClose: () -> Unit = {},
+        private val declaredLength: Long = bytes.size.toLong()) : ResponseBody() {
+        constructor(text: String, type: String, onClose: () -> Unit = {}, declaredLength: Long = text.toByteArray().size.toLong()) :
+            this(text.toByteArray(), type, onClose, declaredLength)
+        val closed = AtomicBoolean(); val readBytes = AtomicInteger()
         private val source = object : ForwardingSource(Buffer().write(bytes)) {
             override fun read(sink: Buffer, byteCount: Long) = super.read(sink, byteCount).also { if (it > 0) readBytes.addAndGet(it.toInt()) }
             override fun close() { try { onClose() } finally { super.close(); closed.set(true) } }
@@ -352,7 +553,7 @@ class LocalVerificationEngineTransportSeamTest {
 
     /** Real original source/runtime/pipeline issue authority; no fake grant or reflection access. */
     private inner class SessionRun(engine: LocalVerificationEngine, maxRequests: Int = 2, maxBytes: Long = 262144,
-        val now: AtomicLong = AtomicLong(1000)) : AutoCloseable {
+        val now: AtomicLong = AtomicLong(1000), limits: SessionCandidateLimits = SessionCandidateLimits()) : AutoCloseable {
         private val finished = CompletableFuture<EngineResult>()
         @Volatile lateinit var request: EngineRequest
         @Volatile lateinit var operation: DiscoveryOperation
@@ -363,14 +564,14 @@ class LocalVerificationEngineTransportSeamTest {
                 ProviderPage(candidates = listOf(CandidateUrl(pageUrl)), exhausted = true)
         }
         private val registry = ProviderRegistry(listOf(source))
-        val admission = SessionCandidateAdmission(registry, epochMillis = { 1000 }, monotonicMillis = now::get)
+        val admission = SessionCandidateAdmission(registry, limits = limits, epochMillis = { 1000 }, monotonicMillis = now::get)
         private val engines = VerificationEngineRegistry().apply { register(engine, EngineAccessBoundary.LOCAL_TARGET) }
         private val scheduler = VerificationEngineScheduler(now::get)
         private val validator = object : CandidateValidator {
             override fun validate(candidate: CandidateUrl, operation: DiscoveryOperation): RawVideoResult? = validateEvidence(candidate, operation).raw
             override fun validateEvidence(candidate: CandidateUrl, operation: DiscoveryOperation): CandidateValidation {
                 this@SessionRun.operation = operation
-                request = EngineRequest("0".repeat(32), "seam-generation", candidate, 4000, maxRequests, maxBytes,
+                request = EngineRequest("0".repeat(32), "seam-generation", candidate, now.get() + 4000, maxRequests, maxBytes,
                     false, false, requireNotNull(admission.network(candidate, operation)))
                 val result = scheduler.verify(request, operation, engines.all(), EngineSelection(fallbackAllowed = false))
                 finished.complete(result)

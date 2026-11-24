@@ -4,15 +4,22 @@ import com.easysavevideo.discovery.*
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
 import java.io.IOException
+import java.io.InputStream
 import java.net.InetAddress
 import java.net.Proxy
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.util.Locale
 import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.GZIPInputStream
+import java.util.zip.ZipException
+import org.jsoup.Jsoup
 
 /** Inline-only rendering: external script/subresource traffic is never authorized here. */
 interface LocalDynamicRenderer {
@@ -35,6 +42,11 @@ class LocalVerificationEngine private constructor(private val renderer: LocalDyn
     constructor() : this(null, false, { System.nanoTime() / 1_000_000 }, null)
 
     companion object {
+        private const val MAX_PAGE_BYTES = 524_288L
+        private const val MAX_REFUSED_ORIGINS = 64
+        private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+        private val NUMERIC_HOST_REGEX = Regex("[0-9.]+")
+
         /**
          * Module-internal offline composition seam. Only immutable, per-instance Call creation changes.
          * It forces public mode with no renderer; real admission, robots, bounds and cleanup still run.
@@ -56,7 +68,25 @@ class LocalVerificationEngine private constructor(private val renderer: LocalDyn
     private val activeCall = AtomicReference<Call?>()
     private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "ESV-local-verification").apply { isDaemon = true } }
     private val parser = LocalHtmlEvidenceParser()
-    private val refusedOrigins = ConcurrentHashMap.newKeySet<String>()
+    private val robotsCache = if (scriptedCallFactory == null) LocalRobotsCache.shared else LocalRobotsCache()
+    private val refusedLock = Any()
+    private val refusedOrigins = LinkedHashMap<String, Boolean>(MAX_REFUSED_ORIGINS, 0.75f, true)
+
+    private fun isOriginRefused(origin: String): Boolean = synchronized(refusedLock) {
+        origin in refusedOrigins
+    }
+
+    private fun refuseOrigin(origin: String) = synchronized(refusedLock) {
+        if (origin !in refusedOrigins && refusedOrigins.size >= MAX_REFUSED_ORIGINS) {
+            val eldest = refusedOrigins.entries.iterator()
+            if (eldest.hasNext()) {
+                eldest.next()
+                eldest.remove()
+            }
+        }
+        refusedOrigins[origin] = true
+    }
+
     override fun isAvailable() = !closed.get()
     override fun close() {
         closed.set(true)
@@ -66,13 +96,18 @@ class LocalVerificationEngine private constructor(private val renderer: LocalDyn
     }
     override fun isPhysicallyIdle() = !busy.get() && (renderer?.isPhysicallyIdle() != false)
     private class Stopped(val outcome: EngineOutcome) : IOException("ESV_LOCAL_STOPPED")
-    private data class ReadResult(val outcome: EngineOutcome? = null, val bytes: ByteArray? = null)
+    private data class ReadResult(
+        val outcome: EngineOutcome? = null,
+        val bytes: ByteArray? = null,
+        val redirectTo: HttpUrl? = null,
+        val robotsAllowAll: Boolean = false,
+    )
 
     override fun verify(request: EngineRequest, operation: DiscoveryOperation): EngineResult {
         val calls = AtomicInteger()
         val readBytes = AtomicLong()
         val uncertainBytes = AtomicBoolean()
-        val cap = minOf(request.maxBytes, 262144L)
+        val cap = minOf(request.maxBytes, MAX_PAGE_BYTES)
         fun result(outcome: EngineOutcome, known: Boolean = true, evidence: EngineEvidence = EngineEvidence.NONE,
             raw: RawVideoResult? = null): EngineResult {
             // Preserve the old compiled/fixture full-cap reservation. New preflights share one cap;
@@ -89,60 +124,174 @@ class LocalVerificationEngine private constructor(private val renderer: LocalDyn
             else -> null
         }
         fun fence() { state()?.let { throw Stopped(it) } }
-        val url = try { request.candidate.pageUrl.toHttpUrl() } catch (_: Exception) { return result(EngineOutcome.DENIED) }
-        val origin = "${url.scheme}://${url.host}:${url.port}"
-        if (origin !in request.network.allowedOrigins || origin in refusedOrigins || refusedOrigins.size >= 16 ||
-            request.network.maxRedirects != 0 || ((request.network.requireTls || !fixtureLoopbackOnly) && !url.isHttps) ||
-            url.username.isNotEmpty() || url.password.isNotEmpty() || url.fragment != null ||
-            request.candidate.pageUrl.length > 4096 ||
-            (fixtureLoopbackOnly && (url.host != "127.0.0.1" || request.network.requiresRobotsCheck)) ||
-            (request.network.requiresRobotsCheck && VerificationOriginPolicy.origin(request.candidate.pageUrl) != origin))
-            return result(EngineOutcome.DENIED)
-        // Numeric literals bypass OkHttp DNS. Public candidate admission excludes them as well.
-        if (url.host.contains(':') || url.host.matches(Regex("[0-9.]+"))) {
-            val address = try { InetAddress.getByName(url.host) } catch (_: Exception) { return result(EngineOutcome.DENIED) }
-            if (if (fixtureLoopbackOnly) !address.isLoopbackAddress else !VerificationOriginPolicy.publicAddress(address.address))
-                return result(EngineOutcome.DENIED)
+        fun hasPublicOrLoopbackIp(host: String): Boolean {
+            if (!host.contains(':') && !host.matches(NUMERIC_HOST_REGEX)) return true
+            val address = try { InetAddress.getByName(host) } catch (_: Exception) { return false }
+            return if (fixtureLoopbackOnly) address.isLoopbackAddress else VerificationOriginPolicy.publicAddress(address.address)
         }
+        fun validTargetUrl(candidateUrl: HttpUrl, checkAllowedOrigins: Boolean): String? {
+            val targetOrigin = "${candidateUrl.scheme}://${candidateUrl.host}:${candidateUrl.port}"
+            if (checkAllowedOrigins && targetOrigin !in request.network.allowedOrigins) return null
+            if (isOriginRefused(targetOrigin)) return null
+            if ((request.network.requireTls || !fixtureLoopbackOnly) && !candidateUrl.isHttps) return null
+            if (candidateUrl.username.isNotEmpty() || candidateUrl.password.isNotEmpty() || candidateUrl.fragment != null) return null
+            if (candidateUrl.toString().length > 4096) return null
+            if (fixtureLoopbackOnly && (candidateUrl.host != "127.0.0.1" || request.network.requiresRobotsCheck)) return null
+            if (!fixtureLoopbackOnly && VerificationOriginPolicy.origin(candidateUrl.toString()) != targetOrigin) return null
+            if (!hasPublicOrLoopbackIp(candidateUrl.host)) return null
+            return targetOrigin
+        }
+
+        val url = try { request.candidate.pageUrl.toHttpUrl() } catch (_: Exception) { return result(EngineOutcome.DENIED) }
+        if (request.network.maxRedirects !in 0..2) return result(EngineOutcome.DENIED)
+        val initialOrigin = validTargetUrl(url, checkAllowedOrigins = true) ?: return result(EngineOutcome.DENIED)
         if (closed.get()) return result(EngineOutcome.UNAVAILABLE)
         state()?.let { return result(it) }
         if (request.maxRequests < (if (request.network.requiresRobotsCheck) 2 else 1) || cap < 1)
             return result(EngineOutcome.UNAVAILABLE)
         if (!isPhysicallyIdle() || !busy.compareAndSet(false, true)) return result(EngineOutcome.UNAVAILABLE)
         val future = try { executor.submit<EngineResult> {
-            var client: OkHttpClient? = null
+            val originClients = linkedMapOf<String, OkHttpClient>()
+            fun clientFor(target: HttpUrl, targetOrigin: String): OkHttpClient? {
+                if (scriptedCallFactory != null) return null
+                return originClients.getOrPut(targetOrigin) {
+                    val dns = LocalPublicDns(target.host, fixtureLoopbackOnly, ::fence)
+                    val transport = OkHttpClient.Builder().dns(dns).proxy(Proxy.NO_PROXY).cookieJar(CookieJar.NO_COOKIES)
+                        .authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE)
+                        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+                        .connectionPool(ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
+                        .addNetworkInterceptor { chain ->
+                            fence()
+                            val wire = chain.request()
+                            val once = wire.tag(LocalSingleExchange::class.java)
+                            if (once == null || !once.started.compareAndSet(false, true) ||
+                                wire.url.scheme != target.scheme || wire.url.host != target.host || wire.url.port != target.port ||
+                                wire.header("Authorization") != null || wire.header("Proxy-Authorization") != null ||
+                                wire.header("Cookie") != null) throw IOException("ESV_EXCHANGE_DENIED")
+                            chain.proceed(wire)
+                        }.build()
+                    // The test-only Call seam intentionally cannot establish DNS or TLS evidence.
+                    dns.lookup(target.host)
+                    transport
+                }
+            }
             try {
                 fence()
-                val dns = LocalPublicDns(url.host, fixtureLoopbackOnly, ::fence)
-                val transport = OkHttpClient.Builder().dns(dns).proxy(Proxy.NO_PROXY).cookieJar(CookieJar.NO_COOKIES)
-                    .authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE)
-                    .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
-                    .connectionPool(ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
-                    .addNetworkInterceptor { chain ->
+                fun readIdentityBody(stream: InputStream, length: Long, bodyCap: Long): ByteArray? {
+                    val buffer = ByteArrayOutputStream()
+                    val chunk = ByteArray(4096)
+                    while (true) {
                         fence()
-                        val wire = chain.request()
-                        val once = wire.tag(LocalSingleExchange::class.java)
-                        if (once == null || !once.started.compareAndSet(false, true) ||
-                            wire.url.scheme != url.scheme || wire.url.host != url.host || wire.url.port != url.port ||
-                            wire.header("Authorization") != null || wire.header("Proxy-Authorization") != null ||
-                            wire.header("Cookie") != null) throw IOException("ESV_EXCHANGE_DENIED")
-                        chain.proceed(wire)
-                    }.build()
-                client = transport
-                // The test-only Call seam intentionally cannot establish DNS or TLS evidence.
-                if (scriptedCallFactory == null) dns.lookup(url.host)
-                fence()
-                fun exchange(target: HttpUrl, robots: Boolean): ReadResult {
+                        val room = bodyCap - buffer.size()
+                        // No cap+1 probe: unknown-length data exactly at the cap abstains.
+                        if (room == 0L) {
+                            if (length == bodyCap) break
+                            uncertainBytes.set(true); return null
+                        }
+                        val n = stream.read(chunk, 0, minOf(chunk.size.toLong(), room).toInt())
+                        if (n > 0) { readBytes.addAndGet(n.toLong()); buffer.write(chunk, 0, n) }
+                        fence()
+                        if (n < 0) break
+                        if (n == 0) { uncertainBytes.set(true); return null }
+                        if (length >= 0 && buffer.size().toLong() == length) break
+                    }
+                    if (length >= 0 && buffer.size().toLong() != length) {
+                        uncertainBytes.set(true); return null
+                    }
+                    return buffer.toByteArray()
+                }
+                fun readGzipBody(stream: InputStream, length: Long, bodyCap: Long): ByteArray? {
+                    val wire = object : InputStream() {
+                        var wireBytesRead: Long = 0L
+                        override fun read(): Int {
+                            fence()
+                            if (wireBytesRead >= bodyCap) {
+                                val probe = stream.read()
+                                fence()
+                                if (probe >= 0) throw Stopped(EngineOutcome.UNKNOWN)
+                                return -1
+                            }
+                            val v = stream.read()
+                            fence()
+                            if (v >= 0) wireBytesRead++
+                            return v
+                        }
+                        override fun read(b: ByteArray, off: Int, len: Int): Int {
+                            if (len == 0) return 0
+                            fence()
+                            val allowance = minOf(len.toLong(), bodyCap - wireBytesRead + 1).toInt()
+                            val n = stream.read(b, off, allowance)
+                            fence()
+                            if (n < 0) return -1
+                            if (n == 0 || n > allowance) throw Stopped(EngineOutcome.UNKNOWN)
+                            if (wireBytesRead + n > bodyCap) throw Stopped(EngineOutcome.UNKNOWN)
+                            wireBytesRead += n
+                            return n
+                        }
+                        // Close is owned by response.close() in finally; keep Inflater.end() non-blocking.
+                        override fun close() {}
+                    }
+                    val buffer = ByteArrayOutputStream()
+                    val chunk = ByteArray(4096)
+                    try {
+                        GZIPInputStream(wire, 4096).use { gzip ->
+                            while (true) {
+                                fence()
+                                val room = bodyCap - buffer.size()
+                                val allowance = minOf(chunk.size.toLong(), room + 1).toInt()
+                                val n = gzip.read(chunk, 0, allowance)
+                                fence()
+                                if (n < 0) break
+                                if (n == 0) { uncertainBytes.set(true); return null }
+                                if (buffer.size().toLong() + n > bodyCap) {
+                                    uncertainBytes.set(true); return null
+                                }
+                                readBytes.addAndGet(n.toLong())
+                                buffer.write(chunk, 0, n)
+                            }
+                        }
+                        if (wire.read() >= 0) {
+                            uncertainBytes.set(true); return null
+                        }
+                    } catch (stopped: Stopped) {
+                        if (stopped.outcome == EngineOutcome.UNKNOWN) {
+                            uncertainBytes.set(true); return null
+                        }
+                        throw stopped
+                    } catch (_: ZipException) {
+                        fence()
+                        uncertainBytes.set(true); return null
+                    } catch (_: EOFException) {
+                        fence()
+                        uncertainBytes.set(true); return null
+                    }
+                    if (length >= 0 && wire.wireBytesRead != length) {
+                        uncertainBytes.set(true); return null
+                    }
+                    return buffer.toByteArray()
+                }
+                fun resolveRedirectLocation(received: Response, target: HttpUrl): HttpUrl? {
+                    val locations = received.headers("Location")
+                    if (locations.size != 1) return null
+                    val rawLocation = locations.single().trim()
+                    if (rawLocation.isEmpty() || rawLocation.length > 4096 ||
+                        rawLocation.any { it.isWhitespace() || it.isISOControl() || it == '\\' }) return null
+                    val resolved = target.resolve(rawLocation) ?: return null
+                    validTargetUrl(resolved, checkAllowedOrigins = false) ?: return null
+                    return resolved
+                }
+                fun exchange(target: HttpUrl, targetOrigin: String, robots: Boolean, allowRedirect: Boolean): ReadResult {
                     fence()
                     val left = cap - readBytes.get()
                     if (calls.get() >= request.maxRequests || left <= 0) return ReadResult(EngineOutcome.UNKNOWN)
                     val bodyCap = if (robots) minOf(left, LocalRobotsPolicy.MAX_BYTES.toLong()) else left
+                    val transport = clientFor(target, targetOrigin)
                     val wireRequest = Request.Builder().url(target).tag(LocalSingleExchange::class.java, LocalSingleExchange())
                         .header("Accept", if (robots) "text/plain" else "text/html")
-                        .header("Accept-Encoding", "identity").header("User-Agent", LocalRobotsPolicy.USER_AGENT).get().build()
+                        .header("Accept-Encoding", "gzip, identity").header("User-Agent", LocalRobotsPolicy.USER_AGENT).get().build()
                     // Reserve before Call construction. A failing/foreign-null factory never falls back.
                     calls.incrementAndGet()
-                    val call = if (scriptedCallFactory == null) transport.newCall(wireRequest) else scriptedCallFactory.invoke(wireRequest)
+                    val call = if (scriptedCallFactory == null) requireNotNull(transport).newCall(wireRequest) else scriptedCallFactory.invoke(wireRequest)
                     activeCall.set(call)
                     var response: Response? = null
                     try {
@@ -157,20 +306,36 @@ class LocalVerificationEngine private constructor(private val renderer: LocalDyn
                             uncertainBytes.set(true); return ReadResult(EngineOutcome.DENIED)
                         }
                         if (received.code == 429) {
-                            refusedOrigins.add(origin); uncertainBytes.set(true); return ReadResult(EngineOutcome.RATE_LIMITED)
+                            refuseOrigin(targetOrigin); uncertainBytes.set(true); return ReadResult(EngineOutcome.RATE_LIMITED)
                         }
-                        if (received.code in 300..399 || received.code in setOf(401, 403, 407) ||
+                        if (received.code in setOf(401, 403, 407) ||
                             received.header("WWW-Authenticate") != null || received.header("Proxy-Authenticate") != null ||
                             received.header("cf-mitigated")?.equals("challenge", true) == true) {
-                            refusedOrigins.add(origin); uncertainBytes.set(true); return ReadResult(EngineOutcome.DENIED)
+                            refuseOrigin(targetOrigin); uncertainBytes.set(true); return ReadResult(EngineOutcome.DENIED)
                         }
-                        // Robots only grants on exactly 200. A missing robots file is never permission.
+                        if (received.code in 300..399) {
+                            if (!allowRedirect || received.code !in REDIRECT_CODES) {
+                                if (request.network.maxRedirects == 0 || received.code !in REDIRECT_CODES) {
+                                    refuseOrigin(targetOrigin)
+                                }
+                                uncertainBytes.set(true); return ReadResult(EngineOutcome.DENIED)
+                            }
+                            val nextTarget = resolveRedirectLocation(received, target)
+                            if (nextTarget == null) {
+                                uncertainBytes.set(true); return ReadResult(EngineOutcome.DENIED)
+                            }
+                            return ReadResult(redirectTo = nextTarget)
+                        }
+                        if (robots && received.code == 404) {
+                            return ReadResult(robotsAllowAll = true)
+                        }
                         if (received.code != 200) { uncertainBytes.set(true); return ReadResult(EngineOutcome.UNKNOWN) }
                         val type = received.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
                         val expectedType = if (robots) "text/plain" else "text/html"
                         val media = received.body?.contentType()
+                        val encoding = received.header("Content-Encoding")?.trim()?.lowercase(Locale.ROOT)
                         if (type != expectedType || media?.charset(Charsets.UTF_8) != Charsets.UTF_8 ||
-                            received.header("Content-Encoding")?.equals("identity", true) == false) {
+                            (encoding != null && encoding != "identity" && encoding != "gzip")) {
                             uncertainBytes.set(true); return ReadResult(EngineOutcome.UNKNOWN)
                         }
                         val body = received.body ?: run { uncertainBytes.set(true); return ReadResult(EngineOutcome.UNKNOWN) }
@@ -188,33 +353,11 @@ class LocalVerificationEngine private constructor(private val renderer: LocalDyn
                             declaredLength?.toLongOrNull()?.let { length >= 0 && it != length } == true || length > bodyCap) {
                             uncertainBytes.set(true); return ReadResult(EngineOutcome.UNKNOWN)
                         }
-                        val buffer = ByteArrayOutputStream()
-                        val stream = body.byteStream()
-                        val chunk = ByteArray(4096)
-                        while (true) {
-                            fence()
-                            val room = bodyCap - buffer.size()
-                            // No cap+1 probe: unknown-length data exactly at the cap abstains.
-                            if (room == 0L) {
-                                if (length == bodyCap) break
-                                uncertainBytes.set(true); return ReadResult(EngineOutcome.UNKNOWN)
-                            }
-                            val n = stream.read(chunk, 0, minOf(chunk.size.toLong(), room).toInt())
-                            if (n > 0) { readBytes.addAndGet(n.toLong()); buffer.write(chunk, 0, n) }
-                            fence()
-                            if (n < 0) break
-                            if (n == 0) { uncertainBytes.set(true); return ReadResult(EngineOutcome.UNKNOWN) }
-                            if (length >= 0 && buffer.size().toLong() == length) break
-                        }
-                        if (length >= 0 && buffer.size().toLong() != length) {
-                            uncertainBytes.set(true); return ReadResult(EngineOutcome.UNKNOWN)
-                        }
-                        val bytes = buffer.toByteArray()
-                        val lower = bytes.toString(Charsets.UTF_8).lowercase(Locale.ROOT)
-                        if (listOf("g-recaptcha", "h-captcha", "cf-turnstile", "verify you are human", "captcha",
-                                "type=\"password\"", "type='password'", "type=password", "widevine", "encrypted-media").any(lower::contains)) {
-                            refusedOrigins.add(origin); return ReadResult(EngineOutcome.DENIED)
-                        }
+                        val bytes = if (encoding == "gzip") {
+                            readGzipBody(body.byteStream(), length, bodyCap)
+                        } else {
+                            readIdentityBody(body.byteStream(), length, bodyCap)
+                        } ?: return ReadResult(EngineOutcome.UNKNOWN)
                         return ReadResult(bytes = bytes)
                     } finally {
                         // Cancel before close: no response-close drain may create another body budget.
@@ -224,31 +367,95 @@ class LocalVerificationEngine private constructor(private val renderer: LocalDyn
                         }
                     }
                 }
-                if (request.network.requiresRobotsCheck) {
-                    val robotsUrl = url.newBuilder().encodedPath("/robots.txt").query(null).fragment(null).build()
-                    val preflight = exchange(robotsUrl, robots = true)
-                    preflight.outcome?.let { return@submit result(it) }
-                    val path = url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: "")
-                    when (LocalRobotsPolicy.evaluate(requireNotNull(preflight.bytes), path)) {
-                        LocalRobotsPolicy.Decision.DENY -> return@submit result(EngineOutcome.DENIED)
-                        LocalRobotsPolicy.Decision.UNKNOWN -> return@submit result(EngineOutcome.UNKNOWN)
-                        LocalRobotsPolicy.Decision.ALLOW -> fence()
+
+                var hop = 0
+                var currentUrl = url
+                var currentOrigin = initialOrigin
+                val bytes: ByteArray
+                while (true) {
+                    if (hop > 0 && validTargetUrl(currentUrl, checkAllowedOrigins = false) != currentOrigin) {
+                        return@submit result(EngineOutcome.DENIED)
                     }
+                    if (request.network.requiresRobotsCheck) {
+                        val path = currentUrl.encodedPath + (currentUrl.encodedQuery?.let { "?$it" } ?: "")
+                        val cached = robotsCache.get(currentOrigin, monotonicMillis())
+                        when (cached) {
+                            is LocalRobotsCache.Entry.AllowAll -> fence()
+                            is LocalRobotsCache.Entry.Policy -> {
+                                when (LocalRobotsPolicy.evaluate(cached.bytes, path)) {
+                                    LocalRobotsPolicy.Decision.DENY -> return@submit result(EngineOutcome.DENIED)
+                                    LocalRobotsPolicy.Decision.UNKNOWN -> return@submit result(EngineOutcome.UNKNOWN)
+                                    LocalRobotsPolicy.Decision.ALLOW -> fence()
+                                }
+                            }
+                            null -> {
+                                val robotsUrl = currentUrl.newBuilder().encodedPath("/robots.txt").query(null).fragment(null).build()
+                                val preflight = exchange(robotsUrl, currentOrigin, robots = true, allowRedirect = false)
+                                preflight.outcome?.let { return@submit result(it) }
+                                if (preflight.robotsAllowAll) {
+                                    robotsCache.putAllowAll(currentOrigin, monotonicMillis())
+                                    fence()
+                                } else {
+                                    val robotsBytes = requireNotNull(preflight.bytes)
+                                    val decision = LocalRobotsPolicy.evaluate(robotsBytes, path)
+                                    if (decision == LocalRobotsPolicy.Decision.ALLOW || decision == LocalRobotsPolicy.Decision.DENY) {
+                                        robotsCache.putPolicy(currentOrigin, robotsBytes, monotonicMillis())
+                                    }
+                                    when (decision) {
+                                        LocalRobotsPolicy.Decision.DENY -> return@submit result(EngineOutcome.DENIED)
+                                        LocalRobotsPolicy.Decision.UNKNOWN -> return@submit result(EngineOutcome.UNKNOWN)
+                                        LocalRobotsPolicy.Decision.ALLOW -> fence()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val page = exchange(currentUrl, currentOrigin, robots = false, allowRedirect = hop < request.network.maxRedirects)
+                    if (page.redirectTo != null) {
+                        hop++
+                        currentUrl = page.redirectTo
+                        currentOrigin = "${currentUrl.scheme}://${currentUrl.host}:${currentUrl.port}"
+                        continue
+                    }
+                    page.outcome?.let { return@submit result(it) }
+                    bytes = requireNotNull(page.bytes)
+                    break
                 }
-                val page = exchange(url, robots = false)
-                page.outcome?.let { return@submit result(it) }
-                val bytes = requireNotNull(page.bytes)
+
                 fence()
-                val static = parser.parse(bytes, request.candidate.pageUrl)
+                val text = try {
+                    if (bytes.size !in 1..MAX_PAGE_BYTES.toInt()) null
+                    else Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
+                } catch (_: Exception) { null }
+                val document = text?.let { Jsoup.parse(it, currentUrl.toString()) }
                 fence()
-                if (static != null) return@submit result(EngineOutcome.PAGE_EVIDENCE, evidence = EngineEvidence.HTML_VIDEO, raw = static.raw)
+                val static = document?.let { parser.parseDocument(it, currentUrl.toString()) }
+                fence()
+                if (static != null) {
+                    return@submit result(
+                        EngineOutcome.PAGE_EVIDENCE,
+                        evidence = EngineEvidence.HTML_VIDEO,
+                        raw = static.raw.copy(pageUrl = request.candidate.pageUrl),
+                    )
+                }
+                if (document != null && parser.isStandaloneChallenge(document)) {
+                    refuseOrigin(currentOrigin)
+                    return@submit result(EngineOutcome.DENIED)
+                }
                 if (request.dynamicAllowed && renderer != null && request.deadlineMonotonicMillis - monotonicMillis() >= 250) {
                     fence()
                     val rendered = renderer.render(bytes, request, operation)
                     fence()
-                    val dynamic = rendered?.takeIf { it.size <= cap }?.let { parser.parse(it, request.candidate.pageUrl) }
+                    val dynamic = rendered?.takeIf { it.size <= cap }?.let { parser.parse(it, currentUrl.toString()) }
                     fence()
-                    if (dynamic != null) return@submit result(EngineOutcome.PAGE_EVIDENCE, evidence = EngineEvidence.DYNAMIC_VIDEO, raw = dynamic.raw)
+                    if (dynamic != null) {
+                        return@submit result(
+                            EngineOutcome.PAGE_EVIDENCE,
+                            evidence = EngineEvidence.DYNAMIC_VIDEO,
+                            raw = dynamic.raw.copy(pageUrl = request.candidate.pageUrl),
+                        )
+                    }
                 }
                 result(EngineOutcome.UNKNOWN)
             } catch (stopped: Stopped) {
@@ -259,8 +466,10 @@ class LocalVerificationEngine private constructor(private val renderer: LocalDyn
             } finally {
                 try {
                     activeCall.get()?.let { try { it.cancel() } catch (_: Exception) { } }
-                    client?.connectionPool?.evictAll()
-                    client?.dispatcher?.executorService?.shutdown()
+                    originClients.values.forEach { client ->
+                        client.connectionPool.evictAll()
+                        client.dispatcher.executorService.shutdown()
+                    }
                 } finally { activeCall.set(null); busy.set(false) }
             }
         } } catch (_: RejectedExecutionException) {

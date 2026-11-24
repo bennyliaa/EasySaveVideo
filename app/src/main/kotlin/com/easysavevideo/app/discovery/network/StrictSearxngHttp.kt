@@ -31,7 +31,8 @@ internal object StrictSearxngHttp {
             if (status in setOf(401, 403, 429, 503))
                 return Response(status, headers.mapValues { it.value.toList() }, byteArrayOf())
             val encoding = singleton("content-encoding")
-            if (encoding != null && !encoding.equals("identity", ignoreCase = true)) invalid()
+            if (encoding != null && !encoding.equals("identity", ignoreCase = true) &&
+                !encoding.equals("gzip", ignoreCase = true)) invalid()
             val transfer = singleton("transfer-encoding")
             val lengthText = singleton("content-length")
             val length = lengthText?.let {

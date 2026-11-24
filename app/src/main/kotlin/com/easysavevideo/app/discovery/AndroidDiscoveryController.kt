@@ -341,7 +341,12 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         savedViewport = null
         timer = JvmDiscoveryTimer()
         val limits = DiscoveryLimits(pageSize = settings.pageSize)
-        registry = BuildDiscovery.registry(demo, commonsEnabled == true, expectedConfiguration)
+        registry = BuildDiscovery.registry(
+            demo,
+            commonsEnabled == true,
+            expectedConfiguration,
+            openProviders = if (demo) emptyList() else OpenVideoProvidersRegistration.providers(appContext),
+        )
         val sessionAdmission = if (demo) null else SessionCandidateAdmission(registry)
         val validator = if (demo) null else VerificationEngineRegistration.validator(verification, timer!!,
             localEngines=listOf(VerificationEngineRegistration.localEngine(appContext)), sessionAdmission = sessionAdmission) { generation ->
@@ -350,8 +355,7 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         }
         runtime = IsolatedProviderRuntime(ValidationPipeline(validator, limits = limits,
             retainUnvalidatedCandidates = true, retainFailedValidationCandidates = true,
-            maxValidationsPerPage = if (expectedConfiguration?.enabledEndpoints?.any {
-                it.format == com.easysavevideo.searxng.SearxngResultFormat.HTML_WEB } == true) 8 else 1,
+            maxValidationsPerPage = maxValidationsForMode(settings.mode),
             sessionAdmission = sessionAdmission), timer!!)
         coordinator = VideoDiscoveryCoordinator(registry, runtime!!, if (demo) InMemoryDiscoveryStore() else store, timer!!, limits = limits, sessionAdmission = sessionAdmission,
             commonsStageDiagnostics = commonsStageDiagnosticsOwner.recorder,
@@ -781,6 +785,14 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
             .putBoolean("commons_enabled", enable).commit())
         commonsEnabled = enable; initialize(demo)
     }
+    fun enablePeerTube(enable: Boolean) = changeSources {
+        check(OpenVideoProvidersRegistration.setPeerTubeEnabled(appContext, enable))
+        initialize(demo)
+    }
+    fun enableArchive(enable: Boolean) = changeSources {
+        check(OpenVideoProvidersRegistration.setArchiveEnabled(appContext, enable))
+        initialize(demo)
+    }
     fun recordSeen(page: PageSnapshot, result: VideoSearchResult, event: SeenEvent) = submit {
         if (appliedSourceIntent != sourceIntent.get()) return@submit
         val c = coordinator ?: return@submit
@@ -880,17 +892,28 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         val value = state
         val source = sourceIntent.get()
         val lifecycle = pageLifecycle.get()
-        val allowed = thumbnailIntentApplied() && thumbnailNetworkAllowed() && value.ready && !value.storageUnavailable && !value.demo &&
+        val baseReady = value.ready && !value.storageUnavailable && !value.demo &&
             !value.needsExplicitSearch && !filterControlsBusy && value.page == page && value.results == results &&
-            value.commonsConfigured && value.commonsEnabled && value.configurationIntent == source &&
+            value.configurationIntent == source &&
+            value.thumbnailGeneration == thumbnails.currentGeneration() && value.status?.state != DiscoveryState.SUSPENDED
+        val commonsAllowed = baseReady && value.commonsConfigured && value.commonsEnabled &&
             value.sourceRevision == CommonsSourceRegistration.managementRevision &&
-            value.thumbnailGeneration == thumbnails.currentGeneration() && value.status?.state != DiscoveryState.SUSPENDED &&
             value.admittedProviderDescriptors.any { it.id == com.easysavevideo.commons.CommonsIdentity.PROVIDER_ID }
+        val openAllowed = baseReady && (
+            value.admittedProviderDescriptors.any {
+                it.id !in setOf(com.easysavevideo.commons.CommonsIdentity.PROVIDER_ID, "local-demo")
+            } || value.results.any {
+                it.thumbnailUrl != null && com.easysavevideo.commons.CommonsIdentity.PROVIDER_ID !in it.provenance
+            }
+        )
+        val allowed = thumbnailIntentApplied() && thumbnailNetworkAllowed() && (commonsAllowed || openAllowed)
         thumbnails.update(page, results, visibleIds, allowed, value.thumbnailGeneration) { binding, result, epoch ->
-            CommonsSourceRegistration.thumbnailCapability(appContext, binding, result, value.sourceRevision) {
+            val currentCheck = {
                 thumbnails.isCurrent(epoch) && thumbnailIntentApplied() && thumbnailNetworkAllowed() && sourceIntent.get() == source &&
                     pageLifecycle.get() == lifecycle && !closed.get()
             }
+            (if (commonsAllowed) CommonsSourceRegistration.thumbnailCapability(appContext, binding, result, value.sourceRevision, currentCheck) else null)
+                ?: if (openAllowed) OpenVideoProvidersRegistration.thumbnailCapability(appContext, binding, result, currentCheck) else null
         }
     }
     private fun beginThumbnailIntent(): Long {
@@ -944,5 +967,12 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         coordinator?.suspendImmediately(); main.removeCallbacksAndMessages(null)
         io.execute { polling?.cancel(false); coordinator?.close(); runtime?.close(); timer?.close(); store.close() }; io.shutdown()
     }
-    private companion object { const val SESSION = "active-discovery" }
+    private companion object {
+        const val SESSION = "active-discovery"
+        fun maxValidationsForMode(mode: DiscoveryMode): Int = when (mode) {
+            DiscoveryMode.POWER_SAVING -> 4
+            DiscoveryMode.BALANCED -> 10
+            DiscoveryMode.AGGRESSIVE -> 20
+        }
+    }
 }

@@ -304,6 +304,8 @@ class VideoDiscoveryCoordinator(
     fun requestMore() = synchronized(lock) {
         if (closed || current == null) return
         refreshAuthorityState(); retiredAuthoritySources.clear()
+        val checkpoint = current ?: return
+        if (gateOpen && checkpoint.queryAuthorized) sessionAdmission?.renewForExplicitDemand(checkpoint.stamp)
         terminalState = null; beginRound(); pump()
     }
 
@@ -315,7 +317,7 @@ class VideoDiscoveryCoordinator(
                 val persisted = checkpoint(checkpoint.stamp.sessionId) ?: return@transaction null
                 if (persisted.stamp != checkpoint.stamp) return@transaction null
                 val (updated, page) = pool.materialize(persisted.pool, persisted.stamp, pageIndex, limits.pageSize,
-                    persisted.profile.historyPolicy, persisted.profile.sortOrder) { seen(persisted.profile.profileId, it) }
+                    persisted.profile.historyPolicy, persisted.profile.sortOrder, persisted.profile.query) { seen(persisted.profile.profileId, it) }
                 val next = persisted.copy(pool = updated); putCheckpoint(next); next to page
             }
             if (result != null) { current = result.first; if (result.second != null) { beginRound(); pump() } }
@@ -482,7 +484,7 @@ class VideoDiscoveryCoordinator(
             val snapshot = store.transaction {
                 val cache = mutableMapOf<String, SeenRecord?>()
                 val count = cachedAvailable ?: pool.available(checkpoint.pool, checkpoint.profile.historyPolicy,
-                    checkpoint.profile.sortOrder) { fingerprint ->
+                    checkpoint.profile.sortOrder, checkpoint.profile.query) { fingerprint ->
                     if (cache.containsKey(fingerprint)) cache[fingerprint] else seen(checkpoint.profile.profileId, fingerprint).also { cache[fingerprint] = it }
                 }.size
                 count to (cachedProgress ?: descriptors.mapValues { (id, descriptor) ->
@@ -808,7 +810,8 @@ class VideoDiscoveryCoordinator(
                     putProgress(ProviderProgress(persisted.profile.profileId, id, persisted.profile.queryKey, request.descriptor.version,
                         request.descriptor.cursorSchemaVersion, page.nextCursor, page.cursorExpiresAtEpochMillis, page.exhausted, clock.nowMillis()))
                 val newIds = admitted.added.map { it.resultId }.toSet()
-                val eligibleNew = pool.available(admitted.state, persisted.profile.historyPolicy, persisted.profile.sortOrder) {
+                val eligibleNew = pool.available(admitted.state, persisted.profile.historyPolicy,
+                    persisted.profile.sortOrder, persisted.profile.query) {
                     seen(persisted.profile.profileId, it)
                 }.count { it.result.resultId in newIds }
                 if (!gateOpen || request.operation.cancellation.isCancelled) throw DiscoveryFailure(DiscoveryError.CANCELLED)

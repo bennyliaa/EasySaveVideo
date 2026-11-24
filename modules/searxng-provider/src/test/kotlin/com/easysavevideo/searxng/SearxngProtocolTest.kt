@@ -95,8 +95,49 @@ class SearxngProtocolTest {
         assertEquals("A short film", candidate.sourceReported!!.title)
         assertEquals("videos.example.org", candidate.sourceReported!!.sourceName)
         assertEquals(CandidateMetadataLevel.SOURCE_REPORTED, candidate.sourceReported!!.metadataLevel)
+        assertEquals("https://images.example.org/a.jpg", candidate.sourceReported!!.reportedThumbnailUrl)
+        assertTrue(candidate.sourceReported!!.reportedEngines.isEmpty())
         assertNull(candidate.sourceReported!!.reportedDurationMs)
         assertNull(candidate.sourceReported!!.reportedPublishedAtEpochMillis)
+    }
+
+    @Test fun parsesReportedThumbnailLengthPublishedDateAndEnginesSafely() {
+        val json = """
+            {"results":[
+              {"url":"https://videos.example.org/watch/1","title":"One","thumbnail":"https://img.example.org/t1.jpg","length":"01:02:03","publishedDate":"2024-05-01T12:34:56Z","engines":["YouTube","peertube"],"engine":"PeerTube"},
+              {"url":"https://videos.example.org/watch/2","title":"Two","img_src":"https://img.example.org/t2.png","length":"05:30","publishedDate":"2024-05-01T12:34:56","engine":"vimeo"},
+              {"url":"https://videos.example.org/watch/3","title":"Three","thumbnail":"http://insecure.example.org/t3.jpg","img_src":"https://127.0.0.1/t3.jpg","length":"90","publishedDate":"2024-05-01"},
+              {"url":"https://videos.example.org/watch/4","title":"Four","thumbnail":"javascript:alert(1)","length":"0","publishedDate":"not-a-date"},
+              {"url":"https://videos.example.org/watch/5","title":"Five","length":"1:60","publishedDate":"1960-01-01T00:00:00Z"}
+            ]}
+        """.trimIndent()
+        val parsed = parse(json)
+        assertEquals(5, parsed.size)
+        val m1 = parsed[0].sourceReported!!
+        assertEquals("https://img.example.org/t1.jpg", m1.reportedThumbnailUrl)
+        assertEquals(3_723_000L, m1.reportedDurationMs)
+        assertEquals(java.time.Instant.parse("2024-05-01T12:34:56Z").toEpochMilli(), m1.reportedPublishedAtEpochMillis)
+        assertEquals(setOf("youtube", "peertube"), m1.reportedEngines)
+
+        val m2 = parsed[1].sourceReported!!
+        assertEquals("https://img.example.org/t2.png", m2.reportedThumbnailUrl)
+        assertEquals(330_000L, m2.reportedDurationMs)
+        assertEquals(java.time.Instant.parse("2024-05-01T12:34:56Z").toEpochMilli(), m2.reportedPublishedAtEpochMillis)
+        assertEquals(setOf("vimeo"), m2.reportedEngines)
+
+        val m3 = parsed[2].sourceReported!!
+        assertNull(m3.reportedThumbnailUrl)
+        assertEquals(90_000L, m3.reportedDurationMs)
+        assertEquals(java.time.Instant.parse("2024-05-01T00:00:00Z").toEpochMilli(), m3.reportedPublishedAtEpochMillis)
+
+        val m4 = parsed[3].sourceReported!!
+        assertNull(m4.reportedThumbnailUrl)
+        assertNull(m4.reportedDurationMs)
+        assertNull(m4.reportedPublishedAtEpochMillis)
+
+        val m5 = parsed[4].sourceReported!!
+        assertNull(m5.reportedDurationMs)
+        assertNull(m5.reportedPublishedAtEpochMillis)
     }
     @Test fun invalidUrlsAreNotCandidatesAndSafeDuplicatesAreCoalesced() {
         val rows = listOf("https://u:p@video.example.org/a", "file:///tmp/a", "javascript:alert(1)", "https://127.0.0.1/a",

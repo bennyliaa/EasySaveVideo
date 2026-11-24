@@ -134,17 +134,17 @@ class DeclarativeProviderRegistrationTest {
             } catch (_: IllegalArgumentException) {
             }
         }
+        assertEquals(16, ProviderRepositoryOwner.MAX_RULE_TARGETS)
         val b = jsonTarget("decl-b", "B")
-        val c = jsonTarget("decl-c", "C")
         val dir = temporary.newFolder()
+        val maxSpecs = (1..ProviderRepositoryOwner.MAX_RULE_TARGETS).map { index ->
+            DeclarativeProviderSpec(ProviderRepositoryAdmission(jsonTarget("decl-max-$index", "Max $index"), "d$index"))
+        }
+        DeclarativeProviderHost(true, maxSpecs, { dir }, clock).close()
         try {
             DeclarativeProviderHost(
                 true,
-                listOf(
-                    DeclarativeProviderSpec(ProviderRepositoryAdmission(json, "d1")),
-                    DeclarativeProviderSpec(ProviderRepositoryAdmission(b, "d2")),
-                    DeclarativeProviderSpec(ProviderRepositoryAdmission(c, "d3")),
-                ),
+                maxSpecs + DeclarativeProviderSpec(ProviderRepositoryAdmission(jsonTarget("decl-over", "Over"), "d-over")),
                 { dir },
                 clock,
             )

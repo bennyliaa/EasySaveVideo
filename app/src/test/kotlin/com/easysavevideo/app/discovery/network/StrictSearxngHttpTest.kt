@@ -46,9 +46,31 @@ class StrictSearxngHttpTest {
         for (header in listOf("Content-Length: 2\r\nTransfer-Encoding: chunked", "Transfer-Encoding: gzip, chunked",
             "Transfer-Encoding: chunked, chunked", "Transfer-Encoding: identity", "Transfer-Encoding:",
             "Content-Length: +2", "Content-Length: -2", "Content-Length: 2, 2", "Content-Length:",
-            "Content-Length: 2.0", "Content-Encoding: gzip", "Content-Encoding: br", "Content-Encoding: identity, gzip"))
+            "Content-Length: 2.0", "Content-Encoding: br", "Content-Encoding: deflate", "Content-Encoding: identity, gzip",
+            "Content-Encoding: gzip\r\nContent-Encoding: gzip"))
             invalid("HTTP/1.1 200 OK\r\n$header\r\n\r\n{}")
         invalid("HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
+    }
+    @Test fun acceptsSingleGzipContentEncodingWithExactWireBudget() {
+        val compressed = byteArrayOf(0x1f, 0x8b.toByte(), 0x08, 0x00, 0x01, 0x02, 0x03, 0x04)
+        for (encoding in listOf("gzip", "GZIP")) {
+            val fixedHeader = "HTTP/1.1 200 OK\r\nContent-Encoding: $encoding\r\nContent-Length: ${compressed.size}\r\n\r\n"
+                .toByteArray(Charsets.ISO_8859_1)
+            val fixedWire = fixedHeader + compressed
+            val fixedResp = parse(fixedWire, fixedWire.size.toLong())
+            assertEquals(200, fixedResp.status)
+            assertEquals(listOf(encoding), fixedResp.headers["content-encoding"])
+            assertArrayEquals(compressed, fixedResp.body)
+            expect(SearxngError.RESPONSE_TOO_LARGE) { parse(fixedWire, fixedWire.size.toLong() - 1) }
+
+            val chunkHeader = "HTTP/1.1 200 OK\r\nContent-Encoding: $encoding\r\nTransfer-Encoding: chunked\r\n\r\n${compressed.size.toString(16)}\r\n"
+                .toByteArray(Charsets.ISO_8859_1)
+            val chunkTrailer = "\r\n0\r\n\r\n".toByteArray(Charsets.ISO_8859_1)
+            val chunkWire = chunkHeader + compressed + chunkTrailer
+            val chunkResp = parse(chunkWire, chunkWire.size.toLong())
+            assertArrayEquals(compressed, chunkResp.body)
+            expect(SearxngError.RESPONSE_TOO_LARGE) { parse(chunkWire, chunkWire.size.toLong() - 1) }
+        }
     }
     @Test fun rejectsTruncatedFixedOrChunkedBodiesAndUnexpectedBytesAfterBody() {
         for (body in listOf("", "x", "xyz")) invalid("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n$body")

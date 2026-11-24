@@ -281,4 +281,25 @@ class AnonymousRuleHttpSourceTest {
             assertNotEquals(DiscoveryError.BUSY, (afterRelease as ProviderOutcome.Failure).code)
         } finally { release.countDown(); runtime.close(); timer.close() }
     }
+
+    @Test fun boundedHttpSourceSupportsUpTo512KiBResponses() {
+        val exactPayload = ByteArray(524_288) { ' '.code.toByte() }.also {
+            val json = "{}".toByteArray()
+            System.arraycopy(json, 0, it, 0, json.size)
+        }
+        server(body = exactPayload) { port, _, _ ->
+            val endpoint = endpoint()
+            val source = ownedLoopbackRuleHttpSource(endpoint, port, clock)
+            source.create(request(endpoint, cap = BoundedHttpRule.MAX_RESPONSE_BYTES)).execute().use {
+                assertEquals(524_288, it.readBytes().size)
+            }
+        }
+        server(body = ByteArray(524_289) { ' '.code.toByte() }) { port, _, _ ->
+            val endpoint = endpoint()
+            val source = ownedLoopbackRuleHttpSource(endpoint, port, clock)
+            refused(DiscoveryError.RESPONSE_TOO_LARGE) {
+                source.create(request(endpoint, cap = BoundedHttpRule.MAX_RESPONSE_BYTES)).execute().use { it.readBytes() }
+            }
+        }
+    }
 }

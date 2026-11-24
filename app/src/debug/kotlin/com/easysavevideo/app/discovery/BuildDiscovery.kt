@@ -6,9 +6,10 @@ import com.easysavevideo.discovery.*
 object BuildDiscovery {
     const val supportsDemo = true
     fun registry(demoEnabled: Boolean, commonsEnabled: Boolean = true, searxng: SearxngSourceConfiguration? = null,
-        declarativeProviders: List<VideoSearchProvider> = DeclarativeProviderRegistration.providers()): ProviderRegistry =
+        declarativeProviders: List<VideoSearchProvider> = DeclarativeProviderRegistration.providers(),
+        openProviders: List<VideoSearchProvider> = emptyList()): ProviderRegistry =
         ProviderRegistry(if (demoEnabled) listOf(DemoVideoProvider()) else SearxngSourceRegistration.bindGeneration(
-            CommonsSourceRegistration.providers(commonsEnabled) + SearxngSourceRegistration.providers(searxng) + declarativeProviders,
+            CommonsSourceRegistration.providers(commonsEnabled) + SearxngSourceRegistration.providers(searxng) + declarativeProviders + openProviders,
             searxng, commonsEnabled))
 }
 private class DemoVideoProvider : VideoSearchProvider {

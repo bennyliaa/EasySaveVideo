@@ -13,12 +13,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SearxngVideoSearchProviderTest {
-    @Test fun safeSearchUnknownIsAlwaysRefusedWithoutIoOrFilterDowngrade() {
-        val transport = TestTransport()
-        val provider = provider(transport)
-        assertEquals(DiscoveryError.UNSUPPORTED_FILTER, provider.refusal(request(safe = true).profile))
-        fails(DiscoveryError.UNSUPPORTED_FILTER) { provider.search(request(safe = true), operation()) }
-        assertTrue(transport.requests.isEmpty())
+    @Test fun safeSearchPassesExplicitParameterAndBindsCursorWithoutIoOnInvalidFilters() {
+        val safeTransport = TestTransport(Reply())
+        val safeProvider = provider(safeTransport)
+        assertNull(safeProvider.refusal(request(safe = true).profile))
+        val safePage = safeProvider.search(request(safe = true), operation())
+        assertEquals("1", params(safeTransport.requests.single().url)["safesearch"])
+
+        val unsafeTransport = TestTransport(Reply())
+        val unsafeProvider = provider(unsafeTransport)
+        val unsafePage = unsafeProvider.search(request(safe = false), operation())
+        assertEquals("0", params(unsafeTransport.requests.single().url)["safesearch"])
+
+        val crossTransport = TestTransport()
+        fails(DiscoveryError.PROVIDER_FAILURE) {
+            unsafeProvider.search(request(safe = false, cursor = safePage.nextCursor), operation())
+        }
+        assertTrue(crossTransport.requests.isEmpty())
+        assertNotNull(unsafePage.nextCursor)
     }
     @Test fun blankControlsAndMalformedUnicodeRefuseBeforeTransport() {
         for (query in listOf(" ", "line\nbreak", "bad\u0000query", "bad\ud800")) {
@@ -46,6 +58,7 @@ class SearxngVideoSearchProviderTest {
         assertEquals("fr-ca", parameters["language"])
         assertEquals("0", parameters["safesearch"])
         assertEquals(SearxngIdentity.USER_AGENT, http.headers["User-Agent"])
+        assertEquals("gzip, identity", http.headers["Accept-Encoding"])
         assertEquals(setOf("Host", "Connection", "User-Agent", "Accept", "Accept-Encoding"), http.headers.keys)
         assertEquals(5000, http.connectTimeoutMillis)
         assertEquals(16000L, http.deadlineEpochMillis)
@@ -113,6 +126,8 @@ class SearxngVideoSearchProviderTest {
         val replies = listOf(
             Reply(headers = mapOf("Content-Type" to listOf("text/html"))),
             Reply(headers = mapOf("Content-Type" to listOf("application/json; charset=iso-8859-1"))),
+            Reply(headers = mapOf("Content-Type" to listOf("application/json"), "Content-Encoding" to listOf("br"))),
+            Reply(headers = mapOf("Content-Type" to listOf("application/json"), "Content-Encoding" to listOf("deflate"))),
             Reply(headers = mapOf("Content-Type" to listOf("application/json"), "Content-Encoding" to listOf("gzip"))),
             Reply(headers = mapOf("Content-Type" to listOf("application/json"), "content-type" to listOf("application/json"))),
             Reply(headers = mapOf("Content-Type" to listOf("application/json"), "Content-Length" to listOf("0"))),
@@ -201,6 +216,47 @@ class SearxngVideoSearchProviderTest {
             assertFalse(value.toString().contains("example.org"))
             assertFalse(value.toString().contains("short film"))
         }
+    }
+
+    @Test fun gzipResponseDecompressesAndZipBombExceedingMaximumFailsClosed() {
+        val compressed = gzip(ONE.toByteArray(Charsets.UTF_8))
+        val transport = TestTransport(
+            Reply(
+                headers = mapOf(
+                    "Content-Type" to listOf("application/json; charset=utf-8"),
+                    "Content-Encoding" to listOf("gzip"),
+                    "Content-Length" to listOf(compressed.size.toString()),
+                ),
+                stream = ByteArrayInputStream(compressed),
+            ),
+        )
+        val page = provider(transport).search(request(), operation())
+        assertEquals("https://videos.example.org/watch/one", page.candidates.single().pageUrl)
+        assertEquals(ONE.toByteArray(Charsets.UTF_8).size.toLong(), page.responseBytes)
+
+        val bombPayload = ("{\"results\":[{\"url\":\"https://videos.example.org/watch/one\",\"title\":\"" +
+            "a".repeat(20_000) + "\"}]}").toByteArray(Charsets.UTF_8)
+        val bombCompressed = gzip(bombPayload)
+        assertTrue(bombCompressed.size < 512)
+        val bombTransport = TestTransport(
+            Reply(
+                headers = mapOf(
+                    "Content-Type" to listOf("application/json"),
+                    "Content-Encoding" to listOf("gzip"),
+                    "Content-Length" to listOf(bombCompressed.size.toString()),
+                ),
+                stream = ByteArrayInputStream(bombCompressed),
+            ),
+        )
+        fails(DiscoveryError.RESPONSE_TOO_LARGE) {
+            provider(bombTransport, limits = SearxngLimits(maxResponseBytes = 1024)).search(request(), operation())
+        }
+    }
+
+    private fun gzip(bytes: ByteArray): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(out).use { it.write(bytes) }
+        return out.toByteArray()
     }
     private fun params(uri: URI): Map<String, String> = uri.rawQuery.split('&').associate {
         val parts = it.split('=', limit = 2)

@@ -203,7 +203,7 @@ class ProviderPackageTest {
         assertEquals(CommonsLimits(), verified(fixtures.signed()).policy.limits)
         val minimum = CommonsLimits(1, 1, 1, 0, 0)
         assertEquals(minimum, verified(fixtures.signed(limits = minimum)).policy.limits)
-        for (value in listOf(Int.MIN_VALUE, -1, 0, 6, 10, Int.MAX_VALUE))
+        for (value in listOf(Int.MIN_VALUE, -1, 0, 11, 20, Int.MAX_VALUE))
             payloadRejected(fixtures.payload(pageSize = value), ProviderPackageError.INVALID_POLICY)
         for (value in listOf(Long.MIN_VALUE, -1, 0, 2L * 1_024 * 1_024 + 1, Long.MAX_VALUE))
             payloadRejected(fixtures.payload(responseBytes = value), ProviderPackageError.INVALID_POLICY)

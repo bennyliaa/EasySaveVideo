@@ -91,10 +91,19 @@ class BrowserVideoPresenceContractTest {
     }
     @Test fun lightweightScriptDoesNotReuseFullDetectorOrAccessMediaProperties() {
         val script = source("browser/BrowserVideoPresenceScript.kt").substringAfter("val SCRIPT =")
-        listOf("PageSaveDetector", "currentSrc", ".src", "cookie", "location", "contentDocument", "shadowRoot", "fetch(", "setTimeout(", "setInterval(", "MutationObserver", "addJavascriptInterface").forEach {
+        listOf("PageSaveDetector", "currentSrc", ".src", "cookie", "location", "fetch(", "setTimeout(", "setInterval(", "MutationObserver", "addJavascriptInterface").forEach {
             assertFalse(it, script.contains(it))
         }
-        assertTrue(script.contains("i < 512")); assertTrue(script.contains("0xFFFFFFFF"))
+        assertTrue(script.contains("document.querySelector('video')"))
+        assertTrue(script.contains("MAX_VISITED = 64"))
+        assertTrue(script.contains("shadowRoot"))
+        assertTrue(script.contains("contentDocument"))
+        assertTrue(script.contains("try {"))
+        assertTrue(script.contains("og:video"))
+        assertTrue(script.contains("twitter:player"))
+        assertTrue(script.contains("application/ld+json"))
+        assertTrue(script.contains("32768"))
+        assertTrue(script.contains("VideoObject"))
         val host = source("browser/SystemBrowserHost.kt")
         assertFalse(host.contains("inspectFromUserClick("))
     }

@@ -3,10 +3,18 @@ package com.easysavevideo.searxng
 import com.easysavevideo.discovery.CandidateUrl
 import com.easysavevideo.discovery.SourceReportedCandidateMetadata
 import java.net.URI
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.util.Locale
 
 /** The category is an engine hint, not video evidence. Every returned item stays unverified. */
 internal object SearxngResponseParser {
     private const val MAX_RAW_ROWS = 500
+    private const val MAX_ENGINES = 32
+    private const val MAX_DURATION_MS = 365L * 86_400_000L
 
     fun parse(bytes: ByteArray, maxCandidates: Int, check: () -> Unit): List<CandidateUrl> {
         val root = StrictJson.read(bytes, check).objectValue()
@@ -21,11 +29,114 @@ internal object SearxngResponseParser {
             val url = SearxngUrlPolicy.candidate(rawUrl) ?: continue
             val title = text(fields["title"], 512, check)
             val description = text(fields["content"], 2048, check)
-            found.putIfAbsent(url, CandidateUrl(url, sourceReported = SourceReportedCandidateMetadata(
-                title = title, sourceName = URI(url).host, description = description)))
+            val thumbnailUrl = parseThumbnailUrl(fields["thumbnail"], fields["img_src"])
+            val durationMs = parseLengthMs(fields["length"])
+            val publishedAtEpochMillis = parsePublishedAtMillis(fields["publishedDate"])
+            val engines = parseEngines(fields["engines"], fields["engine"])
+            found.putIfAbsent(
+                url,
+                CandidateUrl(
+                    pageUrl = url,
+                    sourceReported = SourceReportedCandidateMetadata(
+                        title = title,
+                        sourceName = URI(url).host,
+                        description = description,
+                        reportedDurationMs = durationMs,
+                        reportedPublishedAtEpochMillis = publishedAtEpochMillis,
+                        reportedThumbnailUrl = thumbnailUrl,
+                        reportedEngines = engines,
+                    ),
+                ),
+            )
         }
         check()
         return found.values.toList()
+    }
+
+    private fun parseThumbnailUrl(thumbnail: Json?, imgSrc: Json?): String? =
+        listOf(thumbnail, imgSrc).firstNotNullOfOrNull { field ->
+            (field as? Json.Str)?.value?.trim()?.takeIf { it.isNotEmpty() }?.let(SearxngUrlPolicy::httpsCandidate)
+        }
+
+    internal fun parseLengthMs(value: Json?): Long? {
+        val seconds: Long = when (value) {
+            is Json.Num -> {
+                val parsed = value.longOrNull() ?: return null
+                if (parsed <= 0L) return null
+                parsed
+            }
+            is Json.Str -> {
+                val raw = value.value.trim()
+                if (raw.isEmpty() || raw.length > 32) return null
+                if (':' in raw) {
+                    val parts = raw.split(':')
+                    if (parts.size !in 2..3) return null
+                    if (parts.any { it.isEmpty() || it.any { c -> c !in '0'..'9' } }) return null
+                    val s = parts.last().takeIf { it.length <= 2 }?.toLongOrNull()?.takeIf { it in 0..59 } ?: return null
+                    if (parts.size == 2) {
+                        val m = parts[0].takeIf { it.length <= 4 }?.toLongOrNull() ?: return null
+                        if (m > MAX_DURATION_MS / 60_000L) return null
+                        m * 60L + s
+                    } else {
+                        val h = parts[0].takeIf { it.length <= 3 }?.toLongOrNull() ?: return null
+                        val m = parts[1].takeIf { it.length <= 2 }?.toLongOrNull()?.takeIf { it in 0..59 } ?: return null
+                        if (h > MAX_DURATION_MS / 3_600_000L) return null
+                        h * 3600L + m * 60L + s
+                    }
+                } else {
+                    if (raw.length > 10 || raw.any { it !in '0'..'9' }) return null
+                    raw.toLongOrNull() ?: return null
+                }
+            }
+            else -> return null
+        }
+        if (seconds <= 0L || seconds > MAX_DURATION_MS / 1000L) return null
+        return seconds * 1000L
+    }
+
+    internal fun parsePublishedAtMillis(value: Json?): Long? {
+        val raw = (value as? Json.Str)?.value?.trim() ?: return null
+        if (raw.length !in 8..64 || !isWellFormedUnicode(raw) || raw.any { it.isISOControl() }) return null
+        val instant = try {
+            Instant.parse(raw)
+        } catch (_: Exception) {
+            try {
+                OffsetDateTime.parse(raw).toInstant()
+            } catch (_: Exception) {
+                try {
+                    val normalized = if (raw.length >= 19 && raw[10] == ' ') {
+                        raw.substring(0, 10) + 'T' + raw.substring(11)
+                    } else raw
+                    LocalDateTime.parse(normalized).toInstant(ZoneOffset.UTC)
+                } catch (_: Exception) {
+                    try {
+                        LocalDate.parse(raw).atStartOfDay(ZoneOffset.UTC).toInstant()
+                    } catch (_: Exception) {
+                        return null
+                    }
+                }
+            }
+        }
+        return instant.toEpochMilli().takeIf { it >= 0L }
+    }
+
+    private fun parseEngines(enginesJson: Json?, engineJson: Json?): Set<String> {
+        val result = linkedSetOf<String>()
+        fun addEngine(raw: String?) {
+            if (result.size >= MAX_ENGINES || raw == null) return
+            if (!isWellFormedUnicode(raw) || raw.any { it.isISOControl() }) return
+            val normalized = raw.trim().lowercase(Locale.ROOT)
+            if (normalized.length in 1..64) result += normalized
+        }
+        if (enginesJson is Json.Arr) {
+            for (item in enginesJson.values.take(MAX_ENGINES)) {
+                addEngine((item as? Json.Str)?.value)
+            }
+        }
+        if (engineJson is Json.Str) {
+            addEngine(engineJson.value)
+        }
+        return result.toSet()
     }
 
     /** Plain text only. Drop markup and controls; never render/fetch supplied HTML or images. */

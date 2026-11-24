@@ -37,11 +37,12 @@ class SearxngHtmlSearchProviderTest {
         assertEquals(SearxngRequestKind.HTML_SEARCH, search.kind)
         val params = search.url.rawQuery.split('&').associate { pair -> pair.split('=', limit = 2).let {
             URLDecoder.decode(it[0], "UTF-8") to URLDecoder.decode(it[1], "UTF-8") } }
-        assertEquals(mapOf("q" to query, "format" to "html", "categories" to "general", "pageno" to "1", "language" to "fr-ca", "safesearch" to "0"), params)
+        assertEquals(mapOf("q" to query, "format" to "html", "categories" to "videos", "pageno" to "1", "language" to "fr-ca", "safesearch" to "0"), params)
         assertEquals("text/plain", preflight.headers["Accept"]); assertEquals("text/html", search.headers["Accept"])
         assertEquals(16000L, preflight.deadlineEpochMillis); assertEquals(preflight.deadlineEpochMillis, search.deadlineEpochMillis)
         assertEquals(32768L, preflight.maxBodyBytes); assertEquals(2097152L - robots.length, search.maxBodyBytes)
         assertTrue(transport.requests.all { it.url.host == "search.example.org" && it.headers["User-Agent"] == SearxngIdentity.USER_AGENT &&
+            it.headers["Accept-Encoding"] == "gzip, identity" &&
             it.headers.keys == setOf("Host", "Connection", "User-Agent", "Accept", "Accept-Encoding") })
         assertTrue(result.results.isEmpty()); assertEquals(1, result.candidates.size)
         assertEquals("https://videos.example.org/watch/one", result.candidates.single().pageUrl)
@@ -125,9 +126,14 @@ class SearxngHtmlSearchProviderTest {
         assertEquals(2, wrongAction.requests.size)
     }
 
-    @Test fun safeSearchInvalidQueryExcludedSourceAndCancelledOperationsDoNoIo() {
+    @Test fun safeSearchPassesExplicitParameterAndInvalidQueryExcludedSourceAndCancelledDoNoIo() {
+        val safeTransport = TestTransport(reply(robots, "text/plain"), reply(html, "text/html"))
+        val safeProvider = htmlProvider(safeTransport)
+        assertNull(safeProvider.refusal(request(safe = true).profile))
+        safeProvider.search(request(safe = true), operation())
+        assertEquals("1", params(safeTransport.requests[1].url)["safesearch"])
+
         val transport = TestTransport(); val provider = htmlProvider(transport)
-        fails(DiscoveryError.UNSUPPORTED_FILTER) { provider.search(request(safe = true), operation()) }
         for (query in listOf(" ", "line\nbreak", "bad\ud800"))
             fails(DiscoveryError.INVALID_QUERY) { provider.search(request(query), operation()) }
         val excluded = request().let { it.copy(profile = it.profile.copy(filters = SearchFilters(sourceNamespaces = setOf("other"), safeSearch = false))) }
@@ -199,6 +205,8 @@ class SearxngHtmlSearchProviderTest {
         val badRobots = listOf(
             Reply(robots, headers = mapOf("Content-Type" to listOf("text/html"))),
             Reply(robots, headers = mapOf("Content-Type" to listOf("text/plain"), "content-type" to listOf("text/plain"))),
+            Reply(robots, headers = mapOf("Content-Type" to listOf("text/plain"), "Content-Encoding" to listOf("br"))),
+            Reply(robots, headers = mapOf("Content-Type" to listOf("text/plain"), "Content-Encoding" to listOf("deflate"))),
             Reply(robots, headers = mapOf("Content-Type" to listOf("text/plain"), "Content-Encoding" to listOf("gzip"))),
             Reply(robots, headers = mapOf("Content-Type" to listOf("text/plain"), "WWW-Authenticate" to listOf("Basic realm=private"))),
             Reply(robots, headers = mapOf("Content-Type" to listOf("text/plain"), "Proxy-Authenticate" to listOf("Basic realm=private"))),
@@ -276,6 +284,80 @@ class SearxngHtmlSearchProviderTest {
         htmlProvider(transport, clock).search(request(), operation(deadline = 6000))
         assertEquals(6000L, transport.requests[0].deadlineEpochMillis); assertEquals(6000L, transport.requests[1].deadlineEpochMillis)
         assertTrue(transport.requests[1].connectTimeoutMillis <= 4000)
+    }
+
+    @Test fun defaultMaxPagesIsTenAndGzipResponsesAndZipBombsAreBounded() {
+        val pageTenHtml = html.replace("</div></main>",
+            "<nav id='pagination'><form class='next_page' action='/search' method='get'><input type='hidden' name='pageno' value='11'></form></nav></div></main>")
+        val compressedRobots = gzip(robots.toByteArray())
+        val compressedHtml = gzip(pageTenHtml.toByteArray())
+        val clock = TestClock()
+        val timer = TestTimer()
+        val gzipProvider = SearxngHtmlSearchProvider(
+            htmlEndpoint(),
+            TestTransport(
+                Reply("", 200, mapOf("Content-Type" to listOf("text/plain"), "Content-Encoding" to listOf("gzip"),
+                    "Content-Length" to listOf(compressedRobots.size.toString())), stream = ByteArrayInputStream(compressedRobots)),
+                Reply("", 200, mapOf("Content-Type" to listOf("text/html; charset=utf-8"), "Content-Encoding" to listOf("gzip"),
+                    "Content-Length" to listOf(compressedHtml.size.toString())), stream = ByteArrayInputStream(compressedHtml)),
+            ),
+            clock = clock,
+            timer = timer,
+        )
+        // Walk from page 1 to page 10 via real cursor chaining on default limits (maxPages = 10).
+        var cursor: String? = null
+        for (p in 1..9) {
+            val stepTransport = TestTransport(
+                reply(robots, "text/plain"),
+                reply(html.replace("</div></main>", "<nav id='pagination'><form class='next_page' action='/search' method='get'><input type='hidden' name='pageno' value='${p + 1}'></form></nav></div></main>"), "text/html"),
+            )
+            cursor = SearxngHtmlSearchProvider(htmlEndpoint(), stepTransport, clock = clock, timer = timer)
+                .search(request(cursor = cursor), operation()).nextCursor
+            assertNotNull(cursor)
+        }
+        val pageTen = gzipProvider.search(request(cursor = cursor), operation())
+        assertTrue(pageTen.exhausted)
+        assertNull(pageTen.nextCursor)
+        assertEquals("https://videos.example.org/watch/one", pageTen.candidates.single().pageUrl)
+
+        val twentyLimits = SearxngLimits(maxPages = 20)
+        val pageTenOfTwenty = SearxngHtmlSearchProvider(
+            htmlEndpoint(),
+            TestTransport(reply(robots, "text/plain"), reply(pageTenHtml, "text/html")),
+            limits = twentyLimits,
+            clock = clock,
+            timer = timer,
+        ).search(
+            request(
+                cursor = SearxngCursor.encode(
+                    10,
+                    SearxngCursor.key(htmlEndpoint(), "short film", "en",
+                        request().profile.queryKey, twentyLimits, safeSearch = false),
+                    10_000L,
+                ),
+            ),
+            operation(),
+        )
+        assertFalse(pageTenOfTwenty.exhausted)
+        assertNotNull(pageTenOfTwenty.nextCursor)
+
+        val bombHtml = html.replace("Source text", "x".repeat(20_000))
+        val bombCompressed = gzip(bombHtml.toByteArray())
+        val bombProvider = htmlProvider(
+            TestTransport(
+                reply(robots, "text/plain"),
+                Reply("", 200, mapOf("Content-Type" to listOf("text/html"), "Content-Encoding" to listOf("gzip"),
+                    "Content-Length" to listOf(bombCompressed.size.toString())), stream = ByteArrayInputStream(bombCompressed)),
+            ),
+            maximum = 512L,
+        )
+        fails(DiscoveryError.RESPONSE_TOO_LARGE) { bombProvider.search(request(), operation()) }
+    }
+
+    private fun gzip(bytes: ByteArray): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(out).use { it.write(bytes) }
+        return out.toByteArray()
     }
 
     private fun params(uri: URI): Map<String, String> = uri.rawQuery.split('&').associate {

@@ -179,4 +179,42 @@ class DiscoveryCheckpointCodecTest {
         reject { DiscoveryCheckpointCodec.encode(c.copy(pool = c.pool.copy(entries = listOf(e.copy(result = e.result.copy(rights = invalid)))))) }
     }
 
+    @Test fun preUpgradeCheckpointsWithTrackingParamsInPageAndThumbnailUrlsRoundTripSafely() {
+        val base = checkpoint()
+        val entry = base.pool.entries.single()
+        val legacyPageUrl = "https://commons.wikimedia.org/wiki/File:NASA_video.webm?utm_source=foo"
+        val legacyThumbnailUrl = "https://thumb.wikimedia.org/wikipedia/commons/thumb/330px--Draining_the_Oceans_NASA_video.webm.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo"
+        val legacyResult = entry.result.copy(
+            canonicalPageUrl = legacyPageUrl,
+            thumbnailUrl = legacyThumbnailUrl,
+        )
+        val legacyCheckpoint = base.copy(
+            pool = base.pool.copy(entries = listOf(entry.copy(result = legacyResult))),
+        )
+        val encoded = DiscoveryCheckpointCodec.encode(legacyCheckpoint)
+        val restored = DiscoveryCheckpointCodec.decode(encoded)
+        assertEquals(legacyCheckpoint, restored)
+        assertEquals(legacyPageUrl, restored.pool.entries.single().result.canonicalPageUrl)
+        assertEquals(legacyThumbnailUrl, restored.pool.entries.single().result.thumbnailUrl)
+
+        reject {
+            DiscoveryCheckpointCodec.encode(
+                legacyCheckpoint.copy(
+                    pool = legacyCheckpoint.pool.copy(
+                        entries = listOf(entry.copy(result = legacyResult.copy(thumbnailUrl = "javascript:alert(1)"))),
+                    ),
+                ),
+            )
+        }
+        reject {
+            DiscoveryCheckpointCodec.encode(
+                legacyCheckpoint.copy(
+                    pool = legacyCheckpoint.pool.copy(
+                        entries = listOf(entry.copy(result = legacyResult.copy(thumbnailUrl = "HTTPS://thumb.wikimedia.org/a.jpg"))),
+                    ),
+                ),
+            )
+        }
+    }
+
 }

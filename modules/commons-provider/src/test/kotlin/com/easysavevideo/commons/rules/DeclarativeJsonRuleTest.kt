@@ -80,7 +80,8 @@ class DeclarativeJsonRuleTest {
     }
 
     @Test fun validatesEveryOptionalPathInsteadOfIgnoringMalformedMappings() {
-        for (field in listOf("title", "description", "reportedDurationMs", "reportedPublishedAtEpochMillis")) {
+        for (field in listOf("title", "description", "reportedDurationMs", "reportedPublishedAtEpochMillis",
+            "thumbnailUrl", "sourceVideoId", "sourceNamespace", "reportedDurationText")) {
             RuleFixtures.fails(DiscoveryError.SOURCE_CONFIGURATION) {
                 DeclarativeJsonRule.compile(RuleFixtures.bytes(fields = "\"pageUrl\":[\"url\"],\"$field\":null"))
             }
@@ -88,6 +89,10 @@ class DeclarativeJsonRuleTest {
         RuleFixtures.fails(DiscoveryError.SOURCE_CONFIGURATION) {
             DeclarativeJsonRule.compile(RuleFixtures.bytes(cursorPath = "null"))
         }
+        val extended = DeclarativeJsonRule.compile(RuleFixtures.bytes(
+            fields = "\"pageUrl\":[\"url\"],\"thumbnailUrl\":[\"thumb\"],\"sourceVideoId\":[\"vid\"],\"sourceNamespace\":[\"ns\"],\"reportedDurationText\":[\"durText\"]",
+        ))
+        assertEquals(1L, extended.ruleVersion)
     }
 
     @Test fun permitsLiteralPunctuationKeysWithoutInterpretingExpressions() {

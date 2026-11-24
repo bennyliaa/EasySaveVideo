@@ -6,6 +6,7 @@ internal enum class BrowserVideoPresence { PRESENT, NOT_OBSERVED, UNKNOWN }
 /** Process-local lifetime of one actual document; switching away never refunds its budget. */
 internal class BrowserVideoPresenceBudget {
     var attempts: Int = 0; internal set
+    internal var autoAttempts: Int = 0
     // A PRESENT answer delivered for this exact document view (owner, epoch, navigation). Returning to it
     // (for example after the task page) reuses that answer instead of spending a new evaluation.
     internal var observedPresent: Triple<Any, Long, Long>? = null
@@ -44,11 +45,33 @@ internal class BrowserVideoPresenceController(
             changed(BrowserVideoPresence.PRESENT); return
         }
         changed(BrowserVideoPresence.UNKNOWN)
-        if (value != null) queue(value, generation)
+        if (value != null) queue(value, generation, autoRetry = true)
     }
 
-    private fun queue(value: BrowserVideoPresenceTarget, token: Long) {
+    /** Re-checks once within the per-document and rate budgets after user click/scroll on an SPA. */
+    fun notifyUserInteraction(value: BrowserVideoPresenceTarget?) {
+        if (closed || value == null) return
+        val currentTarget = target ?: return
+        if (value != currentTarget) {
+            if (value.owner === currentTarget.owner && value.document === currentTarget.document &&
+                value.epoch == currentTarget.epoch && value.navigation == currentTarget.navigation) {
+                generation++
+                cancelPending()
+                target = value
+            } else {
+                update(value)
+                return
+            }
+        }
+        if (value.document.observedPresent == Triple(value.owner, value.epoch, value.navigation)) return
+        if (cancelScheduled != null || cancelTimeout != null) return
         if (value.document.attempts >= MAX_PER_DOCUMENT) return
+        queue(value, generation, autoRetry = false)
+    }
+
+    private fun queue(value: BrowserVideoPresenceTarget, token: Long, autoRetry: Boolean) {
+        if (value.document.attempts >= MAX_PER_DOCUMENT) return
+        if (autoRetry && value.document.autoAttempts >= MAX_AUTO_PER_DOCUMENT) return
         val time = now()
         val last = lastAttempt
         val delay = if (last == null || time < last) 0L else (MIN_INTERVAL_MILLIS - (time - last)).coerceAtLeast(0)
@@ -59,7 +82,9 @@ internal class BrowserVideoPresenceController(
             recentAttempts.removeAll { currentTime < it || currentTime - it >= WINDOW_MILLIS }
             // Budget exhaustion does not schedule an endless cooldown/retry loop.
             if (recentAttempts.size >= MAX_PER_WINDOW || value.document.attempts >= MAX_PER_DOCUMENT) return@schedule
+            if (autoRetry && value.document.autoAttempts >= MAX_AUTO_PER_DOCUMENT) return@schedule
             recentAttempts.add(currentTime); value.document.attempts++; lastAttempt = currentTime
+            if (autoRetry) value.document.autoAttempts++
             var delivered = false
             fun deliver(raw: String?) {
                 if (closed || token != generation || target != value || delivered) return
@@ -68,7 +93,7 @@ internal class BrowserVideoPresenceController(
                 val result = decode(raw)
                 if (result == BrowserVideoPresence.PRESENT) value.document.observedPresent = Triple(value.owner, value.epoch, value.navigation)
                 changed(result)
-                if (result != BrowserVideoPresence.PRESENT) queue(value, token)
+                if (autoRetry && result != BrowserVideoPresence.PRESENT) queue(value, token, autoRetry = true)
             }
             cancelTimeout = schedule(TIMEOUT_MILLIS) { deliver(null) }
             try { evaluate(value, ::deliver) } catch (_: RuntimeException) { deliver(null) }
@@ -87,8 +112,9 @@ internal class BrowserVideoPresenceController(
 
     companion object {
         // Conservative engineering defaults, not externally specified product settings.
-        const val MAX_PER_DOCUMENT = 2
-        const val MAX_PER_WINDOW = 4
+        const val MAX_PER_DOCUMENT = 4
+        const val MAX_PER_WINDOW = 8
+        private const val MAX_AUTO_PER_DOCUMENT = 2
         const val WINDOW_MILLIS = 30_000L
         const val MIN_INTERVAL_MILLIS = 1_500L
         const val TIMEOUT_MILLIS = 1_000L

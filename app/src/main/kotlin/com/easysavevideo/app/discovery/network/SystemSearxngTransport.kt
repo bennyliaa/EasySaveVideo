@@ -60,7 +60,7 @@ class SystemSearxngTransport internal constructor(
             headers.values.any { it.length !in 1..512 || it.any { c -> c.code !in 32..126 } }) fail(SearxngError.INVALID_REQUEST)
         val values = headers.mapKeys { it.key.lowercase(Locale.ROOT) }
         if (values["host"] != request.endpoint.uri.host || values["connection"] != "close" || values["accept"] != request.kind.accept ||
-            values["accept-encoding"] != "identity" || values["user-agent"] != USER_AGENT)
+            values["accept-encoding"] !in setOf("identity", "gzip, identity") || values["user-agent"] != USER_AGENT)
             fail(SearxngError.INVALID_REQUEST)
         val target = request.url.rawPath + (request.url.rawQuery?.let { "?" + it } ?: "")
         if (target.any { it.code !in 33..126 }) fail(SearxngError.INVALID_REQUEST)

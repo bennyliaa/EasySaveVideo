@@ -40,14 +40,14 @@ class CommonsClientConfig(
 }
 
 data class CommonsLimits(
-    val pageSize: Int = 5,
+    val pageSize: Int = 10,
     val maxResponseBytes: Long = 2L * 1024 * 1024,
     val deadlineMillis: Long = 15_000,
     val cacheTtlMillis: Long = 5 * 60_000,
     val cacheEntries: Int = 16,
 ) {
     init {
-        require(pageSize in 1..10) // extmetadata is expensive; deliberately small batches.
+        require(pageSize in 1..20) // extmetadata is expensive; deliberately small batches.
         require(maxResponseBytes in 1..2L * 1024 * 1024)
         require(deadlineMillis in 1..15_000)
         require(cacheTtlMillis in 0..5 * 60_000)

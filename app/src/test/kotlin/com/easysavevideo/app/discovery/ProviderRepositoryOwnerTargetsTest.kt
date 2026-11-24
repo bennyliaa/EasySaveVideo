@@ -72,12 +72,18 @@ class ProviderRepositoryOwnerTargetsTest {
     }
 
     @Test fun targetCountAndDirectoryMappingAreClosedAndBounded() {
-        val a = target("a"); val b = target("b"); val c = target("c")
+        assertEquals(16, ProviderRepositoryOwner.MAX_RULE_TARGETS)
+        val a = target("a"); val b = target("b")
         fun rejects(block: () -> Unit) { try { block(); fail("Expected rejection") } catch (_: IllegalArgumentException) { } }
         rejects { ProviderRepositoryAdmission(a, "../escape") }
         rejects { ProviderRepositoryAdmission(a, "provider-maintenance") }
         rejects { ProviderRepositoryAdmission(ProviderTarget.LEGACY, "other") }
-        rejects { ProviderRepositoryOwner(listOf(ProviderRepositoryAdmission(a, "a"), ProviderRepositoryAdmission(b, "b"), ProviderRepositoryAdmission(c, "c"))) { directory, target -> ProviderRepository(directory, target) } }
+        val maxAdmissions = (1..ProviderRepositoryOwner.MAX_RULE_TARGETS).map { index ->
+            ProviderRepositoryAdmission(target("t-$index"), "d-$index")
+        }
+        ProviderRepositoryOwner(maxAdmissions) { directory, target -> ProviderRepository(directory, target) }
+        val overLimitAdmissions = maxAdmissions + ProviderRepositoryAdmission(target("t-over"), "d-over")
+        rejects { ProviderRepositoryOwner(overLimitAdmissions) { directory, target -> ProviderRepository(directory, target) } }
         rejects { ProviderRepositoryOwner(listOf(ProviderRepositoryAdmission(a, "same"), ProviderRepositoryAdmission(b, "same"))) { directory, target -> ProviderRepository(directory, target) } }
         rejects { ProviderRepositoryOwner(listOf(ProviderRepositoryAdmission(a, "first"), ProviderRepositoryAdmission(a, "second"))) { directory, target -> ProviderRepository(directory, target) } }
     }

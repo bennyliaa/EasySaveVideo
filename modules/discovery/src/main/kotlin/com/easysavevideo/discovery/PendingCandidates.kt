@@ -26,9 +26,29 @@ object PendingCandidatePolicy {
                 listOfNotNull(it.title, it.sourceName, it.description).any { text -> !isWellFormedUnicode(text) } ||
                 it.reportedDurationMs?.let { duration -> duration <= 0 } == true ||
                 it.reportedPublishedAtEpochMillis?.let { date -> date < 0 } == true) return null
-            it.copy(title = clean(it.title), sourceName = clean(it.sourceName), description = clean(it.description))
+            val safeThumbnail = it.reportedThumbnailUrl?.let(::safeHttpsUrl)
+            val safeEngines = it.reportedEngines
+                .asSequence()
+                .filter(::isWellFormedUnicode)
+                .mapNotNull { engine -> clean(engine)?.takeIf { text -> text.length <= 64 } }
+                .take(16)
+                .toSet()
+            it.copy(
+                title = clean(it.title),
+                sourceName = clean(it.sourceName),
+                description = clean(it.description),
+                reportedThumbnailUrl = safeThumbnail,
+                reportedEngines = safeEngines,
+            )
         }
         return PendingVideoCandidate(digest(framed("candidate-url-v1", url)), url, metadata, setOf(providerId))
+    }
+    private fun safeHttpsUrl(value: String): String? {
+        if (value.length > 4096 || !isWellFormedUnicode(value)) return null
+        val canonical = ResultNormalizer.canonicalUrl(value) ?: return null
+        val uri = try { URI(canonical) } catch (_: Exception) { return null }
+        if (!uri.scheme.equals("https", ignoreCase = true)) return null
+        return canonical.takeIf { it.length <= 4096 }
     }
     private fun clean(value: String?): String? = value?.filter {
         !it.isISOControl() && Character.getType(it) != Character.FORMAT.toInt()
@@ -54,12 +74,27 @@ internal class PendingCandidatePool(private val capacity: Int) {
             val old = values[candidate.candidateId]
             if (old != null) {
                 // Keep the first report; merging a report never upgrades its evidence level.
-                values[candidate.candidateId] = old.copy(provenance = (old.provenance + candidate.provenance).take(32).toSet())
+                val mergedMeta = mergeReportedMetadata(old.sourceReported, candidate.sourceReported)
+                values[candidate.candidateId] = old.copy(
+                    sourceReported = mergedMeta,
+                    provenance = (old.provenance + candidate.provenance).take(32).toSet(),
+                )
             } else if (values.size < capacity) {
                 values[candidate.candidateId] = candidate.copy(provenance = candidate.provenance.toSet()); added++
             }
         }
         return added
+    }
+    private fun mergeReportedMetadata(
+        old: SourceReportedCandidateMetadata?,
+        incoming: SourceReportedCandidateMetadata?,
+    ): SourceReportedCandidateMetadata? {
+        if (old == null) return incoming
+        if (incoming == null) return old
+        return old.copy(
+            reportedThumbnailUrl = old.reportedThumbnailUrl ?: incoming.reportedThumbnailUrl,
+            reportedEngines = (old.reportedEngines + incoming.reportedEngines).take(16).toSet(),
+        )
     }
     fun mark(id: String, active: Boolean, summary: VerificationSummary? = null) {
         values[id]?.let { values[id] = it.copy(verificationActive = active, verification = summary ?: it.verification) }

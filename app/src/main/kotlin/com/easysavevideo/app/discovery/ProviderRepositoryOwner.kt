@@ -53,5 +53,5 @@ internal class ProviderRepositoryOwner private constructor(
         }
         return opened[providerId]
     }
-    companion object { const val MAX_RULE_TARGETS = 2 }
+    companion object { const val MAX_RULE_TARGETS = 16 }
 }

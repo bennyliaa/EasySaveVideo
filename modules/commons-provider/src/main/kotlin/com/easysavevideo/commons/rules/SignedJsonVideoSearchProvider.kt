@@ -94,7 +94,7 @@ class SignedRuleVideoSearchProvider(
         val deadline = minOf(operation.context.deadlineEpochMillis,
             if (now > Long.MAX_VALUE - limits.deadlineMillis) Long.MAX_VALUE else now + limits.deadlineMillis)
         val maximumBytes = minOf(limits.maxResponseBytes, operation.context.resourceBudget.maxBytes ?: Long.MAX_VALUE,
-            if (lease.plan is BoundedHttpRule) 65_536L else Long.MAX_VALUE)
+            if (lease.plan is BoundedHttpRule) BoundedHttpRule.MAX_RESPONSE_BYTES else Long.MAX_VALUE)
         val narrowed = operation.copy(context = operation.context.copy(deadlineEpochMillis = deadline,
             resourceBudget = operation.context.resourceBudget.copy(maxBytes = maximumBytes)))
         fun check() { lease.check(); narrowed.check(clock.nowMillis()) }

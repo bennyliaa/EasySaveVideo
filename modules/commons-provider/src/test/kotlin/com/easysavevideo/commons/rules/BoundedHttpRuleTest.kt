@@ -122,7 +122,8 @@ class BoundedHttpRuleTest {
 
     @Test fun htmlFieldExtractionOnlyAdmitsItsOwnFiniteAttributeAndScope() {
         val endpoint = HttpRuleFixtures.endpoint(RuleResponseFormat.HTML)
-        for (field in listOf("pageUrl", "title", "description", "reportedDurationMs", "reportedPublishedAtEpochMillis")) {
+        for (field in listOf("pageUrl", "title", "description", "reportedDurationMs", "reportedPublishedAtEpochMillis",
+            "thumbnailUrl", "sourceVideoId", "reportedDurationText")) {
             for (extractor in listOf("{\"path\":[],\"attribute\":\"onclick\"}", "{\"path\":[],\"text\":false}",
                 "{\"path\":[],\"text\":true,\"attribute\":\"href\"}", "{\"path\":[],\"href\":true}")) {
                 fails(endpoint, HttpRuleFixtures.changeResponse(endpoint) {
@@ -133,11 +134,18 @@ class BoundedHttpRuleTest {
         fails(endpoint, HttpRuleFixtures.changeResponse(endpoint) {
             it["fields"] = StrictJson.read("{\"pageUrl\":{\"path\":[],\"text\":true}}".toByteArray())
         })
+        for (field in listOf("thumbnailUrl", "sourceVideoId")) {
+            fails(endpoint, HttpRuleFixtures.changeResponse(endpoint) {
+                it["fields"] = StrictJson.read("{\"pageUrl\":{\"path\":[],\"attribute\":\"href\"},\"$field\":{\"path\":[],\"text\":true}}".toByteArray())
+            })
+        }
         fails(endpoint, HttpRuleFixtures.changeResponse(endpoint) {
             it["nextCursor"] = StrictJson.read("{\"path\":[],\"attribute\":\"href\"}".toByteArray())
         })
         BoundedHttpRule.compile(HttpRuleFixtures.changeResponse(endpoint) {
-            it["fields"] = StrictJson.read("{\"pageUrl\":{\"path\":[],\"attribute\":\"href\"}}".toByteArray())
+            it["fields"] = StrictJson.read(
+                """{"pageUrl":{"path":[],"attribute":"href"},"title":{"path":[{"axis":"child","tag":"figcaption"}],"text":true},"thumbnailUrl":{"path":[{"axis":"descendant","tag":"img"}],"attribute":"data-src"},"sourceVideoId":{"path":[{"axis":"descendant","tag":"video"}],"attribute":"data-video-id"},"reportedDurationText":{"path":[{"axis":"descendant","tag":"time"}],"attribute":"datetime"}}""".toByteArray(),
+            )
             it["nextCursor"] = StrictJson.read("{\"path\":[],\"attribute\":\"data-cursor\"}".toByteArray())
         }, endpoint)
     }
@@ -168,8 +176,9 @@ class BoundedHttpRuleTest {
         val otherBinding = otherPlan.bind(other, "fixture", "und", null) {}
         RuleFixtures.fails(DiscoveryError.SOURCE_CONFIGURATION) { projectCandidateRule(plan, bytes, otherBinding,
             ProviderDescriptor("fixture-http", "1"), "Fixture HTTP", DiscoveryLimits(), EpochClock { 1000 }, RuleFixtures.operation()) {} }
+        assertEquals(524_288L, BoundedHttpRule.MAX_RESPONSE_BYTES)
         RuleFixtures.fails(DiscoveryError.RESPONSE_TOO_LARGE) {
-            HttpRuleFixtures.project(plan, endpoint, ByteArray(65_537))
+            HttpRuleFixtures.project(plan, endpoint, ByteArray(BoundedHttpRule.MAX_RESPONSE_BYTES.toInt() + 1))
         }
     }
 

@@ -94,8 +94,9 @@ object DiscoveryCheckpointCodec {
             RightsCodec.validate(r.rights)
             require(entry.discoveredAtEpochMillis >= 0 && entry.order >= 0 && entry.order < p.nextOrder)
             require(r.fingerprint.matches(Regex("[a-f0-9]{64}")) && r.identityVersion == 1)
-            require(ResultNormalizer.canonicalUrl(r.canonicalPageUrl) == r.canonicalPageUrl)
-            require(r.thumbnailUrl == null || ResultNormalizer.canonicalUrl(r.thumbnailUrl!!) == r.thumbnailUrl)
+            // Use conservative asset canonicalization on restore so pre-upgrade checkpoints retain tracking query parameters.
+            require(ResultNormalizer.canonicalAssetUrl(r.canonicalPageUrl) == r.canonicalPageUrl)
+            require(r.thumbnailUrl == null || ResultNormalizer.canonicalAssetUrl(r.thumbnailUrl!!) == r.thumbnailUrl)
             require(r.title == null || r.title!!.length <= 512)
             require(r.sourceName.length in 1..128 && (r.sourceNamespace?.length ?: 0) <= 128 && (r.sourceVideoId?.length ?: 0) <= 512)
             require((r.description?.length ?: 0) <= 4096 && (r.durationMs == null || r.durationMs!! > 0))

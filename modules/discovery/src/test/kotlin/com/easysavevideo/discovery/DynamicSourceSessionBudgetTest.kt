@@ -53,24 +53,24 @@ class DynamicSourceSessionBudgetTest {
         }
     }
 
-    @Test fun sixteenTwoMiBEnvelopesShareTwelveMiBAndEmptyResponsesDoNotRefund() {
+    @Test fun sixteenTwoMiBEnvelopesShareThirtyTwoMiBAndEmptyResponsesDoNotRefund() {
         Fixture().use { f ->
-            val outcomes = f.sources.map(f::run)
-            assertEquals(6, outcomes.count { it is ProviderOutcome.Success })
-            assertEquals(10, outcomes.count { it is ProviderOutcome.Failure && it.code == DiscoveryError.CAPACITY_REACHED })
-            assertEquals(6, f.sources.sumOf { it.calls.get() })
+            val outcomes = (0 until 18).map { f.run(f.sources[it % 16]) }
+            assertEquals(16, outcomes.count { it is ProviderOutcome.Success })
+            assertEquals(2, outcomes.count { it is ProviderOutcome.Failure && it.code == DiscoveryError.CAPACITY_REACHED })
+            assertEquals(16, f.sources.sumOf { it.calls.get() })
             assertEquals(SessionAdmissionStatus.BYTE_LIMIT, f.admission.status())
             assertEquals(DiscoveryError.CAPACITY_REACHED, (f.run(f.sources.last()) as ProviderOutcome.Failure).code)
-            assertEquals(0, f.sources.last().calls.get())
+            assertEquals(1, f.sources.last().calls.get())
         }
     }
 
-    @Test fun RequestLimitIsSeventyTwoAcrossAllSourcesAndPages() {
+    @Test fun RequestLimitIsTwoHundredFortyAcrossAllSourcesAndPages() {
         Fixture(SourceSearchBudget(4, 1024)).use { f ->
-            val outcomes = (0 until 20).map { f.run(f.sources[it % 16]) }
-            assertEquals(18, outcomes.count { it is ProviderOutcome.Success })
+            val outcomes = (0 until 62).map { f.run(f.sources[it % 16]) }
+            assertEquals(60, outcomes.count { it is ProviderOutcome.Success })
             assertEquals(2, outcomes.count { it is ProviderOutcome.Failure && it.code == DiscoveryError.CAPACITY_REACHED })
-            assertEquals(18, f.sources.sumOf { it.calls.get() })
+            assertEquals(60, f.sources.sumOf { it.calls.get() })
             assertEquals(SessionAdmissionStatus.REQUEST_LIMIT, f.admission.status())
         }
     }
@@ -98,13 +98,13 @@ class DynamicSourceSessionBudgetTest {
     @Test fun UniquePageAndLifetimeCapsDoNotScaleWithInstanceCount() {
         Fixture(SourceSearchBudget(1, 1024)).use { f ->
             val operations = f.sources.map { source -> op().also { f.pipeline.reserveTrustedSource(source, f.request(source), null, it) } }
-            repeat(24) { index ->
+            repeat(120) { index ->
                 val source = f.sources[index % 16]
                 assertNotNull(f.admission.accept(source, f.request(source), null,
                     CandidateUrl("https://public.example.org/page-$index"), operations[index % 16], allowValidation = false))
             }
             assertNull(f.admission.accept(f.sources.last(), f.request(f.sources.last()), null,
-                CandidateUrl("https://public.example.org/page-25"), operations.last(), allowValidation = false))
+                CandidateUrl("https://public.example.org/page-121"), operations.last(), allowValidation = false))
             assertEquals(SessionAdmissionStatus.PAGE_LIMIT, f.admission.status())
             f.monotonic = 60_000L
             assertEquals(DiscoveryError.DEADLINE_EXCEEDED, (f.run(f.sources.last()) as ProviderOutcome.Failure).code)
