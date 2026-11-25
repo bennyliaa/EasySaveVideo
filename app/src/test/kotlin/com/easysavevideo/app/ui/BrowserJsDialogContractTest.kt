@@ -38,8 +38,8 @@ class BrowserJsDialogContractTest {
         assertTrue(load.contains("recreateEntry(request.context)"))
         val recreate = host.substringAfter("private fun recreateEntry(").substringBefore("private fun ensureEntry(")
         assertTrue(recreate.contains("authenticationEntry(ref)"))
-        assertTrue(recreate.contains("releaseView(old.view)"))
-        val release = host.substringAfter("private fun releaseView(").substringBefore("private fun current(")
+        assertTrue(recreate.contains("releaseView(old.view, old.geckoSession)"))
+        val release = host.substringAfter("private fun releaseView(").substringBefore("private fun ownerOf(")
         assertTrue(release.contains("jsDialogs.cancel(view)"))
         assertFalse(release.contains("jsDialogs.cancel()"))
     }
@@ -65,16 +65,16 @@ class BrowserJsDialogContractTest {
     @Test fun hostCompletesThreeKindsAndRefusesBeforeUnload() {
         val host = source("browser/SystemBrowserHost.kt")
         listOf("ALERT", "CONFIRM", "PROMPT").forEach { assertTrue(host.contains("BrowserJsDialogKind.$it")) }
-        assertTrue(host.contains("override fun onJsBeforeUnload"))
+        assertTrue(host.contains("override fun onBeforeUnloadPrompt"))
         val pause = host.substringAfter("fun pause()").substringBefore("fun hideFullscreen")
         assertTrue(pause.contains("foreground = false")); assertTrue(pause.contains("jsDialogs.cancel()"))
         val close = host.substringAfter("override fun close()")
         assertTrue(close.contains("closing = true")); assertTrue(close.contains("completeClose()"))
         assertTrue(close.contains("closed = true")); assertTrue(close.contains("jsDialogs.cancel()"))
-        val beforeUnload = host.substringAfter("override fun onJsBeforeUnload").substringBefore("override fun close()")
-        assertTrue(beforeUnload.contains("result.cancel(); return true"))
+        val beforeUnload = host.substringAfter("override fun onBeforeUnloadPrompt(").substringBefore("override fun onAuthPrompt(")
+        assertTrue(beforeUnload.contains("prompt.confirm(AllowOrDeny.DENY)"))
         assertTrue(host.contains("jsDialogs.cancel(view)"))
-        assertTrue(host.contains("owner = view"))
+        assertTrue(host.contains("owner = entry.view"))
         assertTrue(host.contains("entry.jsDialogCount < BrowserJsDialogPolicy.MAX_PER_DOCUMENT"))
     }
 }

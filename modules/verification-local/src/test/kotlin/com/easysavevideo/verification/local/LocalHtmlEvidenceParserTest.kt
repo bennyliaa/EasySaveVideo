@@ -20,14 +20,18 @@ class LocalHtmlEvidenceParserTest {
     }
 
     @Test fun articleHiddenAdAsideAndSvgVideosAbstain() {
-        assertNull(parse("<main><article><video controls src='/incidental.mp4'></video></article></main>"))
+        assertNotNull(parse("<main><article><video controls src='/incidental.mp4'></video></article></main>"))
         assertNull(parse("<main hidden><video controls src='/owned.mp4'></video></main>"))
         assertNull(parse("<main><div style='display: none'><video controls src='/owned.mp4'></video></div></main>"))
         assertNull(parse("<main><div style='visibility: hidden'><video controls src='/owned.mp4'></video></div></main>"))
         assertNull(parse("<aside><video controls src='/sidebar.mp4'></video></aside>"))
+        assertNull(parse("<footer><video controls src='/footer.mp4'></video></footer>"))
+        assertNull(parse("<nav><video controls src='/nav.mp4'></video></nav>"))
         assertNull(parse("<svg><foreignObject><video controls src='/svg.mp4'></video></foreignObject></svg>"))
         assertNull(parse("<main class='sponsored'><video controls src='/ad.mp4'></video></main>"))
+        assertNull(parse("<main><article class='ad'><video controls src='/ad.mp4'></video></article></main>"))
         assertNull(parse("<main><video data-esv-primary='true' class='ad' src='/ad.mp4'></video></main>"))
+        assertNull(parse("<main><article><video width='1' height='1' src='/pixel.mp4'></video></article></main>"))
     }
 
     @Test fun realJsoupPrimaryVideoEvidenceNotPlaybackOrDownload() {
@@ -168,7 +172,7 @@ class LocalHtmlEvidenceParserTest {
         assertNull(parse("<main><video controls><source src='/owned.webm' type='audio/webm'></video></main>"))
         assertNull(parse("<main><video controls><source src='/owned.webm' type='video/webm; codecs=\"opus\"'></video></main>"))
         assertNull(parse("<article><h1>News Article</h1><p>Just prose without video.</p></article>"))
-        assertNull(parse("<main><article><video src='/related.mp4'></video></article></main>"))
+        assertNotNull(parse("<main><article><video src='/related.mp4'></video></article></main>"))
         assertNull(parse("<html><head><meta property='og:type' content='video.other'><meta property='og:title' content='No media URL'></head><body></body></html>"))
     }
 

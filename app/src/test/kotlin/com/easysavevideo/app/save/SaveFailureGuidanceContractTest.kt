@@ -43,7 +43,7 @@ class SaveFailureGuidanceContractTest {
         assertTrue(runtime.contains("!captured.isCurrent()"))
         assertTrue(runtime.contains("fun chooseHlsVariant"))
         val detector = source("save/PageSaveDetector.kt")
-        assertTrue(detector.contains("if (!stillCurrent() || view.url != pageUrl)"))
+        assertTrue(detector.contains("if (!stillCurrent() || source.currentUrl() != pageUrl)"))
         assertTrue(detector.contains("token != generation || delivered"))
         assertTrue(detector.contains("System.currentTimeMillis() + 60_000"))
     }

@@ -217,4 +217,55 @@ class BrowserVideoPresenceControllerTest {
         f.advance(1)
         assertEquals(3, f.replies.size)
     }
+
+    @Test fun passiveCuePromotionUpdatesNotObservedAndUnknownStopsTimersAndRetainsDocumentPresence() {
+        val f = Fixture()
+        val target = f.target()
+        f.controller.update(target); f.advance(); f.replies[0]("false")
+        assertEquals(BrowserVideoPresence.NOT_OBSERVED, f.state)
+
+        // Passive cue promotes active document to PRESENT and cancels scheduled retry timer.
+        f.controller.notifyPassiveCuePresent(target)
+        assertEquals(BrowserVideoPresence.PRESENT, f.state)
+        f.advance(60_000)
+        assertEquals(1, f.replies.size)
+
+        // Switching to another tab and back retains observedPresent without scanning again.
+        val other = f.target()
+        f.controller.update(other); f.advance(); f.replies[1]("false")
+        assertEquals(BrowserVideoPresence.NOT_OBSERVED, f.state)
+        f.controller.update(target); f.advance(60_000)
+        assertEquals(BrowserVideoPresence.PRESENT, f.state)
+        assertEquals(2, f.replies.size)
+
+        // Late negative JS response for a promoted UNKNOWN target is ignored.
+        val unknownTarget = f.target()
+        f.controller.update(unknownTarget); f.advance()
+        assertEquals(3, f.replies.size)
+        f.controller.notifyPassiveCuePresent(unknownTarget)
+        assertEquals(BrowserVideoPresence.PRESENT, f.state)
+        f.replies[2]("false")
+        assertEquals(BrowserVideoPresence.PRESENT, f.state)
+    }
+
+    @Test fun passiveCueRejectionForNullClosedOrMismatchedTarget() {
+        val f = Fixture()
+        val target = f.target()
+        f.controller.update(target); f.advance(); f.replies[0]("false")
+        assertEquals(BrowserVideoPresence.NOT_OBSERVED, f.state)
+
+        f.controller.notifyPassiveCuePresent(null)
+        f.controller.notifyPassiveCuePresent(BrowserVideoPresenceTarget(Any(), target.document, target.epoch, target.navigation, 1L))
+        f.controller.notifyPassiveCuePresent(BrowserVideoPresenceTarget(target.owner, BrowserVideoPresenceBudget(), target.epoch, target.navigation, 1L))
+        f.controller.notifyPassiveCuePresent(BrowserVideoPresenceTarget(target.owner, target.document, target.epoch + 1, target.interaction, target.navigation))
+        f.controller.notifyPassiveCuePresent(BrowserVideoPresenceTarget(target.owner, target.document, target.epoch, target.interaction, target.navigation + 1))
+        assertEquals(BrowserVideoPresence.NOT_OBSERVED, f.state)
+        assertNull(target.document.observedPresent)
+
+        f.controller.close()
+        assertEquals(BrowserVideoPresence.UNKNOWN, f.state)
+        f.controller.notifyPassiveCuePresent(target)
+        assertEquals(BrowserVideoPresence.UNKNOWN, f.state)
+        assertNull(target.document.observedPresent)
+    }
 }

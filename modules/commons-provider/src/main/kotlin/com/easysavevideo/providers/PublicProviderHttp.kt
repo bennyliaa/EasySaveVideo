@@ -119,6 +119,52 @@ internal class PublicProviderHttpClient(
         operation: DiscoveryOperation,
         parse: (ByteArray, () -> Unit) -> ProviderPage,
     ): ProviderPage {
+        val requestHeaders = mapOf(
+            "Accept" to "application/json",
+            "Accept-Encoding" to "identity",
+            "User-Agent" to USER_AGENT,
+            "Connection" to "close",
+        )
+        return executeGet(
+            initialUri = uri,
+            requestHeaders = requestHeaders,
+            allowedRedirectHosts = emptySet(),
+            operation = operation,
+            validateContentType = { parts ->
+                parts?.firstOrNull() == "application/json" &&
+                    parts.drop(1).all { it in setOf("charset=utf-8", "charset=\"utf-8\"") }
+            },
+        ) { rawBytes, _, check ->
+            parse(rawBytes, check)
+        }
+    }
+
+    fun executeHtmlGet(
+        uri: URI,
+        headers: Map<String, String>,
+        operation: DiscoveryOperation,
+        allowedRedirectHosts: Set<String> = emptySet(),
+        parse: (ByteArray, URI, () -> Unit) -> ProviderPage,
+    ): ProviderPage = executeGet(
+        initialUri = uri,
+        requestHeaders = headers,
+        allowedRedirectHosts = allowedRedirectHosts,
+        operation = operation,
+        validateContentType = { parts ->
+            val mediaType = parts?.firstOrNull()
+            mediaType == "text/html" || mediaType == "application/xhtml+xml" || mediaType == "text/plain"
+        },
+        parse = parse,
+    )
+
+    private fun executeGet(
+        initialUri: URI,
+        requestHeaders: Map<String, String>,
+        allowedRedirectHosts: Set<String>,
+        operation: DiscoveryOperation,
+        validateContentType: (List<String>?) -> Boolean,
+        parse: (ByteArray, URI, () -> Unit) -> ProviderPage,
+    ): ProviderPage {
         val nowStart = clock.nowMillis()
         val deadline = minOf(operation.context.deadlineEpochMillis, plusMillis(nowStart, MAX_DEADLINE_MILLIS))
         val timedOut = AtomicBoolean(false)
@@ -138,125 +184,145 @@ internal class PublicProviderHttpClient(
             }
             val maximumBytes = minOf(MAX_BODY_BYTES, operation.context.resourceBudget.maxBytes ?: Long.MAX_VALUE)
             if (maximumBytes < 1L) throw DiscoveryFailure(DiscoveryError.RESPONSE_TOO_LARGE)
-            val remaining = (deadline - clock.nowMillis()).coerceAtLeast(1L)
-            val connectTimeout = minOf(MAX_CONNECT_MILLIS, remaining).coerceAtLeast(1L).toInt()
-            val requestHeaders = mapOf(
-                "Accept" to "application/json",
-                "Accept-Encoding" to "identity",
-                "User-Agent" to USER_AGENT,
-                "Connection" to "close",
-            )
-            val httpRequest = ProviderHttpRequest(uri, requestHeaders, deadline, connectTimeout, maximumBytes)
-            val call = try {
-                transport.create(httpRequest)
-            } catch (_: Exception) {
+            var currentUri = initialUri
+            var redirectsRemaining = if (allowedRedirectHosts.isEmpty()) 0 else 1
+            while (true) {
                 check()
-                throw DiscoveryFailure(DiscoveryError.PROVIDER_FAILURE, retryable = true)
-            }
-            val localCancellation = DiscoveryCancellation()
-            val cancellationFinished = CountDownLatch(1)
-            val transportCancellation = localCancellation.onCancel {
-                try {
-                    call.cancel()
-                } finally {
-                    cancellationFinished.countDown()
-                }
-            }
-            var userCancellation: CancellationHandle? = null
-            var deadlineHandle: CancellationHandle? = null
-            try {
-                userCancellation = operation.cancellation.onCancel { localCancellation.cancel() }
-                deadlineHandle = timer.schedule((deadline - clock.nowMillis()).coerceAtLeast(0L)) {
-                    timedOut.set(true)
-                    localCancellation.cancel()
-                }
-                check()
-                val response = call.execute()
-                response.use { res ->
+                val remaining = (deadline - clock.nowMillis()).coerceAtLeast(1L)
+                val connectTimeout = minOf(MAX_CONNECT_MILLIS, remaining).coerceAtLeast(1L).toInt()
+                val httpRequest = ProviderHttpRequest(currentUri, requestHeaders, deadline, connectTimeout, maximumBytes)
+                val call = try {
+                    transport.create(httpRequest)
+                } catch (_: Exception) {
                     check()
-                    if (res.url != uri || res.status in 300..399) {
-                        throw DiscoveryFailure(DiscoveryError.PROVIDER_FAILURE, retryable = false)
-                    }
-                    val headers = parseHeaders(res.headers)
-                    if (res.status == 429 || res.status == 503) {
-                        val until = CommonsRetryAfter.retryAt(headers["retry-after"], clock.nowMillis())
-                        retryNotBefore.accumulateAndGet(until, ::maxOf)
-                        throw DiscoveryFailure(
-                            DiscoveryError.RATE_LIMITED,
-                            retryable = true,
-                            retryAtEpochMillis = retryNotBefore.get(),
-                        )
-                    }
-                    if (res.status == 401 || res.status == 403) {
-                        throw DiscoveryFailure(DiscoveryError.PROVIDER_FAILURE, retryable = false)
-                    }
-                    if (res.status in 500..599) {
-                        throw DiscoveryFailure(DiscoveryError.PROVIDER_FAILURE, retryable = true)
-                    }
-                    if (res.status != 200) {
-                        throw DiscoveryFailure(DiscoveryError.PROVIDER_FAILURE, retryable = false)
-                    }
-                    val contentTypeParts = headers["content-type"]?.lowercase(Locale.ROOT)?.split(';')?.map { it.trim() }
-                    if (contentTypeParts?.firstOrNull() != "application/json" ||
-                        contentTypeParts.drop(1).any { it !in setOf("charset=utf-8", "charset=\"utf-8\"") }
-                    ) {
-                        throw DiscoveryFailure(DiscoveryError.INVALID_RESULT)
-                    }
-                    val encoding = headers["content-encoding"]?.trim()?.lowercase(Locale.ROOT)
-                    val isGzip = when (encoding) {
-                        null, "", "identity" -> false
-                        "gzip" -> true
-                        else -> throw DiscoveryFailure(DiscoveryError.INVALID_RESULT)
-                    }
-                    val declared = headers["content-length"]?.let { value ->
-                        if (value.isEmpty() || value.any { it !in '0'..'9' }) {
-                            throw DiscoveryFailure(DiscoveryError.INVALID_RESULT)
-                        }
-                        value.toLongOrNull() ?: throw DiscoveryFailure(DiscoveryError.RESPONSE_TOO_LARGE)
-                    }
-                    if (declared != null && declared > maximumBytes) {
-                        throw DiscoveryFailure(DiscoveryError.RESPONSE_TOO_LARGE)
-                    }
-                    val rawBytes = readBounded(res.body, maximumBytes, isGzip, declared, ::check)
-                    check()
-                    headers["retry-after"]?.let {
-                        retryNotBefore.accumulateAndGet(CommonsRetryAfter.retryAt(it, clock.nowMillis()), ::maxOf)
-                    }
-                    val page = try {
-                        parse(rawBytes, ::check)
-                    } catch (failure: CommonsFailure) {
-                        throw failure.toDiscoveryFailure()
-                    }
-                    check()
-                    return page
+                    throw DiscoveryFailure(DiscoveryError.PROVIDER_FAILURE, retryable = true)
                 }
-            } catch (failure: DiscoveryFailure) {
-                throw failure
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw DiscoveryFailure(DiscoveryError.CANCELLED)
-            } catch (_: Exception) {
-                check()
-                throw DiscoveryFailure(DiscoveryError.PROVIDER_FAILURE, retryable = true)
-            } finally {
-                deadlineHandle?.cancel()
-                userCancellation?.cancel()
-                if (!localCancellation.isCancelled) localCancellation.cancel()
-                var interrupted = false
-                while (true) {
+                val localCancellation = DiscoveryCancellation()
+                val cancellationFinished = CountDownLatch(1)
+                val transportCancellation = localCancellation.onCancel {
                     try {
-                        cancellationFinished.await()
-                        break
-                    } catch (_: InterruptedException) {
-                        interrupted = true
+                        call.cancel()
+                    } finally {
+                        cancellationFinished.countDown()
                     }
                 }
-                transportCancellation.cancel()
-                if (interrupted) Thread.currentThread().interrupt()
+                var userCancellation: CancellationHandle? = null
+                var deadlineHandle: CancellationHandle? = null
+                var nextRedirectUri: URI? = null
+                var resultPage: ProviderPage? = null
+                try {
+                    userCancellation = operation.cancellation.onCancel { localCancellation.cancel() }
+                    deadlineHandle = timer.schedule((deadline - clock.nowMillis()).coerceAtLeast(0L)) {
+                        timedOut.set(true)
+                        localCancellation.cancel()
+                    }
+                    check()
+                    val response = call.execute()
+                    response.use { res ->
+                        check()
+                        if (res.url != currentUri) {
+                            throw DiscoveryFailure(DiscoveryError.PROVIDER_FAILURE, retryable = false)
+                        }
+                        val headers = parseHeaders(res.headers)
+                        if (res.status in setOf(301, 302, 303, 307, 308) && redirectsRemaining > 0) {
+                            val candidate = resolveAllowedRedirect(currentUri, headers["location"], allowedRedirectHosts)
+                                ?: throw DiscoveryFailure(DiscoveryError.PROVIDER_FAILURE, retryable = false)
+                            redirectsRemaining--
+                            nextRedirectUri = candidate
+                        } else if (res.status in 300..399) {
+                            throw DiscoveryFailure(DiscoveryError.PROVIDER_FAILURE, retryable = false)
+                        } else if (res.status == 429 || res.status == 503) {
+                            val until = CommonsRetryAfter.retryAt(headers["retry-after"], clock.nowMillis())
+                            retryNotBefore.accumulateAndGet(until, ::maxOf)
+                            throw DiscoveryFailure(
+                                DiscoveryError.RATE_LIMITED,
+                                retryable = true,
+                                retryAtEpochMillis = retryNotBefore.get(),
+                            )
+                        } else if (res.status == 401 || res.status == 403) {
+                            throw DiscoveryFailure(DiscoveryError.PROVIDER_FAILURE, retryable = false)
+                        } else if (res.status in 500..599) {
+                            throw DiscoveryFailure(DiscoveryError.PROVIDER_FAILURE, retryable = true)
+                        } else if (res.status != 200) {
+                            throw DiscoveryFailure(DiscoveryError.PROVIDER_FAILURE, retryable = false)
+                        } else {
+                            val contentTypeParts = headers["content-type"]?.lowercase(Locale.ROOT)?.split(';')?.map { it.trim() }
+                            if (!validateContentType(contentTypeParts)) {
+                                throw DiscoveryFailure(DiscoveryError.INVALID_RESULT)
+                            }
+                            val encoding = headers["content-encoding"]?.trim()?.lowercase(Locale.ROOT)
+                            val isGzip = when (encoding) {
+                                null, "", "identity" -> false
+                                "gzip" -> true
+                                else -> throw DiscoveryFailure(DiscoveryError.INVALID_RESULT)
+                            }
+                            val declared = headers["content-length"]?.let { value ->
+                                if (value.isEmpty() || value.any { it !in '0'..'9' }) {
+                                    throw DiscoveryFailure(DiscoveryError.INVALID_RESULT)
+                                }
+                                value.toLongOrNull() ?: throw DiscoveryFailure(DiscoveryError.RESPONSE_TOO_LARGE)
+                            }
+                            if (declared != null && declared > maximumBytes) {
+                                throw DiscoveryFailure(DiscoveryError.RESPONSE_TOO_LARGE)
+                            }
+                            val rawBytes = readBounded(res.body, maximumBytes, isGzip, declared, ::check)
+                            check()
+                            headers["retry-after"]?.let {
+                                retryNotBefore.accumulateAndGet(CommonsRetryAfter.retryAt(it, clock.nowMillis()), ::maxOf)
+                            }
+                            val page = try {
+                                parse(rawBytes, currentUri, ::check)
+                            } catch (failure: CommonsFailure) {
+                                throw failure.toDiscoveryFailure()
+                            }
+                            check()
+                            resultPage = page
+                        }
+                    }
+                } catch (failure: DiscoveryFailure) {
+                    throw failure
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw DiscoveryFailure(DiscoveryError.CANCELLED)
+                } catch (_: Exception) {
+                    check()
+                    throw DiscoveryFailure(DiscoveryError.PROVIDER_FAILURE, retryable = true)
+                } finally {
+                    deadlineHandle?.cancel()
+                    userCancellation?.cancel()
+                    if (!localCancellation.isCancelled) localCancellation.cancel()
+                    var interrupted = false
+                    while (true) {
+                        try {
+                            cancellationFinished.await()
+                            break
+                        } catch (_: InterruptedException) {
+                            interrupted = true
+                        }
+                    }
+                    transportCancellation.cancel()
+                    if (interrupted) Thread.currentThread().interrupt()
+                }
+                if (nextRedirectUri != null) {
+                    currentUri = nextRedirectUri!!
+                    continue
+                }
+                return resultPage!!
             }
         } finally {
             inFlight.set(false)
         }
+    }
+
+    private fun resolveAllowedRedirect(base: URI, rawLocation: String?, allowedHosts: Set<String>): URI? {
+        val location = rawLocation?.trim()?.takeIf { it.isNotEmpty() && it.length <= 2048 } ?: return null
+        val resolved = try { base.resolve(location) } catch (_: Exception) { return null }
+        val text = resolved.toASCIIString()
+        if (!resolved.scheme.equals("https", ignoreCase = true) || resolved.isOpaque || resolved.rawUserInfo != null) return null
+        val host = resolved.host?.lowercase(Locale.ROOT) ?: return null
+        if (host !in allowedHosts) return null
+        if (VerificationOriginPolicy.origin(text) == null) return null
+        return resolved
     }
 
     private fun readBounded(
@@ -374,7 +440,7 @@ internal class PublicProviderHttpClient(
         const val MAX_DEADLINE_MILLIS = 15_000L
         private const val USER_AGENT = "EasySaveVideo/1.0"
         private val HEADER_NAME_REGEX = Regex("[A-Za-z0-9-]{1,128}")
-        private val TRACKED_HEADERS = setOf("content-type", "content-length", "content-encoding", "retry-after")
+        private val TRACKED_HEADERS = setOf("content-type", "content-length", "content-encoding", "retry-after", "location")
 
         fun validateBaseUrl(raw: String): String {
             val trimmed = raw.trimEnd('/')

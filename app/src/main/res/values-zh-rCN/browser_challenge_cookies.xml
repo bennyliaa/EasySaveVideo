@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_challenge_third_party_cookie_hint">此页面的人机验证可能需要开启第三方 Cookie。</string>
+    <string name="browser_challenge_enable_and_reload">开启第三方 Cookie 并刷新</string>
+    <string name="browser_challenge_dismiss">关闭提示</string>
+</resources>

@@ -60,7 +60,8 @@ internal class PrivateNetworkRuntimeSources<P : Any>(
                 source ?: throw SaveFailure(SaveError.SOURCE_RESELECTION_REQUIRED)
             }
             val ref = leases.put(url, cookie = context.cookie, userAgent = context.userAgent,
-                ttlMillis = 60_000, liveAuthority = RequestContextLiveAuthority { session.isLive() && seed.isLive() })
+                ttlMillis = 60_000, liveAuthority = RequestContextLiveAuthority { session.isLive() && seed.isLive() },
+                referer = context.referer, origin = context.origin)
             synchronized(references) {
                 if (referencesRetired || claims[claim] !== this || !session.isLive() || !seed.isLive()) {
                     leases.revoke(ref)

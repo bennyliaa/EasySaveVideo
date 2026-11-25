@@ -83,13 +83,14 @@ class PageSaveCandidatePresentationTest {
         assertTrue(screen.contains("onClick = { if (ownsSelection() && selection.isCurrent()) runtime.choose(candidate, browser) }"))
         assertTrue(screen.contains("enabled = candidate.supported && !candidate.protected && runtime.canStartSave(candidate.method) && ownsSelection() && selection.isCurrent()"))
     }
-    @Test fun detectorAndDtoDoNotParseTitlesOrSerializedLocalizedLabels() {
+    @Test fun detectorAndDtoKeepDisplayIndicesAndNeverSerializeLocalizedLabels() {
         val detector = source("PageSaveDetector")
         val dto = source("PageSaveCandidateIndices")
         assertTrue(detector.contains("val displayIndices: PageSaveCandidateIndices"))
+        assertTrue(detector.contains("val title: String? = null"))
         assertFalse(detector.contains("val label: String"))
         assertFalse(detector.contains("视频 "))
-        assertFalse(detector.contains("optString(\"title\")"))
+        assertFalse(detector.contains("Video %1"))
         assertFalse(dto.contains("split("))
         assertFalse(dto.contains("String"))
         assertFalse(dto.contains("Serializable"))

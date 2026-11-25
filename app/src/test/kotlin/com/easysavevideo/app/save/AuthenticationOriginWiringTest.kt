@@ -34,7 +34,7 @@ class AuthenticationOriginWiringTest {
         assertTrue(lookup.contains("entries.entries.firstOrNull"));assertFalse(lookup.contains("entries["))
         val document = host.substringAfter("private fun authenticationDocument(").substringBefore("internal fun captureAuthenticationOrigin(")
         for (required in listOf("state.tabs.singleOrNull", "authenticationEntry(context)", "entry.inspectionDocument.address",
-            "!foreground", "entry.suppressed", "!entry.owner.isCurrent(request)", "entry.admission?.hasStarted()", "address != entry.view.url",
+            "!foreground", "entry.suppressed", "!entry.owner.isCurrent(request)", "entry.admission?.hasStarted()", "address != entry.currentUrl",
             "entry, entry.view", "entry.inspectionDocument.revision", "tab.epoch", "tab.incognito", "BrowserLoadState.READY")) assertTrue(required, document.contains(required))
     }
     @Test fun selectingLiveEntryCannotCreateViewRestoreHistoryOrLoadUrl() {
@@ -44,7 +44,7 @@ class AuthenticationOriginWiringTest {
         assertTrue(selector.contains("requireMain()"));assertTrue(selector.contains("authenticationEntry(context) ?: return false"))
         assertEquals(2, Regex("canSelectAuthenticationOrigin\\(token\\)").findAll(selector).count())
         assertTrue(selector.contains("authenticationEntry(context) !== entry"))
-        assertTrue(selector.contains("entry.owner !== controller")); assertTrue(selector.contains("entry.owner.selectTab(context.tabId)"));assertTrue(selector.contains("entry.view.onResume()"))
+        assertTrue(selector.contains("entry.owner !== controller")); assertTrue(selector.contains("entry.owner.selectTab(context.tabId)"));assertTrue(selector.contains("entry.geckoSession.setActive(true)"))
         for (forbidden in listOf("ensureEntry", "history", "navigate(", "load(", "restore(", "newTab(", "Cookie", "sourceForTask", "resume(task"))
             assertFalse(forbidden, selector.contains(forbidden))
     }

@@ -4,10 +4,12 @@ import com.easysavevideo.app.ui.shell.EsvDialog
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -74,16 +76,19 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import com.easysavevideo.discovery.thumbnail.DiscoveryThumbnailStatus
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: DiscoverySettings, active: Boolean,
     onSettings: (SettingsEdit.DiscoveryEdit) -> Unit, onBrowser: () -> Unit, onOpen: (DiscoveryCardOpenRequest) -> Boolean,
@@ -133,6 +138,19 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     val localControlConfirm = localControlPrompt?.request
     var safeDisableConfirm by remember { mutableStateOf<DiscoveryFilterClaim?>(null) }
     var rightsDetails by remember { mutableStateOf<VideoSearchResult?>(null) }
+    var blacklistConfirm by remember { mutableStateOf<BlacklistConfirmTarget?>(null) }
+    val siteSearchMode = controller.siteSearchMode
+    val mode2State = controller.mode2SiteController.state
+    fun requestBlacklistConfirm(urlOrHost: String, title: String?) {
+        if (!active || (options && !paneLayout.split) || localControlConfirm != null ||
+            safeDisableConfirm != null || rightsDetails != null || blacklistConfirm != null) return
+        val domain = SiteBlacklistPolicy.normalizeHost(urlOrHost) ?: return
+        blacklistConfirm = BlacklistConfirmTarget(domain = domain, title = title)
+    }
+    val requestBlacklistConfirmResult: (VideoSearchResult) -> Unit = { item ->
+        requestBlacklistConfirm(item.canonicalPageUrl, item.title)
+    }
+    LaunchedEffect(active) { if (!active) blacklistConfirm = null }
     val pendingBrowserQuery = controller.pendingBrowserQuery
     val storedDraft = controller.filterDraft
     val appliedReadable = state.ready && !state.storageUnavailable
@@ -142,7 +160,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     val cardNavigationLifecycle = controller.cardNavigationLifecycle
     val currentQueryClearInteractive by rememberUpdatedState {
         active && canClearQuery() && !(options && !paneLayout.split) && localControlConfirm == null &&
-            safeDisableConfirm == null && rightsDetails == null
+            safeDisableConfirm == null && rightsDetails == null && blacklistConfirm == null
     }
     val presentationCopy = discoveryPresentationCopy()
     val rightsCopy = rightsPresentationCopy()
@@ -150,7 +168,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     val filterCopy = FilterCopyText { key, args -> copyResources.getString(key.resource, *args) }
     val openSourceCopy = OpenSourceCopyText { key, args -> copyResources.getString(key.resource, *args) }
     val validation = DiscoveryFilterPresentationPolicy.validate(draft, filterCopy)
-    val choices = DiscoveryFilterPresentationPolicy.admittedSources(state.admittedProviderDescriptors, state.demo, filterCopy)
+    val choices = DiscoveryFilterPresentationPolicy.admittedSources(state.admittedProviderDescriptors, state.demo, filterCopy, openText = openSourceCopy)
     val editable = state.ready && !state.storageUnavailable && !controller.filterControlsBusy &&
         storedDraft == draft && editClaim != null
     val canSearch = editable && DiscoveryFilterPresentationPolicy.canSubmit(draft)
@@ -169,14 +187,22 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     // Only layout is refreshed; the Main owner callback stays captured to this visit.
     val addressSplit by rememberUpdatedState(paneLayout.split)
     val addressInteractive = { active && canOpenAddress() && !(options && !addressSplit) &&
-        localControlState.prompt == null && safeDisableConfirm == null && rightsDetails == null }
+        localControlState.prompt == null && safeDisableConfirm == null && rightsDetails == null && blacklistConfirm == null }
     val addressActionCurrent = { addressInteractive() && canEditAddress() }
     val renderedAddress = addressText
     val renderedAddressToken = addressToken
     val openAddress = {
-        addressInput.submit(renderedAddress, renderedAddressToken, addressInteractive,
-            tokenChanged = { addressToken = it }, clearFocus = { focus.clearFocus() },
-            open = onOpenAddress, feedback = { addressFeedback = it }, actionCurrent = addressActionCurrent)
+        if (siteSearchMode) {
+            if (addressInteractive() && addressActionCurrent() && renderedAddress.isNotEmpty()) {
+                focus.clearFocus()
+                addressFeedback = null
+                controller.mode2SiteController.startSiteCrawl(renderedAddress)
+            }
+        } else {
+            addressInput.submit(renderedAddress, renderedAddressToken, addressInteractive,
+                tokenChanged = { addressToken = it }, clearFocus = { focus.clearFocus() },
+                open = onOpenAddress, feedback = { addressFeedback = it }, actionCurrent = addressActionCurrent)
+        }
     }
     val grid = rememberLazyGridState()
     LaunchedEffect(options, state.controlTarget) {
@@ -199,6 +225,11 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
         controller.editFilterText(claim, field, value)
     }
     fun search(): Boolean {
+        if (siteSearchMode) {
+            val accepted = controller.mode2SiteController.searchKeyword(draft.query)
+            if (accepted) { focus.clearFocus(); headerExpandedFor = null }
+            return accepted
+        }
         val accepted = controller.submitFilterDraft(draft, state.controlTarget)
         if (accepted) { focus.clearFocus(); recentQueries.record(draft.query); headerExpandedFor = null }
         return accepted
@@ -225,8 +256,8 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
         pageKey = com.easysavevideo.app.discovery.DiscoveryReadingAnchorPolicy.key(page, state.profile.queryKey, state.demo),
         resultIds = state.results.map { it.resultId },
         restoredFromStamp = state.restoredPageFromStamp,
-        visible = active && bodyState == DiscoveryBodyState.CONTENT && !showPending && !optionsIsModal &&
-            localControlConfirm == null && safeDisableConfirm == null && rightsDetails == null,
+        visible = active && !siteSearchMode && bodyState == DiscoveryBodyState.CONTENT && !showPending && !optionsIsModal &&
+            localControlConfirm == null && safeDisableConfirm == null && rightsDetails == null && blacklistConfirm == null,
         currentPageKey = {
             controller.state.let { current ->
                 com.easysavevideo.app.discovery.DiscoveryReadingAnchorPolicy.key(current.page, current.profile.queryKey, current.demo)
@@ -234,8 +265,9 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
         },
         leadingItems = DISCOVERY_STATUS_LEADING_ITEMS,
     )
-    LaunchedEffect(page?.stamp, page?.revision, page?.pageIndex, active, showPending, optionsIsModal, localControlConfirm, safeDisableConfirm, rightsDetails) {
+    LaunchedEffect(page?.stamp, page?.revision, page?.pageIndex, active, siteSearchMode, showPending, optionsIsModal, localControlConfirm, safeDisableConfirm, rightsDetails, blacklistConfirm) {
         if (page == null || !active || showPending || optionsIsModal || localControlConfirm != null || safeDisableConfirm != null || rightsDetails != null) return@LaunchedEffect
+        if (siteSearchMode || blacklistConfirm != null) return@LaunchedEffect
         val tracker = ShownVisibilityTracker()
         val results = state.results.associateBy { it.resultId }
         while (true) {
@@ -252,8 +284,8 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             delay(100)
         }
     }
-    val thumbnailVisible = active && bodyState == DiscoveryBodyState.CONTENT && !showPending && !optionsIsModal &&
-        localControlConfirm == null && safeDisableConfirm == null && rightsDetails == null &&
+    val thumbnailVisible = active && !siteSearchMode && bodyState == DiscoveryBodyState.CONTENT && !showPending && !optionsIsModal &&
+        localControlConfirm == null && safeDisableConfirm == null && rightsDetails == null && blacklistConfirm == null &&
         !state.saveActive && !state.recordingActive && state.status?.powerPolicy?.allowsRequests == true &&
         !controller.filterSearchPending &&
         // Demo pages are revision 0 and never fetch thumbnails; reporting their viewport would trip the session contract.
@@ -462,6 +494,48 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                     )
                 }
                 EsvText(stringResource(R.string.discovery_copy_26), style = v.captionTextStyle, color = v.colors.muted)
+            }
+            val blockedList = controller.blockedDomains.toList()
+            DiscoveryOptionsSectionCard(
+                title = stringResource(R.string.discovery_blacklist_section_title),
+                containerColor = cardColor,
+                icon = EsvGlyphs.shield,
+                trailing = {
+                    DiscoveryOptionsBadge(
+                        text = stringResource(R.string.discovery_blacklist_count_badge, blockedList.size),
+                        highlighted = blockedList.isNotEmpty(),
+                    )
+                },
+            ) {
+                EsvText(stringResource(R.string.discovery_blacklist_section_subtitle), style = v.captionTextStyle, color = v.colors.muted)
+                if (blockedList.isEmpty()) {
+                    EsvText(stringResource(R.string.discovery_blacklist_empty), style = v.captionTextStyle, color = v.colors.muted)
+                } else {
+                    blockedList.forEach { domain ->
+                        val removeDesc = stringResource(R.string.discovery_blacklist_remove_description, domain)
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .background(v.colors.elevated, RoundedCornerShape(v.corner))
+                                .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.corner))
+                                .padding(horizontal = v.spacingSmall, vertical = v.spacingExtraSmall),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
+                        ) {
+                            EsvText(domain, style = esvCompactBodyStyle(), maxLines = 1, modifier = Modifier.weight(1f))
+                            TextButton(
+                                onClick = { controller.removeBlacklistedDomain(domain) },
+                                modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = removeDesc },
+                            ) {
+                                Text(stringResource(R.string.discovery_blacklist_remove), style = esvChipStyle(), color = v.colors.accent, maxLines = 1)
+                            }
+                        }
+                    }
+                    EsvDestructiveButton(
+                        stringResource(R.string.discovery_blacklist_clear_all),
+                        onClick = { controller.clearBlacklistedDomains() },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
             DiscoveryOptionsAdvancedToggle(
                 expanded = advancedOptions,
@@ -676,6 +750,35 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             }
         }
     }
+    val canClearMode1Results = active && !siteSearchMode && state.ready && !state.storageUnavailable &&
+        !controller.filterControlsBusy && !optionsIsModal && localControlConfirm == null &&
+        safeDisableConfirm == null && rightsDetails == null && blacklistConfirm == null &&
+        (state.profile.query.isNotBlank() || state.results.isNotEmpty() || state.pendingCandidates.isNotEmpty() || state.materializedPages > 0)
+    val clearMode1Results: () -> Unit = {
+        if (canClearMode1Results && controller.clearSearchResults()) {
+            focus.clearFocus()
+            showPending = false
+            headerExpandedFor = null
+            cardOpenRejected = false
+        }
+    }
+    val clearResultsButton: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            TextButton(
+                onClick = clearMode1Results,
+                enabled = canClearMode1Results,
+                modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 36.dp).heightIn(min = 36.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    stringResource(R.string.discovery_clear_results),
+                    style = esvChipStyle(),
+                    color = v.colors.accent,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
     val pagerContent: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             val pillShape = RoundedCornerShape(v.corner)
@@ -848,69 +951,86 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     }
     EsvBackdrop(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize().imePadding().padding(horizontal = if (paneLayout.split) v.spacingMedium else v.spacingCompact, vertical = v.spacingSmall), horizontalArrangement = Arrangement.spacedBy(v.spacingCompact)) {
-        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(if (paneLayout.split) v.spacingSmall else v.spacingExtraSmall)) {
             // The new-tab hero (brand, address, search) gets a larger but still finite viewport.
             val headerMaxHeight = if (newTab) (screenMaxHeight * .6f).coerceAtLeast(paneLayout.headerMaxHeightDp.dp) else paneLayout.headerMaxHeightDp.dp
             val headerMode = discoveryHeaderMode(measuredInputHeight, headerMaxHeight.value,
-                hasSubmittedQuery = state.profile.query.isNotBlank(), newTab = newTab,
+                hasSubmittedQuery = state.profile.query.isNotBlank() && !siteSearchMode, newTab = newTab,
                 userExpanded = (headerExpandedFor != null && headerExpandedFor == state.profile.queryKey) || headerInputFocused)
             // Expanded (large text): the inputs get the space they measured, still bounded by the window.
             val headerCap = if (headerMode == DiscoveryHeaderMode.EXPANDED)
                 ((measuredInputHeight ?: 0f).dp + 56.dp).coerceAtMost(screenMaxHeight * .8f).coerceAtLeast(headerMaxHeight) else headerMaxHeight
             Column(Modifier.fillMaxWidth().heightIn(max = headerCap).verticalScroll(headerScroll),
-                verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                verticalArrangement = Arrangement.spacedBy(if (paneLayout.split) v.spacingSmall else 2.dp)) {
             if (headerMode != DiscoveryHeaderMode.COLLAPSED) {
             DisposableEffect(Unit) { onDispose { headerInputFocused = false } }
             Column(Modifier.fillMaxWidth().onFocusChanged { headerInputFocused = it.hasFocus }
                 .onSizeChanged { size -> measuredInputHeight = with(density) { size.height.toDp().value } },
-                verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                verticalArrangement = Arrangement.spacedBy(if (paneLayout.split) v.spacingSmall else v.spacingExtraSmall)) {
 
             // Narrow Discover: brand (new tab) and the Settings entry share one row; no lone gear row.
-            if (newTab) Box(Modifier.fillMaxWidth()) {
-                DiscoveryBrandHeader(Modifier.align(Alignment.Center).padding(horizontal = 56.dp))
+            if (newTab && !siteSearchMode) Box(Modifier.fillMaxWidth()) {
+                DiscoveryBrandHeader(Modifier.align(Alignment.Center).padding(horizontal = 48.dp))
                 Box(Modifier.align(Alignment.CenterEnd)) { DiscoverySettingsButton(showLabel = !paneLayout.split) }
             }
+            val addressModeDescription = stringResource(R.string.discovery_address_mode_label)
+            EsvSegmentedTabs(
+                labels = listOf(
+                    stringResource(R.string.discovery_address_mode_open),
+                    stringResource(R.string.discovery_address_mode_site_search),
+                ),
+                selectedIndex = if (siteSearchMode) 1 else 0,
+                onSelect = { index ->
+                    addressFeedback = null
+                    controller.setSiteSearchMode(index == 1)
+                },
+                modifier = Modifier.semantics { contentDescription = addressModeDescription },
+                compact = !paneLayout.split,
+            )
             // Always present, including zero-Provider/startup/error and pending-search bodies.
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val addressLayout = discoveryResponsiveLayout(maxWidth.value, LocalDensity.current.fontScale, settings.columns, v.spacingSmall.value)
                 val addressDescription = stringResource(R.string.flow_address_description)
-                val openLabel = stringResource(R.string.discovery_visual_address_go)
+                val openLabel = stringResource(if (siteSearchMode) R.string.discovery_site_mode_address_go else R.string.discovery_visual_address_go)
                 val AddressField: @Composable (Modifier) -> Unit = { modifier ->
-                    OutlinedTextField(renderedAddress, onValueChange = { value ->
+                    DiscoveryCompactInputField(renderedAddress, onValueChange = { value ->
                         addressInput.edit(addressActionCurrent()) { token ->
                             addressToken = token; addressText = value.take(8193); addressFeedback = null
                         }
-                    }, singleLine = true, enabled = addressActionCurrent(),
+                    }, enabled = addressActionCurrent(),
                         modifier = modifier.semantics { contentDescription = addressDescription },
-                        textStyle = esvCompactBodyStyle(), shape = RoundedCornerShape(v.corner),
-                        colors = esvTextFieldColors(),
-                        leadingIcon = { DiscoveryGlyph(EsvGlyphs.link) },
-                        placeholder = { Text(stringResource(R.string.discovery_visual_address_hint), style = esvCompactBodyStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        leadingIcon = { DiscoveryGlyph(EsvGlyphs.link, Modifier.size(18.dp)) },
+                        placeholder = stringResource(if (siteSearchMode) R.string.discovery_site_mode_address_hint else R.string.discovery_visual_address_hint),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = { openAddress() }),
-                        trailingIcon = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (renderedAddress.isNotEmpty()) InputClearButton(R.string.input_clear_address,
-                                    enabled = renderedAddress.isNotEmpty() && addressActionCurrent(), onClear = {
-                                        addressInput.clear(renderedAddressToken, addressActionCurrent(), renderedAddress.isNotEmpty()) { token ->
-                                            addressToken = token; addressText = ""; addressFeedback = null
+                        trailing = if (renderedAddress.isEmpty() && addressLayout.stackSearch) null else {
+                            {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (renderedAddress.isNotEmpty()) InputClearButton(R.string.input_clear_address,
+                                        enabled = renderedAddress.isNotEmpty() && addressActionCurrent(), onClear = {
+                                            addressInput.clear(renderedAddressToken, addressActionCurrent(), renderedAddress.isNotEmpty()) { token ->
+                                                addressToken = token; addressText = ""; addressFeedback = null
+                                            }
+                                        })
+                                    if (!addressLayout.stackSearch) CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                        IconButton(onClick = openAddress, enabled = renderedAddress.isNotEmpty() && addressActionCurrent(),
+                                            modifier = Modifier.sizeIn(minWidth = 38.dp, minHeight = 38.dp)) {
+                                            Icon(EsvGlyphs.chevron, contentDescription = openLabel,
+                                                tint = if (renderedAddress.isNotEmpty() && addressActionCurrent()) v.colors.accent else v.colors.muted)
                                         }
-                                    })
-                                if (!addressLayout.stackSearch) IconButton(onClick = openAddress, enabled = renderedAddress.isNotEmpty() && addressActionCurrent(),
-                                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
-                                    Icon(EsvGlyphs.chevron, contentDescription = openLabel,
-                                        tint = if (renderedAddress.isNotEmpty() && addressActionCurrent()) v.colors.accent else v.colors.muted)
+                                    }
                                 }
                             }
                         })
                 }
-                if (addressLayout.stackSearch) Column(verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                if (addressLayout.stackSearch) Column(verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+                    if (newTab && siteSearchMode) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { DiscoverySettingsButton() }
                     AddressField(Modifier.fillMaxWidth())
-                    EsvButton(stringResource(R.string.discovery_address_open), onClick = openAddress,
+                    EsvButton(stringResource(if (siteSearchMode) R.string.discovery_site_mode_address_button else R.string.discovery_address_open), onClick = openAddress,
                         enabled = renderedAddress.isNotEmpty() && addressActionCurrent(), modifier = Modifier.fillMaxWidth())
                 } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
                     AddressField(Modifier.weight(1f))
-                    if (!newTab) DiscoverySettingsButton()
+                    if (!newTab || siteSearchMode) DiscoverySettingsButton()
                 }
             }
             addressFeedback?.let { feedback ->
@@ -921,48 +1041,89 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                 }), style = v.captionTextStyle, color = v.colors.error)
             }
             // Wide results keep a page title (PPT 8/25); the phone new tab is headed by the brand.
-            if (!newTab && paneLayout.split) EsvText(stringResource(R.string.flow_discoveryscreen_0), style = v.sectionTextStyle)
+            if (!siteSearchMode && !newTab && paneLayout.split) EsvText(stringResource(R.string.flow_discoveryscreen_0), style = v.sectionTextStyle)
             BoxWithConstraints(Modifier.fillMaxWidth()) {
               val layout = discoveryResponsiveLayout(maxWidth.value, LocalDensity.current.fontScale, settings.columns, v.spacingSmall.value)
               val QueryField: @Composable (Modifier) -> Unit = { modifier ->
-                OutlinedTextField(draft.query, onValueChange = { editText(DiscoveryFilterTextField.QUERY, it) },
-                    singleLine = true, enabled = editable,
+                DiscoveryCompactInputField(draft.query, onValueChange = { editText(DiscoveryFilterTextField.QUERY, it) },
+                    enabled = editable,
                     modifier = modifier.semantics { contentDescription = queryDescription },
-                    textStyle = esvCompactBodyStyle(), shape = RoundedCornerShape(v.corner),
-                    colors = esvTextFieldColors(),
-                    leadingIcon = { DiscoveryGlyph(EsvGlyphs.search) },
+                    leadingIcon = { DiscoveryGlyph(EsvGlyphs.search, Modifier.size(18.dp)) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { search() }),
-
-                    trailingIcon = { if (draft.query.isNotEmpty()) InputClearButton(R.string.input_clear_discovery,
-                        enabled = editable && draft.query.isNotEmpty() && currentQueryClearInteractive(),
-                        onClear = { if (currentQueryClearInteractive()) {
-                            editClaim?.let { controller.clearFilterQuery(it, queryClearLifecycle) }
-                        } }) },
-                    placeholder = { Text(stringResource(R.string.flow_discoveryscreen_4), style = esvCompactBodyStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                    trailing = if (draft.query.isEmpty()) null else {
+                        {
+                            InputClearButton(R.string.input_clear_discovery,
+                                enabled = editable && draft.query.isNotEmpty() && currentQueryClearInteractive(),
+                                onClear = { if (currentQueryClearInteractive()) {
+                                    editClaim?.let { controller.clearFilterQuery(it, queryClearLifecycle) }
+                                } })
+                        }
+                    },
+                    placeholder = stringResource(if (siteSearchMode) R.string.discovery_site_mode_query_hint else R.string.flow_discoveryscreen_4))
               }
-              val searchLabel = stringResource(if (newTab) R.string.ui_search_videos else R.string.ui_search)
-              if (layout.stackSearch) Column(verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+              val searchLabel = stringResource(if (siteSearchMode) R.string.discovery_site_mode_search_button else if (newTab) R.string.ui_search_videos else R.string.ui_search)
+              val searchEnabled = if (siteSearchMode) editable && draft.query.isNotBlank() else canSearch
+              if (layout.stackSearch) Column(verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
                 QueryField(Modifier.fillMaxWidth())
-                EsvCompactPrimaryButton(searchLabel, onClick = { search() }, enabled = canSearch, modifier = Modifier.fillMaxWidth())
-              } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                EsvCompactPrimaryButton(searchLabel, onClick = { search() }, enabled = searchEnabled, modifier = Modifier.fillMaxWidth())
+              } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
                 QueryField(Modifier.weight(1f))
-                EsvCompactPrimaryButton(searchLabel, onClick = { search() }, enabled = canSearch)
+                if (paneLayout.split) {
+                    EsvCompactPrimaryButton(searchLabel, onClick = { search() }, enabled = searchEnabled)
+                } else {
+                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                        val visual = if (searchEnabled) v.buttonNormal else v.buttonDisabled
+                        Button(
+                            onClick = { search() },
+                            enabled = searchEnabled,
+                            shape = RoundedCornerShape(v.buttonCorner),
+                            elevation = null,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = visual.background,
+                                contentColor = visual.foreground,
+                                disabledContainerColor = v.buttonDisabled.background,
+                                disabledContentColor = v.buttonDisabled.foreground,
+                            ),
+                            contentPadding = PaddingValues(horizontal = v.spacingCompact, vertical = 6.dp),
+                            modifier = Modifier.heightIn(min = 38.dp),
+                        ) {
+                            Text(
+                                text = searchLabel,
+                                style = esvCompactButtonStyle().copy(color = visual.foreground),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
               }
             }
-            if (newTab) DiscoveryCenteredText(stringResource(R.string.discovery_visual_tagline), v.captionTextStyle, v.colors.muted)
+            if (newTab && !siteSearchMode) DiscoveryCenteredText(stringResource(R.string.discovery_visual_tagline), v.captionTextStyle, v.colors.muted)
             // Phone/narrow results: filter chips open the existing options sheet; wide windows show the sidebar.
-            if (!newTab && !paneLayout.split) DiscoveryFilterChipRow(
+            if (!siteSearchMode && !newTab && !paneLayout.split) DiscoveryFilterChipRow(
                 // Short chip text: "All sources" or the selected source labels; full detail stays in the options panel.
                 if (!appliedReadable || state.profile.filters.sourceNamespaces.isEmpty()) stringResource(R.string.discovery_visual_source_all)
                 else state.profile.filters.sourceNamespaces.sorted().joinToString(", ") { namespace ->
                     choices.firstOrNull { it.namespace.equals(namespace, ignoreCase = true) }?.label ?: namespace
-                }, policyText(settings.repeatPolicy), onOpen = { options = true }, trailing = { statusToggle() })
+                }, policyText(settings.repeatPolicy), onOpen = { options = true }, trailing = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (canClearMode1Results) clearResultsButton()
+                        statusToggle()
+                    }
+                })
             // Input-bound draft errors stay with the inputs; every other notice lives in the results status area.
-            validation.error?.let { EsvText(it, style = v.captionTextStyle, color = v.colors.error) }
+            if (!siteSearchMode) validation.error?.let { EsvText(it, style = v.captionTextStyle, color = v.colors.error) }
             // Technical source/round status stays available on demand instead of crowding the page.
             // Phones show the toggle at the end of the chip row; wide windows (no chips) give it its own row.
-            if (!newTab && paneLayout.split) statusToggle()
+            if (!siteSearchMode) {
+                if (!newTab && paneLayout.split) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                        if (!newTab && paneLayout.split) statusToggle()
+                        if (canClearMode1Results) clearResultsButton()
+                    }
+                }
+            }
             }
             }
             if (headerMode == DiscoveryHeaderMode.COLLAPSED) DiscoveryCollapsedHeader(state.profile.query) {
@@ -972,6 +1133,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
 
             }
             // Outside headerScroll so the candidate switcher is never clipped by headerCap.
+            if (!siteSearchMode) {
             if (state.pendingCandidates.isNotEmpty()) EsvSegmentedTabs(
                 labels = listOf(
                     stringResource(R.string.discovery_copy_7, state.results.size),
@@ -980,16 +1142,39 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                 selectedIndex = if (bodyState == DiscoveryBodyState.PENDING_CANDIDATES) 1 else 0,
                 onSelect = { showPending = (it == 1) },
             )
+            }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val columns = discoveryGridColumns(maxWidth.value, LocalDensity.current.fontScale, settings.columns, v.spacingSmall.value, wide = paneLayout.split)
                 Column(Modifier.fillMaxSize()) {
-                if (bodyState == DiscoveryBodyState.PENDING_CANDIDATES) {
+                if (siteSearchMode) {
+                    val mode2Interactive = active && !optionsIsModal && localControlConfirm == null &&
+                        safeDisableConfirm == null && rightsDetails == null && blacklistConfirm == null
+                    DiscoverySiteModePanel(
+                        state = mode2State,
+                        columns = columns,
+                        enabled = mode2Interactive,
+                        onToggleFriendLinks = controller.mode2SiteController::setCrawlFriendLinks,
+                        onSelectContentFilter = controller.mode2SiteController::setContentFilter,
+                        onStopScan = controller.mode2SiteController::stop,
+                        onClearResults = controller.mode2SiteController::clearResults,
+                        onOpenItem = { item ->
+                            if (mode2Interactive && !controller.blacklistStore.isBlockedUrl(item.pageUrl)) {
+                                onLink(item.pageUrl)
+                            }
+                        },
+                        onLongClickItem = { item ->
+                            requestBlacklistConfirm(item.host, item.title)
+                        },
+                        thumbnailFor = controller.mode2SiteController::thumbnailFor,
+                    )
+                } else if (bodyState == DiscoveryBodyState.PENDING_CANDIDATES) {
                     // Candidate cards own their scrolling; the status area sits directly above them.
                     statusArea(columns)
                     CompositionLocalProvider(LocalPendingCandidateFooter provides evaluationControls) {
                         PendingCandidateCards(state.pendingCandidates, columns, admission = state.pendingAdmission,
                             onEvaluate = onEvaluateCandidate?.let { action -> { candidate -> action(state.controlTarget, candidate, cardNavigationLifecycle) } }, onVerify = { candidate ->
-                            controller.verifyCandidate(state.controlTarget, candidate) }) { candidate ->
+                            controller.verifyCandidate(state.controlTarget, candidate) }, onLongClick = { candidate ->
+                            requestBlacklistConfirm(candidate.canonicalPageUrl, candidate.sourceReported?.title) }) { candidate ->
                             controller.candidateUrl(state.controlTarget, candidate)?.let(onLink)
                         }
                     }
@@ -1056,6 +1241,13 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                         }
                     }
                     EsvSecondaryButton(stringResource(R.string.flow_discoveryscreen_14), onClick = onBrowser)
+                    if (canClearMode1Results) {
+                        EsvSecondaryButton(
+                            stringResource(R.string.discovery_clear_results),
+                            onClick = clearMode1Results,
+                            enabled = canClearMode1Results,
+                        )
+                    }
                     webFallbackUrl?.let { fallbackUrl ->
                         EsvSecondaryButton(
                             stringResource(R.string.discovery_web_search_fallback),
@@ -1081,18 +1273,20 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                     items(state.results, key = { it.resultId }) { result ->
                         val openRequest = discoveryCardOpenRequest(state, result, cardNavigationLifecycle)
                         val openEnabled = active && openRequest != null && !controller.filterControlsBusy && !optionsIsModal &&
-                            localControlConfirm == null && safeDisableConfirm == null && rightsDetails == null
+                            localControlConfirm == null && safeDisableConfirm == null && rightsDetails == null && blacklistConfirm == null
                         val openCard: () -> Unit = {
                             if (currentQueryClearInteractive() && !controller.filterControlsBusy && openRequest != null)
                                 cardOpenRejected = !onOpen(openRequest)
                         }
                         val openLabel = stringResource(R.string.flow_discoveryscreen_16)
+                        val blacklistLabel = stringResource(R.string.discovery_blacklist_long_press_label)
                         Column(Modifier.fillMaxWidth().border(v.borderWidth, if (paneLayout.split) esvCardBorderColor() else v.colors.border.copy(alpha = 0.16f), RoundedCornerShape(v.cardCorner))
                             .background(v.colors.surface, RoundedCornerShape(v.cardCorner)),
                             verticalArrangement = Arrangement.spacedBy(if (paneLayout.split) v.spacingSmall else 0.dp)) {
                             // One primary action region; secondary actions remain outside its click semantics.
-                            Column(Modifier.fillMaxWidth().clickable(enabled = openEnabled, onClickLabel = openLabel,
-                                role = Role.Button, onClick = openCard), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                            Column(Modifier.fillMaxWidth().combinedClickable(enabled = openEnabled, onClickLabel = openLabel,
+                                onLongClickLabel = blacklistLabel, role = Role.Button, onClick = openCard,
+                                onLongClick = { requestBlacklistConfirmResult(result) }), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
                                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                                     .clip(RoundedCornerShape(topStart = v.cardCorner, topEnd = v.cardCorner))
                                     .background(v.backdrop, RoundedCornerShape(topStart = v.cardCorner, topEnd = v.cardCorner)),
@@ -1142,6 +1336,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             }
             Column(Modifier.fillMaxWidth().heightIn(max = paneLayout.footerMaxHeightDp.dp).verticalScroll(pagerScroll)) {
 
+            if (!siteSearchMode) {
             // Without a grid (no results yet) the pager stays in the footer; otherwise it ends the grid.
             if (showPager && bodyState != DiscoveryBodyState.CONTENT && bodyState != DiscoveryBodyState.PENDING_CANDIDATES) pagerContent()
             if (state.nextPagePending) {
@@ -1158,12 +1353,13 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                     )
                 }
             }
+            }
 
             }
         }
         if (options && paneLayout.split) optionsPanel(Modifier.width(paneLayout.sideWidthDp.dp).fillMaxHeight(), DiscoveryFilterPanelPresentation.INLINE)
         // Narrow windows collapse the sidebar; their filter chips open the options sheet instead.
-        else if (paneLayout.split && !newTab) filterSidebar(Modifier.width(paneLayout.sideWidthDp.dp).fillMaxHeight())
+        else if (paneLayout.split && !newTab && !siteSearchMode) filterSidebar(Modifier.width(paneLayout.sideWidthDp.dp).fillMaxHeight())
         }
     }
     if (options && !paneLayout.split) EsvDialog(
@@ -1229,9 +1425,37 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             EsvSecondaryButton(stringResource(R.string.discovery_copy_73), onClick = { localControlActions.cancel(prompt) }, modifier = Modifier.fillMaxWidth())
         }
     } }
+    blacklistConfirm?.let { target -> EsvDialog(onDismissRequest = { blacklistConfirm = null }) {
+        Column(
+            Modifier.background(v.colors.elevated, RoundedCornerShape(v.sheetCorner))
+                .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.sheetCorner))
+                .padding(v.spacingLarge),
+            verticalArrangement = Arrangement.spacedBy(v.spacingMedium),
+        ) {
+            EsvText(stringResource(R.string.discovery_blacklist_confirm_title), style = v.titleTextStyle)
+            target.title?.takeIf { it.isNotBlank() }?.let { itemTitle ->
+                EsvText(itemTitle, style = esvCompactBodyStyle().copy(fontWeight = FontWeight.Medium), maxLines = 2)
+            }
+            EsvText(stringResource(R.string.discovery_blacklist_confirm_message, target.domain), style = esvCompactBodyStyle())
+            EsvDestructiveButton(
+                stringResource(R.string.discovery_blacklist_confirm_action),
+                onClick = {
+                    controller.addBlacklistedDomain(target.domain)
+                    blacklistConfirm = null
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            EsvSecondaryButton(
+                stringResource(R.string.discovery_blacklist_cancel),
+                onClick = { blacklistConfirm = null },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    } }
 
     }
 }
+private data class BlacklistConfirmTarget(val domain: String, val title: String?)
 @Composable
 private fun DurationFilterField(
     label: String,
@@ -1308,4 +1532,59 @@ private fun statusText(status: DiscoveryStatus?, failed: Boolean, ready: Boolean
     }
     return stringResource(R.string.discovery_copy_92, title, status?.availableCount ?: 0, status?.requestsThisRound ?: 0) +
         stringResource(R.string.discovery_copy_95, if (status?.powerPolicyUpdatePending == true) stringResource(R.string.discovery_copy_93) else status?.powerPolicy?.maxRequestsPerRound?.toString() ?: stringResource(R.string.discovery_copy_94))
+}
+
+@Composable
+private fun DiscoveryCompactInputField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    leadingIcon: @Composable (() -> Unit)? = null,
+    placeholder: String = "",
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    trailing: @Composable (() -> Unit)? = null,
+) {
+    val v = LocalEsvVisuals.current
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(v.corner)
+    val borderColor = when {
+        !enabled -> v.colors.border.copy(alpha = 0.20f)
+        focused -> v.colors.accent
+        else -> v.colors.border.copy(alpha = 0.28f)
+    }
+    Row(
+        modifier = modifier
+            .heightIn(min = 38.dp)
+            .background(if (enabled) v.colors.surface else v.colors.elevated, shape)
+            .border(v.borderWidth, borderColor, shape)
+            .padding(start = v.spacingSmall, end = if (trailing != null) 2.dp else v.spacingSmall, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+    ) {
+        if (leadingIcon != null) leadingIcon()
+        Box(Modifier.weight(1f).padding(vertical = 4.dp), contentAlignment = Alignment.CenterStart) {
+            if (value.isEmpty() && placeholder.isNotEmpty()) {
+                Text(
+                    text = placeholder,
+                    style = esvCompactBodyStyle().copy(color = v.colors.muted),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                enabled = enabled,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus },
+                textStyle = esvCompactBodyStyle().copy(color = if (enabled) v.colors.text else v.colors.muted),
+                cursorBrush = SolidColor(v.colors.accent),
+                keyboardOptions = keyboardOptions,
+                keyboardActions = keyboardActions,
+            )
+        }
+        if (trailing != null) trailing()
+    }
 }

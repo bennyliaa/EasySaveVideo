@@ -39,11 +39,16 @@ class PendingCandidateWiringTest {
         assertTrue(cards.contains("items(candidates, key = { \"pending-\${it.candidateId}\" })"))
         assertTrue(cards.contains("stringResource(pendingVerificationActionLabel(candidate.verificationActive, candidate.verification != null))"))
         assertTrue(cards.contains("onClick = { onVerify(candidate) }, enabled = !candidate.verificationActive && candidate.verification == null"))
-        assertTrue(cards.contains("EsvButton(stringResource(R.string.discovery_pending_open), onClick = { onOpen(candidate) }, modifier = Modifier.fillMaxWidth())"))
+        assertFalse(cards.contains("EsvButton(stringResource(R.string.discovery_pending_open)"))
+        assertTrue(cards.contains(".combinedClickable("))
+        assertTrue(cards.contains("onClick = { onOpen(candidate) },"))
+        assertTrue(cards.contains("onLongClick = onLongClick?.let { handler -> { handler(candidate) } },"))
+        assertTrue(cards.contains("onClickLabel = stringResource(R.string.discovery_pending_open),"))
+        assertTrue(cards.contains("role = Role.Button,"))
         assertEquals(1, Regex(Regex.escape("onVerify(candidate)")).findAll(cards).count())
         assertEquals(1, Regex(Regex.escape("onOpen(candidate)")).findAll(cards).count())
         val screen = compact(source("DiscoveryScreen"))
-        assertTrue(screen.contains("PendingCandidateCards(state.pendingCandidates, columns, admission = state.pendingAdmission, onEvaluate = onEvaluateCandidate?.let { action -> { candidate -> action(state.controlTarget, candidate, cardNavigationLifecycle) } }, onVerify = { candidate -> controller.verifyCandidate(state.controlTarget, candidate) }) { candidate -> controller.candidateUrl(state.controlTarget, candidate)?.let(onLink) }"))
+        assertTrue(screen.contains("PendingCandidateCards(state.pendingCandidates, columns, admission = state.pendingAdmission, onEvaluate = onEvaluateCandidate?.let { action -> { candidate -> action(state.controlTarget, candidate, cardNavigationLifecycle) } }, onVerify = { candidate -> controller.verifyCandidate(state.controlTarget, candidate) }, onLongClick = { candidate -> requestBlacklistConfirm(candidate.canonicalPageUrl, candidate.sourceReported?.title) }) { candidate -> controller.candidateUrl(state.controlTarget, candidate)?.let(onLink) }"))
     }
 
     @Test fun mainSummaryLocalizesAllThreeArgumentsAndKeepsCurrentNoticeAndAddressGates() {

@@ -18,7 +18,12 @@
         android:usesCleartextTraffic="true">
         <provider android:name=".library.share.LibraryShareProvider" android:authorities="${applicationId}.library.share" android:exported="false" android:grantUriPermissions="true" />
         <service android:name=".recording.RecordingForegroundService" android:exported="false" android:foregroundServiceType="mediaProjection" />
-        <activity android:name=".MainActivity" android:exported="true" android:label="@string/ui_app_name" android:windowSoftInputMode="adjustResize">
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="true"
+            android:label="@string/ui_app_name"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

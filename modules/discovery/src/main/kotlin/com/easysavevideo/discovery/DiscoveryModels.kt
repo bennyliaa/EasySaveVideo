@@ -68,6 +68,7 @@ data class RawVideoResult(
     val rights: ResultRights = ResultRights(),
     val validationLevel: ValidationLevel = ValidationLevel.UNVERIFIED,
     val validationConfidence: Int = 0,
+    val resolvedPageUrl: String? = null,
 ) { override fun toString(): String = "RawVideoResult([redacted])" }
 
 data class VideoSearchResult(
@@ -106,6 +107,27 @@ data class SourceReportedCandidateMetadata(
 ) { override fun toString(): String = "SourceReportedCandidateMetadata([redacted])" }
 
 data class CandidateUrl(val pageUrl: String, val sourceReported: SourceReportedCandidateMetadata? = null) { override fun toString(): String = "CandidateUrl([redacted])" }
+
+/** Non-sensitive technical reason why a candidate remains in or returned to the pending queue. */
+enum class PendingCandidateReason {
+    UNVERIFIED_BUDGET_EXHAUSTED,
+    NO_STATIC_EVIDENCE,
+    ROOT_REDIRECT_COLLAPSE,
+    KEYWORD_DRIFT_ZERO_HIT,
+    VERIFICATION_FAILED,
+}
+
+/** Safe, non-identifying relevance and video-likelihood cues derived from local metadata. */
+data class PendingCandidateCue(
+    val keywordMatched: Boolean = false,
+    val hasDurationHint: Boolean = false,
+    val hasThumbnailHint: Boolean = false,
+    val hasVideoUrlHint: Boolean = false,
+    val relevanceScore: Int = 0,
+) {
+    override fun toString(): String =
+        "PendingCandidateCue(keyword=$keywordMatched,duration=$hasDurationHint,thumb=$hasThumbnailHint,url=$hasVideoUrlHint)"
+}
 
 enum class ProviderProgressScope { DURABLE, SESSION }
 

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_challenge_third_party_cookie_hint">Human verification on this page may require third-party cookies.</string>
+    <string name="browser_challenge_enable_and_reload">Enable third-party cookies and reload</string>
+    <string name="browser_challenge_dismiss">Dismiss</string>
+</resources>

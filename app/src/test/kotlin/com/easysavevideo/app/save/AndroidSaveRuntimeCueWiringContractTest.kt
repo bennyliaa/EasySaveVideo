@@ -15,7 +15,7 @@ class AndroidSaveRuntimeCueWiringContractTest {
         val inspect = runtime.substringAfter("fun inspectFromUserClick(browser: SystemBrowserHost)")
             .substringBefore("fun dismissSelection()")
         val cueCall = "val cues = browser.observedMediaCues(captured.context, captured.epoch, captured.documentRevision)"
-        val detectorCall = "detector.inspectFromUserClick(view, captured.context, captured.epoch, pageUrl, ::isCurrent, cues)"
+        val detectorCall = "detector.inspectFromUserClick(source, captured.context, captured.epoch, pageUrl, ::isCurrent, cues)"
         val cueIdx = inspect.indexOf(cueCall)
         val detectorIdx = inspect.indexOf(detectorCall)
         assertTrue("Missing observedMediaCues call", cueIdx >= 0)

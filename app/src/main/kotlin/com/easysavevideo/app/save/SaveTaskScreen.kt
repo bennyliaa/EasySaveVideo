@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.horizontalScroll
@@ -36,9 +37,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.DialogProperties
 import com.easysavevideo.app.ui.responsivePaneLayout
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.Color
 import com.easysavevideo.app.ui.EsvAppDialog
+import com.easysavevideo.app.ui.shell.EsvDialog
 import com.easysavevideo.app.ui.LocalPrivateInputAdmission
 import com.easysavevideo.app.ui.LocalPrivatePresentation
 import com.easysavevideo.app.ui.CapturedPrivateActions
@@ -81,6 +84,9 @@ fun SaveTaskScreen(
     var showLimits by rememberSaveable { mutableStateOf(false) }
     var historyOpen by rememberSaveable { mutableStateOf(false) }
     var selectedTaskId by rememberSaveable { mutableStateOf<String?>(null) }
+    var multiSelectMode by rememberSaveable { mutableStateOf(false) }
+    var checkedTaskIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var pendingDeleteTaskIds by remember { mutableStateOf<List<String>>(emptyList()) }
     // Until the user picks a tab, open the in-progress tab whenever any task is still active.
     var tabChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val showActive = tabChoice ?: runtime.records.any { taskIsActive(it.task.state) }
@@ -88,13 +94,36 @@ fun SaveTaskScreen(
     val headerScroll = rememberScrollState()
     val detailScroll = remember(selectedTaskId) { androidx.compose.foundation.ScrollState(0) }
     val detail = selectedTaskDetail(runtime.records, selectedTaskId)
+    LaunchedEffect(runtime.ready) {
+        if (runtime.ready) runtime.refreshLibraryDisposition()
+    }
+    LaunchedEffect(runtime.records) {
+        val present = runtime.records.mapTo(HashSet()) { it.task.taskId }
+        val filtered = checkedTaskIds.filterTo(LinkedHashSet()) { it in present }
+        if (filtered.size != checkedTaskIds.size) checkedTaskIds = filtered
+        if (present.isEmpty() && multiSelectMode) multiSelectMode = false
+        if (selectedTaskId != null && selectedTaskId !in present) selectedTaskId = null
+    }
     CompositionLocalProvider(LocalPrivateInputAdmission provides taskAdmission) {
     BackHandler(onBack = { actions.run(onBack) })
     val header: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-            // PPT 12: title + settings entry on one row; secondary quick links move below the task list on phones.
+            // PPT 12: title + multi-select + settings entry on one row; utilities live at the top of the list.
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 EsvText(stringResource(R.string.flow_savetaskscreen_0), style = v.titleTextStyle, modifier = Modifier.weight(1f))
+                if (runtime.records.isNotEmpty() && selectedTaskId == null) {
+                    TextButton(
+                        onClick = { actions.run { multiSelectMode = !multiSelectMode; checkedTaskIds = emptySet() } },
+                        modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 36.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            stringResource(if (multiSelectMode) R.string.task_v3_select_done else R.string.task_v3_select_mode),
+                            style = esvChipStyle(),
+                            maxLines = 1,
+                        )
+                    }
+                }
                 com.easysavevideo.app.ui.DiscoverySettingsButton()
             }
             if (runtime.draining) EsvText(if (runtime.networkDraining) stringResource(R.string.final_copy_46)
@@ -139,41 +168,45 @@ fun SaveTaskScreen(
         }
     }
     val taskUtilities: @Composable () -> Unit = {
-        val actionPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-        Column(verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
-                verticalArrangement = Arrangement.spacedBy(0.dp),
-            ) {
-                TextButton(onClick = { actions.run(onBack) }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = actionPadding) {
-                    Icon(com.easysavevideo.app.ui.EsvGlyphs.chevronStart, contentDescription = null, Modifier.size(18.dp))
-                    Text(stringResource(R.string.flow_savetaskscreen_1), style = esvChipStyle(), maxLines = 1)
+        val actionPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+        val utilityChipStyle = esvChipStyle().copy(lineHeight = 13.sp)
+        val utilityCaptionStyle = v.captionTextStyle.copy(lineHeight = 14.sp)
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
+                    TextButton(onClick = { actions.run(onBack) }, modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 24.dp).height(26.dp), contentPadding = actionPadding) {
+                        Icon(com.easysavevideo.app.ui.EsvGlyphs.chevronStart, contentDescription = null, Modifier.size(14.dp))
+                        Text(stringResource(R.string.flow_savetaskscreen_1), style = utilityChipStyle, maxLines = 1)
+                    }
+                    onLibrary?.let { open -> TextButton(onClick = { actions.run(open) }, modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 24.dp).height(26.dp), contentPadding = actionPadding) {
+                        Icon(com.easysavevideo.app.ui.EsvGlyphs.library, contentDescription = null, Modifier.size(14.dp))
+                        Text(stringResource(R.string.flow_savetaskscreen_2), modifier = Modifier.padding(start = v.spacingExtraSmall), style = utilityChipStyle, maxLines = 1)
+                    } }
+                    onRecord?.let { open -> TextButton(onClick = { actions.run(open) }, modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 24.dp).height(26.dp), contentPadding = actionPadding) {
+                        Icon(com.easysavevideo.app.ui.EsvGlyphs.record, contentDescription = null, Modifier.size(14.dp))
+                        Text(stringResource(R.string.flow_savetaskscreen_3), modifier = Modifier.padding(start = v.spacingExtraSmall), style = utilityChipStyle, maxLines = 1)
+                    } }
+                    // The free/access note stays one tap away with the other limits.
+                    TextButton(onClick = { actions.run { showLimits = !showLimits } }, modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 24.dp).height(26.dp), contentPadding = actionPadding) {
+                        Text(stringResource(if (showLimits) R.string.flow_limits_hide else R.string.flow_limits_show), style = utilityChipStyle, maxLines = 1)
+                    }
+                    // The copy history is folded by default so the task list starts near the top; a pending notice keeps it open.
+                    if (runtime.destinations != null) TextButton(onClick = { actions.run { historyOpen = !historyOpen } }, modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 24.dp).height(26.dp), contentPadding = actionPadding) {
+                        Text(stringResource(R.string.ordinary_destination_history_title), style = utilityChipStyle, maxLines = 1)
+                    }
                 }
-                onLibrary?.let { open -> TextButton(onClick = { actions.run(open) }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = actionPadding) {
-                    Icon(com.easysavevideo.app.ui.EsvGlyphs.library, contentDescription = null, Modifier.size(18.dp))
-                    Text(stringResource(R.string.flow_savetaskscreen_2), modifier = Modifier.padding(start = v.spacingExtraSmall), style = esvChipStyle(), maxLines = 1)
-                } }
-                onRecord?.let { open -> TextButton(onClick = { actions.run(open) }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = actionPadding) {
-                    Icon(com.easysavevideo.app.ui.EsvGlyphs.record, contentDescription = null, Modifier.size(18.dp))
-                    Text(stringResource(R.string.flow_savetaskscreen_3), modifier = Modifier.padding(start = v.spacingExtraSmall), style = esvChipStyle(), maxLines = 1)
-                } }
-                // The free/access note stays one tap away with the other limits.
-                TextButton(onClick = { actions.run { showLimits = !showLimits } }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = actionPadding) {
-                    Text(stringResource(if (showLimits) R.string.flow_limits_hide else R.string.flow_limits_show), style = esvChipStyle(), maxLines = 1)
+                if (showLimits) {
+                    EsvText(stringResource(R.string.flow_savetaskscreen_4), style = utilityCaptionStyle, color = v.colors.muted)
+                    EsvText(stringResource(R.string.flow_savetaskscreen_5), style = utilityCaptionStyle, color = v.colors.muted)
+                    EsvText(stringResource(R.string.flow_savetaskscreen_6), style = utilityCaptionStyle, color = v.colors.muted)
+                    EsvText(stringResource(R.string.flow_savetaskscreen_7), style = utilityCaptionStyle, color = v.colors.muted)
+                    EsvText(stringResource(R.string.flow_savetaskscreen_8), style = utilityCaptionStyle, color = v.colors.muted)
+                    EsvText(stringResource(R.string.flow_savetaskscreen_9), style = utilityCaptionStyle, color = v.colors.muted)
                 }
-                // The copy history is folded by default so the task list starts near the top; a pending notice keeps it open.
-                if (runtime.destinations != null) TextButton(onClick = { actions.run { historyOpen = !historyOpen } }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = actionPadding) {
-                    Text(stringResource(R.string.ordinary_destination_history_title), style = esvChipStyle(), maxLines = 1)
-                }
-            }
-            if (showLimits) {
-                EsvText(stringResource(R.string.flow_savetaskscreen_4), style = v.captionTextStyle, color = v.colors.muted)
-                EsvText(stringResource(R.string.flow_savetaskscreen_5), style = v.captionTextStyle, color = v.colors.muted)
-                EsvText(stringResource(R.string.flow_savetaskscreen_6), style = v.captionTextStyle, color = v.colors.muted)
-                EsvText(stringResource(R.string.flow_savetaskscreen_7), style = v.captionTextStyle, color = v.colors.muted)
-                EsvText(stringResource(R.string.flow_savetaskscreen_8), style = v.captionTextStyle, color = v.colors.muted)
-                EsvText(stringResource(R.string.flow_savetaskscreen_9), style = v.captionTextStyle, color = v.colors.muted)
             }
         }
     }
@@ -184,6 +217,7 @@ fun SaveTaskScreen(
           // Phones open one task's details in place of the list (PPT 13); wide windows show both (PPT 14).
           val phoneDetail = !layout.split && detail != null
           BackHandler(enabled = phoneDetail) { actions.run { selectedTaskId = null } }
+          BackHandler(enabled = multiSelectMode && !phoneDetail) { actions.run { multiSelectMode = false; checkedTaskIds = emptySet() } }
           if (!phoneDetail) Column(Modifier.fillMaxWidth().heightIn(max = layout.headerMaxHeightDp.dp).verticalScroll(headerScroll)) {
             header()
             if (layout.split) taskUtilities()
@@ -211,6 +245,16 @@ fun SaveTaskScreen(
               }
               SaveTaskDetail(detail!!, runtime, browser, onRecord, onPreview, onBrowser, canOpenBrowserForAuthentication)
             } else LazyColumn(listModifier, state = listState, verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+              if (!layout.split) item(key = "esv:task-utilities") {
+                Column(
+                  Modifier.fillMaxWidth()
+                    .background(v.colors.elevated, RoundedCornerShape(v.cardCorner))
+                    .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
+                    .padding(horizontal = v.spacingSmall, vertical = 2.dp),
+                ) {
+                  taskUtilities()
+                }
+              }
               // PPT 12 tabs: in progress versus finished; counts come from the repository records.
               item(key = "esv:task-tabs") {
                 Box(Modifier.fillMaxWidth()) {
@@ -228,6 +272,66 @@ fun SaveTaskScreen(
                   ) {
                     TaskSegmentTab(stringResource(R.string.task_v3_tab_active, activeCount), showActive, onClick = { actions.run { tabChoice = true } }, Modifier.weight(1f))
                     TaskSegmentTab(stringResource(R.string.task_v3_tab_done, runtime.records.size - activeCount), !showActive, onClick = { actions.run { tabChoice = false } }, Modifier.weight(1f))
+                  }
+                }
+              }
+              if (multiSelectMode && shown.isNotEmpty()) item(key = "esv:task-multi-bar") {
+                val visibleIds = shown.map { it.task.taskId }
+                val selectedVisible = visibleIds.count { it in checkedTaskIds }
+                val allSelected = selectedVisible == visibleIds.size
+                Row(
+                  Modifier.fillMaxWidth()
+                    .background(v.colors.elevated, RoundedCornerShape(v.cardCorner))
+                    .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
+                    .padding(horizontal = v.spacingSmall, vertical = 2.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+                ) {
+                  EsvText(
+                    stringResource(R.string.task_v3_selected_count, selectedVisible),
+                    style = esvChipStyle(),
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                  )
+                  TextButton(
+                    onClick = {
+                      actions.run {
+                        checkedTaskIds = if (allSelected) checkedTaskIds - visibleIds.toSet() else checkedTaskIds + visibleIds
+                      }
+                    },
+                    modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                  ) {
+                    Text(
+                      stringResource(if (allSelected) R.string.task_v3_select_none else R.string.task_v3_select_all),
+                      style = esvChipStyle(),
+                      maxLines = 1,
+                    )
+                  }
+                  TextButton(
+                    onClick = {
+                      actions.run {
+                        val ids = visibleIds.filter { it in checkedTaskIds }
+                        if (ids.isNotEmpty()) pendingDeleteTaskIds = ids
+                      }
+                    },
+                    enabled = selectedVisible > 0,
+                    modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                  ) {
+                    Text(
+                      stringResource(R.string.task_v3_delete),
+                      style = esvChipStyle(),
+                      color = if (selectedVisible > 0) v.colors.error else v.colors.muted,
+                      maxLines = 1,
+                    )
+                  }
+                  TextButton(
+                    onClick = { actions.run { multiSelectMode = false; checkedTaskIds = emptySet() } },
+                    modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                  ) {
+                    Text(stringResource(R.string.task_v3_select_done), style = esvChipStyle(), maxLines = 1)
                   }
                 }
               }
@@ -274,18 +378,24 @@ fun SaveTaskScreen(
                 }
               }
               items(shown, key = { it.task.taskId }) { record ->
-                TaskListCard(record, selected = record.task.taskId == selectedTaskId,
-                  onSelect = { actions.run { selectedTaskId = record.task.taskId } })
-              }
-              if (!layout.split) item(key = "esv:task-utilities") {
-                Column(
-                  Modifier.fillMaxWidth()
-                    .background(v.colors.elevated, RoundedCornerShape(v.cardCorner))
-                    .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
-                    .padding(horizontal = v.spacingSmall, vertical = v.spacingExtraSmall),
-                ) {
-                  taskUtilities()
-                }
+                TaskListCard(
+                  record = record,
+                  selected = record.task.taskId == selectedTaskId,
+                  onSelect = {
+                    actions.run {
+                      if (multiSelectMode) {
+                        val id = record.task.taskId
+                        checkedTaskIds = if (id in checkedTaskIds) checkedTaskIds - id else checkedTaskIds + id
+                      } else {
+                        selectedTaskId = record.task.taskId
+                      }
+                    }
+                  },
+                  fileName = runtime.taskDisplayNames[record.task.taskId],
+                  multiSelect = multiSelectMode,
+                  checked = record.task.taskId in checkedTaskIds,
+                  onLongSelect = { actions.run { pendingDeleteTaskIds = listOf(record.task.taskId) } },
+                )
               }
             }
             if (layout.split) Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(detailScroll), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
@@ -295,6 +405,45 @@ fun SaveTaskScreen(
               if (selectedTaskId != null) EsvButton(stringResource(R.string.task_detail_clear), onClick = { actions.run { selectedTaskId = null } })
             }
           }
+        }
+      }
+    }
+    if (pendingDeleteTaskIds.isNotEmpty()) {
+      EsvDialog(onDismissRequest = { actions.run { pendingDeleteTaskIds = emptyList() } }) {
+        Column(
+          Modifier.widthIn(max = 520.dp).fillMaxWidth()
+            .clip(RoundedCornerShape(v.sheetCorner))
+            .background(v.colors.elevated, RoundedCornerShape(v.sheetCorner))
+            .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.sheetCorner))
+            .padding(v.spacingLarge),
+          verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
+        ) {
+          val deleteCount = pendingDeleteTaskIds.size
+          EsvText(
+            if (deleteCount == 1) stringResource(R.string.task_v3_delete_single_title)
+            else stringResource(R.string.task_v3_delete_batch_title, deleteCount),
+            style = v.titleTextStyle,
+          )
+          EsvText(stringResource(R.string.task_v3_delete_body), style = v.captionTextStyle, color = v.colors.muted)
+          EsvDestructiveButton(
+            stringResource(R.string.task_v3_delete_confirm),
+            onClick = {
+              actions.run {
+                val ids = pendingDeleteTaskIds
+                pendingDeleteTaskIds = emptyList()
+                multiSelectMode = false
+                checkedTaskIds = emptySet()
+                if (selectedTaskId in ids) selectedTaskId = null
+                runtime.deleteTasks(ids)
+              }
+            },
+            modifier = Modifier.fillMaxWidth(),
+          )
+          EsvSecondaryButton(
+            stringResource(R.string.task_v3_delete_cancel),
+            onClick = { actions.run { pendingDeleteTaskIds = emptyList() } },
+            modifier = Modifier.fillMaxWidth(),
+          )
         }
       }
     }
@@ -323,7 +472,11 @@ private fun SaveTaskDetail(record: SaveRecord, runtime: AndroidSaveRuntime, brow
             horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
             TaskVisualThumbnail(record.request.method, failed, Modifier.size(width = 76.dp, height = 54.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
-                EsvText("${stringResource(taskMethodTextResource(record.request.method))} · ${stringResource(taskStateTextResource(record))}", style = esvSubheadingStyle())
+                val fileName = runtime.taskDisplayNames[record.task.taskId]
+                if (fileName != null) EsvText(fileName, style = esvSubheadingStyle(), maxLines = 2)
+                EsvText("${stringResource(taskMethodTextResource(record.request.method))} · ${stringResource(taskStateTextResource(record))}",
+                    style = if (fileName != null) v.captionTextStyle else esvSubheadingStyle(),
+                    color = if (fileName != null) v.colors.muted else v.colors.text)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
                     EsvText(stringResource(R.string.flow_task_id, record.task.taskId.take(8)), style = v.captionTextStyle, color = v.colors.muted)
                     Box(Modifier.background(v.colors.elevated, RoundedCornerShape(v.corner))

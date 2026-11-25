@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_pending_cues_scope_summary">通用视频网页检索 · 端侧本地安全核验 · 未核验网页仍可打开内置浏览器播放并嗅探保存媒体</string>
+    <string name="discovery_pending_reason_budget_exhausted">待检查：已达到本页自动核验数量上限</string>
+    <string name="discovery_pending_reason_no_static_evidence">静态网页未检测到视频，可打开内置浏览器播放并嗅探媒体</string>
+    <string name="discovery_pending_reason_root_redirect_collapse">已退回待验证：页面重定向回站点首页或登录入口页</string>
+    <string name="discovery_pending_reason_keyword_drift">已退回待验证：核验结果与搜索关键词不匹配</string>
+    <string name="discovery_pending_reason_verification_failed">本地页面核验暂未成功，可打开内置浏览器进一步查看</string>
+    <string name="discovery_pending_cues_header">未核验参考线索：</string>
+    <string name="discovery_pending_cue_keyword_matched">匹配关键词</string>
+    <string name="discovery_pending_cue_video_url">视频网页路径</string>
+    <string name="discovery_pending_cue_duration">含参考时长</string>
+    <string name="discovery_pending_cue_duration_ms">参考时长 %1$d:%2$02d</string>
+    <string name="discovery_pending_cue_duration_hms">参考时长 %1$d:%2$02d:%3$02d</string>
+    <string name="discovery_pending_cue_thumbnail">含预览封面</string>
+</resources>

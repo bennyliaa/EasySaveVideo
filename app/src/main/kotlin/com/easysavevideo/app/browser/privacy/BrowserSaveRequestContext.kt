@@ -8,6 +8,8 @@ internal class BrowserSaveRequestContext internal constructor(
     val cookie: String?,
     val userAgent: String,
     val resumeAuthority: BrowserSaveResumeAuthority? = null,
+    val referer: String? = null,
+    val origin: String? = null,
 ) {
     override fun toString() = "BrowserSaveRequestContext([redacted])"
 }
@@ -136,6 +138,6 @@ internal interface PrivateBrowserIntegration {
     /** A never-submitted permission attempt may be parked; live recording ownership is independent. */
     fun protectForLifecycle(reason: PrivateBrowserLifecycleTransition): Boolean = protectForPresentationTransition()
     /** Exact visible View and current capture/audio ownership have been checked by the composition. */
-    fun allowVisibleAudio(view: android.webkit.WebView): Boolean
+    fun allowVisibleAudio(view: android.view.View): Boolean
 }
 

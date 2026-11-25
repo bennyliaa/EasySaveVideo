@@ -1,0 +1,32 @@
+{
+  "manifest_version": 2,
+  "name": "ESV Gecko Bridge",
+  "version": "1.0.0",
+  "incognito": "spanning",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "esv-gecko-bridge@easysavevideo.local"
+    }
+  },
+  "permissions": [
+    "geckoViewAddons",
+    "nativeMessaging",
+    "nativeMessagingFromContent",
+    "webRequest",
+    "webRequestBlocking",
+    "cookies",
+    "tabs",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ]
+}

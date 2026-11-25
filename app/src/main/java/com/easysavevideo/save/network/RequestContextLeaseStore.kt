@@ -20,8 +20,13 @@ fun interface RequestContextLiveAuthority {
 
 /** Short-lived, memory-only headers for the single resource the user selected. Never a CookieManager. */
 class RequestContextLeaseStore(private val clock: EpochClock = EpochClock(System::currentTimeMillis)) {
-    private class Lease(val resource: String, val expires: Long, var headers: Map<String, String>,
-                        val authority: RequestContextAuthority?) {
+    private class Lease(
+        val resource: String,
+        val expires: Long,
+        var headers: Map<String, String>,
+        var navigationHeaders: Map<String, String>,
+        val authority: RequestContextAuthority?,
+    ) {
         var issued = false
         override fun toString() = "RequestContextLease([redacted])"
     }
@@ -30,20 +35,46 @@ class RequestContextLeaseStore(private val clock: EpochClock = EpochClock(System
     /** Caller must register the real private work owner before issuing a private request context. */
     fun put(url: SourceUrl, cookie: String? = null, userAgent: String? = null,
             ttlMillis: Long = 60_000, authorization: String? = null,
-            liveAuthority: RequestContextLiveAuthority? = null): RequestContextRef {
+            liveAuthority: RequestContextLiveAuthority? = null,
+            referer: String? = null, origin: String? = null): RequestContextRef {
         if (ttlMillis !in 1..120_000) throw SaveFailure(SaveError.INVALID_REQUEST)
         val authority = liveAuthority?.let { RequestContextAuthority(it::isLive) }
         authority?.check() // Never call an external liveness reader under the registry lock.
         val headers = linkedMapOf<String, String>()
-        fun add(name: String, value: String?, max: Int) {
+        val navHeaders = linkedMapOf<String, String>()
+        fun add(targetMap: MutableMap<String, String>, name: String, value: String?, max: Int) {
             if (value == null) return
             if (value.isEmpty() || value.length > max || value.any { it < ' ' || it == '\u007f' })
                 throw SaveFailure(SaveError.INVALID_REQUEST)
-            headers[name] = value
+            targetMap[name] = value
         }
-        add("Cookie", cookie, 16_384)
-        add("Authorization", authorization, 8192)
-        add("User-Agent", userAgent, 2048)
+        fun validatePublicHttpsHeaderUrl(raw: String, requireOriginOnly: Boolean): String {
+            if (raw.isEmpty() || raw.length > 2048 || raw.any { it <= ' ' || it == '\u007f' || it == '\\' }) {
+                throw SaveFailure(SaveError.INVALID_REQUEST)
+            }
+            val parsed = try {
+                HttpsRequestPolicy.validate(URI(raw))
+            } catch (_: Exception) {
+                throw SaveFailure(SaveError.INVALID_REQUEST)
+            }
+            if (requireOriginOnly && (!parsed.rawPath.isNullOrEmpty() || parsed.rawQuery != null)) {
+                throw SaveFailure(SaveError.INVALID_REQUEST)
+            }
+            return raw
+        }
+        add(headers, "Cookie", cookie, 16_384)
+        add(headers, "Authorization", authorization, 8192)
+        add(headers, "User-Agent", userAgent, 2048)
+        if (referer != null) {
+            val safeReferer = validatePublicHttpsHeaderUrl(referer, requireOriginOnly = false)
+            add(headers, "Referer", safeReferer, 2048)
+            add(navHeaders, "Referer", safeReferer, 2048)
+        }
+        if (origin != null) {
+            val safeOrigin = validatePublicHttpsHeaderUrl(origin, requireOriginOnly = true)
+            add(headers, "Origin", safeOrigin, 2048)
+            add(navHeaders, "Origin", safeOrigin, 2048)
+        }
         val resource = HttpsRequestPolicy.canonical(URI(url.value))
         return synchronized(this) {
             val now = clock.nowMillis()
@@ -52,12 +83,13 @@ class RequestContextLeaseStore(private val clock: EpochClock = EpochClock(System
             leases.entries.removeAll {
                 if (it.value.expires > now) false else {
                     it.value.headers = emptyMap()
+                    it.value.navigationHeaders = emptyMap()
                     !it.value.issued || it.value.authority == null
                 }
             }
             if (leases.size >= 32 || now > Long.MAX_VALUE - ttlMillis) throw SaveFailure(SaveError.BUSY)
             val ref = RequestContextRef(UUID.randomUUID().toString())
-            leases[ref.leaseId] = Lease(resource, now + ttlMillis, headers.toMap(), authority)
+            leases[ref.leaseId] = Lease(resource, now + ttlMillis, headers.toMap(), navHeaders.toMap(), authority)
             ref
         }
     }
@@ -81,6 +113,7 @@ class RequestContextLeaseStore(private val clock: EpochClock = EpochClock(System
             }
             if (clock.nowMillis() >= lease.expires) {
                 lease.headers = emptyMap()
+                lease.navigationHeaders = emptyMap()
                 throw SaveFailure(SaveError.SOURCE_RESELECTION_REQUIRED)
             }
             if (lease.resource != HttpsRequestPolicy.canonical(URI(resource.url.value)))
@@ -102,6 +135,7 @@ class RequestContextLeaseStore(private val clock: EpochClock = EpochClock(System
             val entry = leases[ref.leaseId] ?: throw SaveFailure(SaveError.AUTHENTICATION_REQUIRED)
             if (clock.nowMillis() >= entry.expires) {
                 entry.headers = emptyMap()
+                entry.navigationHeaders = emptyMap()
                 if (!entry.issued || entry.authority == null) leases.remove(ref.leaseId)
                 throw SaveFailure(SaveError.AUTHENTICATION_REQUIRED)
             }
@@ -121,12 +155,46 @@ class RequestContextLeaseStore(private val clock: EpochClock = EpochClock(System
         return result
     }
 
+    /**
+     * Public Referer/Origin attribution only (never Cookie/Authorization/User-Agent) for first-hop
+     * sub-manifests and segments within an active HLS session; stripped on redirects and expiry/revoke.
+     */
+    internal fun navigationHeaders(ref: RequestContextRef?, target: URI, firstHop: Boolean): Map<String, String> {
+        if (ref == null || !firstHop) return emptyMap()
+        HttpsRequestPolicy.validate(target)
+        val lease = synchronized(this) {
+            val entry = leases[ref.leaseId] ?: return emptyMap()
+            if (clock.nowMillis() >= entry.expires) {
+                entry.headers = emptyMap()
+                entry.navigationHeaders = emptyMap()
+                if (!entry.issued || entry.authority == null) leases.remove(ref.leaseId)
+            }
+            entry
+        }
+        lease.authority?.check()
+        val result = synchronized(this) {
+            val current = leases[ref.leaseId]
+            if (current !== lease || clock.nowMillis() >= lease.expires) emptyMap()
+            else lease.navigationHeaders.toMap()
+        }
+        lease.authority?.check()
+        return result
+    }
+
     /** Revocation fences private operations; only their real owners may acknowledge release. */
     @Synchronized fun revoke(ref: RequestContextRef) {
-        leases.remove(ref.leaseId)?.let { it.authority?.revoke(); it.headers = emptyMap() }
+        leases.remove(ref.leaseId)?.let {
+            it.authority?.revoke()
+            it.headers = emptyMap()
+            it.navigationHeaders = emptyMap()
+        }
     }
     @Synchronized fun clear() {
-        leases.values.forEach { it.authority?.revoke(); it.headers = emptyMap() }
+        leases.values.forEach {
+            it.authority?.revoke()
+            it.headers = emptyMap()
+            it.navigationHeaders = emptyMap()
+        }
         leases.clear()
     }
     override fun toString() = "RequestContextLeaseStore([redacted])"

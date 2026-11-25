@@ -11,24 +11,24 @@ class BrowserPrivateSameDocumentContractTest {
         return File(root, "src/main/kotlin/com/easysavevideo/app/$path").readText()
     }
     private fun history() = source("browser/SystemBrowserHost.kt")
-        .substringAfter("override fun doUpdateVisitedHistory").substringBefore("override fun onReceivedError")
+        .substringAfter("override fun onLocationChange(").substringBefore("override fun onLoadError(")
 
     @Test fun hostCapturesExactPrivateOwnersBeforeAnyObservationReadAndRechecksAfterOtherNativeWork() {
         val history = history()
-        val firstRead = history.indexOf("entry.inspectionDocument.history(url, view.url")
+        val firstRead = history.indexOf("entry.inspectionDocument.history(")
         for (capture in listOf("val owner = entry.owner", "val request = current(entry)",
-            "val session = entry.session", "val lease = entry.lease", "val document = entry.inspectionDocument",
+            "val privateSess = entry.session", "val lease = entry.lease", "val document = entry.inspectionDocument",
             "val memory = privateNavigation[entry.context.tabId]")) {
             assertTrue(capture, history.indexOf(capture) in 0 until firstRead)
         }
-        val branch = history.substringAfter("if (session != null && lease != null && request != null && memory != null && owner === privateController)")
+        val branch = history.substringAfter("if (privateSess != null && lease != null && request != null && memory != null && owner === privateController)")
             .substringBefore("} else if")
-        for (required in listOf("BrowserSameDocumentUpdate.acceptPrivate(owner, request, document,",
-            "observedAddress, observedRevision, memory, viewUrl = { view.url }",
-            "view === entry.view", "entries[entry.context.tabId] === entry", "entry.owner === owner",
-            "owner === privateController", "entry.session === session && session === privateSession",
-            "entry.lease === lease && lease === privateLease && lease.isLive() && privateRuntime.owns(session)",
-            "privateViews[view] === session", "current(entry) === request && !entry.suppressed",
+        for (required in listOf("BrowserSameDocumentUpdate.acceptPrivate(", "owner, request, document,",
+            "observedAddress, observedRevision, memory, viewUrl = { entry.currentUrl }",
+            "entry.geckoSession === session", "entries[entry.context.tabId] === entry", "entry.owner === owner",
+            "owner === privateController", "entry.session === privateSess && privateSess === privateSession",
+            "entry.lease === lease && lease === privateLease && lease.isLive() && privateRuntime.owns(privateSess)",
+            "privateViews[entry.view] === privateSess", "current(entry) === request && !entry.suppressed",
             "entry.admission?.hasStarted() == true", "entry.inspectionDocument === document",
             "document.revision == observedRevision && document.address == observedAddress",
             "privateNavigation[entry.context.tabId] === memory", "publish(persist = false)"))
@@ -66,7 +66,7 @@ class BrowserPrivateSameDocumentContractTest {
             .substringBefore("} else if")
         // The helper returns only after core+RAM commit. Publication may reenter/retire the session;
         // this real source branch contains no work after it, so no captured-owner rollback follows.
-        assertTrue(private.trimEnd().endsWith("})) publish(persist = false)"))
+        assertTrue(private.trimEnd().endsWith("publish(persist = false)"))
         assertEquals(1, Regex("publish\\(persist = false\\)").findAll(history).count())
         assertFalse(history.contains("memory.committed")); assertFalse(history.contains("privateNavigation.getOrPut"))
         val publish = source("browser/SystemBrowserHost.kt").substringAfter("private fun publish(persist: Boolean = true)")
@@ -87,10 +87,12 @@ class BrowserPrivateSameDocumentContractTest {
         val current = host.substringAfter("private fun current(entry: Entry)").substringBefore("private fun verifiedMainAddress")
         assertTrue(current.contains("entryLive(entry) && it.context == entry.context && entry.owner.isCurrent(it)"))
         assertTrue(host.contains("privateViews[it] = session"))
+        assertTrue(host.contains(".usePrivateMode(session != null)"))
+        assertTrue(host.contains(".apply { if (session != null) contextId(session.name.value) }"))
         val runtime = source("browser/privacy/PrivateBrowsingRuntime.kt")
         assertTrue(runtime.contains("backend.bindNewView(session, view)"))
         val backend = source("browser/privacy/AndroidPrivateProfileBackend.kt")
-        assertTrue(backend.contains("WebViewCompat.setProfile(view, session.name.value)"))
+        assertTrue(backend.contains("clearPrivateContextData(name.value, done)"))
     }
 
     @Test fun refreshRehydrateAndAddressFieldStillConsumeUnifiedModelWithoutPrivatePersistence() {
@@ -103,9 +105,9 @@ class BrowserPrivateSameDocumentContractTest {
             "privateNavigation[tab.context.tabId]?.index")) assertTrue(required, rehydrate.contains(required))
         val bundle = host.substringAfter("private fun saveHistory(entry: Entry)").substringBefore("private fun recreateEntry")
         val privateExit = bundle.indexOf("if (entry.session != null) return")
-        val bundleCreation = bundle.indexOf("val bundle = Bundle()")
-        assertTrue(privateExit >= 0); assertTrue(bundleCreation >= 0)
-        assertTrue(privateExit < bundleCreation)
+        val sessionSerialize = bundle.indexOf("val serialized = entry.lastSessionState?.toString()")
+        assertTrue(privateExit >= 0); assertTrue(sessionSerialize >= 0)
+        assertTrue(privateExit < sessionSerialize)
         val ui = source("ui/BrowserScreen.kt").substringAfter("LaunchedEffect(selected?.address?.value)").substringBefore("fun go()")
         assertTrue(ui.contains("if (!editing)")); assertTrue(ui.contains("address = selected?.address?.value.orEmpty()"))
     }
@@ -114,8 +116,8 @@ class BrowserPrivateSameDocumentContractTest {
         val host = source("browser/SystemBrowserHost.kt"); val history = history()
         for (required in listOf("entry.session != null && !prepareEntryNavigation(entry)",
             "entry.captureDocumentIdentity = Any(); authenticationDocuments.invalidate(entry)",
-            "jsDialogs.cancel(view)", "entry.inspectionDocument.history(url, view.url, isReload",
-            "tab?.loadState == BrowserLoadState.READY")) assertTrue(required, history.contains(required))
+            "jsDialogs.cancel(entry.view)", "entry.inspectionDocument.history(", "url, entry.currentUrl, false",
+            "tab?.loadState != BrowserLoadState.READY")) assertTrue(required, history.contains(required))
         for (forbidden in listOf("historyRecorder?.", "inspectFromUserClick", "recordSeen", ".stop(", ".discard(",
             "beginNavigation(", "CookieManager", "captureSaveRequestContext", "retainedPrivateRequestAuthority"))
             assertFalse(forbidden, history.contains(forbidden))
@@ -123,9 +125,9 @@ class BrowserPrivateSameDocumentContractTest {
         for (required in listOf("entry.session === session && privateSession === session",
             "entry.lease === lease && privateLease === lease", "lease.isLive() && privateRuntime.owns(session)",
             "entry.owner.state.selectedTab?.epoch == epoch", "entry.inspectionDocument.revision == document",
-            "entry.inspectionDocument.address == pageAddress && entry.view.url == pageAddress"))
+            "entry.inspectionDocument.address == pageAddress && entry.currentUrl == pageAddress"))
             assertTrue(required, retained.contains(required))
-        val finish = host.substringAfter("override fun onPageFinished").substringBefore("override fun doUpdateVisitedHistory")
+        val finish = host.substringAfter("override fun onPageStop(").substringBefore("override fun onSessionStateChange(")
         assertTrue(finish.contains("if (tab.loadState != BrowserLoadState.LOADING) return"))
         val ramCommit = finish.indexOf("memory?.committed")
         val documentFinish = finish.indexOf("entry.inspectionDocument.finished")

@@ -2737,17 +2737,6 @@
             <sha256 value="6413cba310bef4b77062715d5b14f8ef9772095d57ab5191dda00bfa846bcd34" origin="Official metadata byte readback; evicted-version resolution only" />
          </artifact>
       </component>
-      <component group="androidx.webkit" name="webkit" version="1.17.1">
-         <artifact name="webkit-1.17.1.aar">
-            <sha256 value="29dc7a9a32614828c97cf85951eb43c9e455157ab411e5e77d2ca4e72da28a36" origin="Official Google Maven exact WebKit 1.17.1 evaluation 2026-10-14" />
-         </artifact>
-         <artifact name="webkit-1.17.1.pom">
-            <sha256 value="b5294d03f04cf806e975afe48a67e70180e6a1e74086e7e62a1fe64c4a636bae" origin="Official Google Maven exact WebKit 1.17.1 evaluation 2026-10-14" />
-         </artifact>
-         <artifact name="webkit-1.17.1.module">
-            <sha256 value="fee069430a913a43fa694ad466682f132d21251b62cd03655142ddafe15b52eb" origin="Official Google Maven exact WebKit 1.17.1 evaluation 2026-10-14" />
-         </artifact>
-      </component>
       <component group="androidx.appcompat" name="appcompat-resources" version="1.7.1">
          <artifact name="appcompat-resources-1.7.1.module">
             <sha256 value="163cc5e0f249433ddb0016fbd011ab8de07cf23e07e618c74644688e26cd18e8" origin="Exact reviewed official bytes; scoped Coil core 3.3.0 evidence" />
@@ -2912,6 +2901,25 @@
          </artifact>
          <artifact name="kotlinx-coroutines-guava-1.10.2.jar">
             <sha256 value="d54c4c9f9f2d3612afa5801daf70a7b68687f78d8936360341f1a89b535abfee" origin="Exact official coroutines-guava 1.10.2 evidence; scoped Coil core graph" />
+         </artifact>
+      </component>
+      <component group="org.mozilla.geckoview" name="geckoview-arm64-v8a" version="153.0.20260810162159">
+         <artifact name="geckoview-arm64-v8a-153.0.20260810162159.aar">
+            <sha256 value="0a80156748a8565604e55466b40056e642bcdd45fb8eed9dc206f7b86c9aae5e" origin="Exact reviewed official bytes; Mozilla GeckoView 153 MPL-2.0" />
+         </artifact>
+         <artifact name="geckoview-arm64-v8a-153.0.20260810162159.module">
+            <sha256 value="18a9f5cf2ec09c72c5e080a6cee7e905d86349360891a08476e19bb7f4b97728" origin="Exact reviewed official bytes; Mozilla GeckoView 153 MPL-2.0" />
+         </artifact>
+         <artifact name="geckoview-arm64-v8a-153.0.20260810162159.pom">
+            <sha256 value="45600a7b7aed54b7befa892c9faf4df93010a402f00cc95fe77b0aff5af3ba57" origin="Exact reviewed official bytes; Mozilla GeckoView 153 MPL-2.0" />
+         </artifact>
+      </component>
+      <component group="org.yaml" name="snakeyaml" version="2.2">
+         <artifact name="snakeyaml-2.2.jar">
+            <sha256 value="1467931448a0817696ae2805b7b8b20bfb082652bf9c4efaed528930dc49389b" origin="Exact reviewed official bytes; SnakeYAML 2.2 Apache-2.0 (GeckoView transitive)" />
+         </artifact>
+         <artifact name="snakeyaml-2.2.pom">
+            <sha256 value="e982eadc788c69cf2e4de50a9f632b182c31dba50612830d348fc4b4ba8dd7d6" origin="Exact reviewed official bytes; SnakeYAML 2.2 Apache-2.0 (GeckoView transitive)" />
          </artifact>
       </component>
    </components>

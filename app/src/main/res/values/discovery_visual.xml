@@ -24,6 +24,7 @@
     <string name="discovery_visual_page_current">Page %1$d, current page</string>
     <string name="discovery_visual_status_details">Status details</string>
     <string name="discovery_visual_status_hide">Hide status details</string>
+    <string name="discovery_clear_results">Clear results</string>
     <string name="discovery_visual_empty_change_source">Change source</string>
     <string name="discovery_visual_empty_adjust_filters">Adjust filters</string>
     <string name="discovery_visual_empty_safe_search">Turn off safe search…</string>

@@ -4,8 +4,7 @@ import com.easysavevideo.app.ResourceTextFixture
 import com.easysavevideo.discovery.ProviderProgressScope
 import com.easysavevideo.discovery.SearchFilters
 import com.easysavevideo.discovery.SearchProfile
-import com.easysavevideo.providers.archive.ArchiveOrgVideoSearchProvider
-import com.easysavevideo.providers.peertube.PeerTubeVideoSearchProvider
+import com.easysavevideo.providers.general.BingVideoSearchProvider
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.*
@@ -14,69 +13,57 @@ import org.junit.Test
 class OpenVideoProvidersRegistrationTest {
     private val appRoot = listOf(File("src"), File("app/src")).first { it.isDirectory }.parentFile
 
-    @Test fun defaultRegistrationExposesPeerTubeAndArchiveWithDurableProgressAndSafeSearchSupport() {
+    @Test fun defaultRegistrationExposesGeneralWebVideoSearchAndExcludesSiteSpecificRepositories() {
         val providers = OpenVideoProvidersRegistration.providersForConfig()
-        assertEquals(listOf("peertube", "archive-org"), providers.map { it.descriptor.id })
-        assertTrue(providers.all { it.descriptor.progressScope == ProviderProgressScope.DURABLE })
+        assertEquals(listOf("bing-videos"), providers.map { it.descriptor.id })
+        assertFalse("peertube" in providers.map { it.descriptor.id })
+        assertFalse("archive-org" in providers.map { it.descriptor.id })
+        assertTrue(providers.all { it.descriptor.progressScope == ProviderProgressScope.SESSION })
         val safeProfile = SearchProfile("p1", "nature documentary", filters = SearchFilters(safeSearch = true))
         assertTrue(providers.all { it.refusal(safeProfile) == null })
 
-        assertEquals(
-            listOf("archive-org"),
-            OpenVideoProvidersRegistration.providersForConfig(peertubeEnabled = false, archiveEnabled = true)
-                .map { it.descriptor.id },
-        )
-        assertEquals(
-            listOf("peertube"),
-            OpenVideoProvidersRegistration.providersForConfig(peertubeEnabled = true, archiveEnabled = false)
-                .map { it.descriptor.id },
-        )
         assertTrue(
-            OpenVideoProvidersRegistration.providersForConfig(peertubeEnabled = false, archiveEnabled = false).isEmpty(),
+            OpenVideoProvidersRegistration.providersForConfig(bingVideoEnabled = false).isEmpty(),
         )
     }
 
-    @Test fun peerTubeCustomBaseUrlValidationEnforcesPublicHttpsAndRejectsUnsafeInputs() {
+    @Test fun publicBaseUrlValidationEnforcesPublicHttpsAndRejectsUnsafeInputs() {
         assertEquals(
-            "https://peertube.example.org",
-            OpenVideoProvidersRegistration.validatePeerTubeBaseUrl("  https://peertube.example.org/  "),
-        )
-        assertEquals(
-            "https://video.example.net/sub",
-            OpenVideoProvidersRegistration.validatePeerTubeBaseUrl("https://video.example.net/sub/"),
+            "https://www.bing.com",
+            OpenVideoProvidersRegistration.validatePublicBaseUrl("  https://www.bing.com/  "),
         )
         for (unsafe in listOf(
             "",
             "   ",
-            "http://sepiasearch.org",
+            "http://www.bing.com",
             "https://localhost",
             "https://mybox.local",
             "https://127.0.0.1",
             "https://192.168.1.10",
-            "https://user:pass@sepiasearch.org",
-            "https://sepiasearch.org:443",
-            "https://sepiasearch.org?q=1",
-            "https://sepiasearch.org#frag",
-            "https://sepiasearch.org/../etc",
-            "https://sepiasearch.org/%2e%2e/etc",
-            "https://sepiasearch.org/a/..",
-            "https://sepiasearch.org/path\\bad",
-            "https://sepiasearch.org/\uD800",
+            "https://user:pass@www.bing.com",
+            "https://www.bing.com:443",
+            "https://www.bing.com?q=1",
+            "https://www.bing.com#frag",
+            "https://www.bing.com/../etc",
+            "https://www.bing.com/%2e%2e/etc",
+            "https://www.bing.com/a/..",
+            "https://www.bing.com/path\\bad",
+            "https://www.bing.com/\uD800",
         )) {
-            assertNull(unsafe, OpenVideoProvidersRegistration.validatePeerTubeBaseUrl(unsafe))
+            assertNull(unsafe, OpenVideoProvidersRegistration.validatePublicBaseUrl(unsafe))
         }
 
-        // Invalid override in config falls back safely without throwing or breaking registration.
+        // Invalid override falls back safely without throwing or breaking registration.
         val providers = OpenVideoProvidersRegistration.providersForConfig(
-            peertubeEnabled = true,
-            archiveEnabled = true,
-            peertubeBaseUrl = "http://127.0.0.1/unsafe",
+            bingVideoEnabled = true,
+            bingBaseUrl = "http://127.0.0.1/unsafe",
         )
-        assertEquals(listOf("peertube", "archive-org"), providers.map { it.descriptor.id })
+        assertEquals(listOf("bing-videos"), providers.map { it.descriptor.id })
     }
 
-    @Test fun buildDiscoveryKeepsZeroSourceDefaultAndSupportsOpenProvidersOutOfTheBox() {
+    @Test fun buildDiscoveryKeepsZeroSourceDefaultAndSupportsGeneralSearchOutOfTheBox() {
         assertTrue(BuildDiscovery.registry(demoEnabled = false, commonsEnabled = false).all().isEmpty())
+        assertFalse(CommonsSourceRegistration.configured)
 
         val open = OpenVideoProvidersRegistration.providersForConfig()
         val registry = BuildDiscovery.registry(
@@ -87,7 +74,7 @@ class OpenVideoProvidersRegistrationTest {
             openProviders = open,
         )
         val ids = registry.all().map { it.descriptor.id }
-        assertEquals(listOf(PeerTubeVideoSearchProvider.PROVIDER_ID, ArchiveOrgVideoSearchProvider.PROVIDER_ID), ids)
+        assertEquals(listOf(BingVideoSearchProvider.PROVIDER_ID), ids)
 
         // Demo mode remains strictly isolated from real open providers.
         if (BuildDiscovery.supportsDemo) {

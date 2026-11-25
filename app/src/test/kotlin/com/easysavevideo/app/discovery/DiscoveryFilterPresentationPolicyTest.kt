@@ -320,26 +320,24 @@ class DiscoveryFilterPresentationPolicyTest {
             DiscoveryControlTarget("profile", SessionStamp("session", 1), 0, 1), false, draft).toString())
     }
 
-    @Test fun searxngFourThroughSixteenAndOpenVideoProvidersAreAdmittedWithAccurateCapabilities() {
+    @Test fun searxngFourThroughSixteenAndGeneralWebVideoSearchAreAdmittedWhileSiteSpecificAreExcluded() {
         val descriptors = (1..16).map { ProviderDescriptor("searxng-$it", "1") } +
             listOf(
+                ProviderDescriptor("bing-videos", "bing-videos-v1"),
                 ProviderDescriptor("peertube", "1.0.0"),
                 ProviderDescriptor("archive-org", "1.0.0"),
             )
         val admitted = policy.admittedSources(descriptors, demo = false)
-        assertEquals(18, admitted.size)
+        assertEquals(17, admitted.size)
+        assertTrue(admitted.none { it.namespace == "peertube" || it.namespace == "archive-org" })
         val searx16 = admitted.first { it.namespace == "searxng-16" }
         assertTrue(searx16.label.contains("16"))
         assertTrue(policy.capabilityText(searx16).joinToString().contains("安全搜索能力尚未核验"))
 
-        val peertube = admitted.first { it.namespace == "peertube" }
-        assertEquals("PeerTube", peertube.label)
-        assertFalse(peertube.synthetic)
-        assertFalse(peertube.candidateOnly)
-        val archive = admitted.first { it.namespace == "archive-org" }
-        assertEquals("Internet Archive", archive.label)
-        assertFalse(archive.synthetic)
-        assertFalse(archive.candidateOnly)
+        val bing = admitted.first { it.namespace == "bing-videos" }
+        assertEquals("General Web Video Search", bing.label)
+        assertFalse(bing.synthetic)
+        assertFalse(bing.candidateOnly)
 
         val zhOpenText = OpenSourceCopyText { key, args ->
             String.format(Locale.SIMPLIFIED_CHINESE, ResourceTextFixture.text(key.resource, "values-zh-rCN"), *args)
@@ -347,16 +345,11 @@ class DiscoveryFilterPresentationPolicyTest {
         val enOpenText = OpenSourceCopyText { key, args ->
             String.format(Locale.US, ResourceTextFixture.text(key.resource, "values"), *args)
         }
-        val ptZh = policy.capabilityText(peertube, FilterCopyText.CHINESE, zhOpenText).joinToString("\n")
-        assertTrue(ptZh.contains("原生支持安全搜索过滤"))
-        assertFalse(ptZh.contains("不支持安全搜索"))
-        val arZh = policy.capabilityText(archive, FilterCopyText.CHINESE, zhOpenText).joinToString("\n")
-        assertTrue(arZh.contains("原生支持安全搜索过滤"))
-        assertFalse(arZh.contains("不支持安全搜索"))
-        val ptEn = policy.capabilityText(peertube, FilterCopyText.CHINESE, enOpenText).joinToString("\n")
-        assertTrue(ptEn.contains("native safe-search filtering supported"))
-        val arEn = policy.capabilityText(archive, FilterCopyText.CHINESE, enOpenText).joinToString("\n")
-        assertTrue(arEn.contains("native safe-search filtering supported"))
+        val bingZh = policy.capabilityText(bing, FilterCopyText.CHINESE, zhOpenText).joinToString("\n")
+        assertTrue(bingZh.contains("原生支持安全搜索过滤"))
+        assertFalse(bingZh.contains("不支持安全搜索"))
+        val bingEn = policy.capabilityText(bing, FilterCopyText.CHINESE, enOpenText).joinToString("\n")
+        assertTrue(bingEn.contains("native safe-search filtering supported"))
 
         assertTrue(policy.admittedSources(descriptors, demo = true).isEmpty())
         assertTrue(policy.admittedSources(emptyList(), demo = false).isEmpty())

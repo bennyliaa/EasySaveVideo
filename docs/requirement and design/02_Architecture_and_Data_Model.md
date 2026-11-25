@@ -15,7 +15,7 @@
                          /                  \
                         v                    v
              Android 原生实现             iOS 原生实现（后续）
-          Kotlin / Compose / WebView     Swift / SwiftUI / WKWebView
+          Kotlin / Compose / GeckoView   Swift / SwiftUI / WKWebView
                         \                    /
                     相同协议、行为、测试向量
                     各自 PlatformCapabilities
@@ -481,7 +481,7 @@ FakeEntitlementSource（仅开发） --------------+-> EntitlementManager
           能恢复 -> 恢复；不能 -> 隔离/安全停止；UI继续
 ```
 
-进程级崩溃无法由同进程 try/catch 全部隔离。M0 必须区分可取消协程错误、WebView renderer 进程故障和 native encoder 崩溃；必要时评估独立进程服务。产品目标是把风险限制到尽可能小的范围，不宣称任何 Bug 都不会导致进程退出。
+进程级崩溃无法由同进程 try/catch 全部隔离。M0/后续演进须区分可取消协程错误、GeckoView 内容进程故障和 native encoder 崩溃；GeckoView 内容进程与 GPU 进程已按平台隔离机制运行，发现异常（`onCrash`/`onKill`）时及时隔离重建标签并触发私密清理。产品目标是把风险限制到尽可能小的范围，不宣称任何 Bug 都不会导致进程退出。
 
 | 恢复对象 | 检查 | 动作 |
 |---|---|---|
@@ -492,7 +492,7 @@ FakeEntitlementSource（仅开发） --------------+-> EntitlementManager
 | 编辑 | 输入完好、临时输出、commit phase | 幂等完成提交或移除未提交产物 |
 | Vault | 密文完整性、密钥状态、明文残留 | 先清理明文；密钥异常隔离而非删库 |
 
-Recovery Check 优先做轻量检查，长扫描分批异步；数据库/Vault 问题不能让启动无限转圈。安全模式至少提供地址栏，前提是系统 WebView 自身可用；WebView 也不可用时提供清晰错误和系统浏览器入口，不能保证不存在底层平台故障。
+Recovery Check 优先做轻量检查，长扫描分批异步；数据库/Vault 问题不能让启动无限转圈。安全模式至少提供地址栏，前提是内置 GeckoView 运行时（`GeckoRuntime`）可用；`GeckoRuntime` 不可用时提供清晰错误和系统浏览器入口，不能保证不存在底层平台故障。
 
 ## 12. Automation / TaskQueue 扩展契约
 

@@ -36,8 +36,11 @@ internal class AndroidSingleFrameRetriever(private val requireArgb: Boolean = fa
     override fun controlledInput(input: MediaDataSource) = media.setDataSource(input)
     override fun singleFrame(): ThumbnailFrame? {
         val params = MediaMetadataRetriever.BitmapParams().apply { preferredConfig = Bitmap.Config.ARGB_8888 }
-        val frame = media.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-            limits.width, limits.height, params) ?: return null
+        val frame = media.getScaledFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+            limits.width, limits.height, params)
+            ?: media.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                limits.width, limits.height, params)
+            ?: return null
         untransferredBitmap = frame // Strong owner precedes metadata access, validation and recycle.
         if (requireArgb && frame.config != Bitmap.Config.ARGB_8888 || frame.width !in 1..limits.width ||
             frame.height !in 1..limits.height || frame.width.toLong() * frame.height > limits.maxPixels ||

@@ -2,8 +2,10 @@ package com.easysavevideo.verification.local
 
 import com.easysavevideo.discovery.RawVideoResult
 import com.easysavevideo.discovery.ValidationLevel
+import com.easysavevideo.discovery.VerificationOriginPolicy
 import java.net.URI
 import java.nio.ByteBuffer
+import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.time.Instant
 import java.time.LocalDate
@@ -24,21 +26,45 @@ class LocalHtmlEvidenceParser {
     fun parse(bytes: ByteArray, pageUrl: String): PageEvidence? {
         if (bytes.size !in 1..MAX_HTML_BYTES) return null
         if (safeUri(pageUrl) == null) return null
-        val text = try {
-            Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
-        } catch (_: Exception) {
-            return null
-        }
+        val text = decodeHtmlBytes(bytes, headerContentType = null)
         val document = Jsoup.parse(text, pageUrl)
         return parseDocument(document, pageUrl)
     }
 
+    internal fun decodeHtmlBytes(bytes: ByteArray, responseCharset: Charset?): String {
+        val charset = responseCharset ?: sniffMetaCharset(bytes) ?: Charsets.UTF_8
+        return charset.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPLACE)
+            .onUnmappableCharacter(CodingErrorAction.REPLACE)
+            .decode(ByteBuffer.wrap(bytes))
+            .toString()
+    }
+
+    internal fun decodeHtmlBytes(bytes: ByteArray, headerContentType: String?): String =
+        decodeHtmlBytes(bytes, headerContentType?.let(::extractCharsetFromHeader))
+
+    internal fun extractCharsetFromHeader(contentType: String): Charset? {
+        val params = contentType.split(';')
+        for (partRaw in params) {
+            val part = partRaw.trim()
+            val eq = part.indexOf('=')
+            if (eq <= 0) continue
+            if (part.substring(0, eq).trim().equals("charset", ignoreCase = true)) {
+                return supportedCharsetOrNull(part.substring(eq + 1))
+            }
+        }
+        return null
+    }
+
     internal fun parseDocument(document: Document, pageUrl: String): PageEvidence? {
         val base = safeUri(pageUrl) ?: return null
-        extractJsonLd(document, base, pageUrl)?.let { return it }
-        extractMetaPlayer(document, base, pageUrl)?.let { return it }
-        return extractDomVideo(document, base, pageUrl)
+        val meta by lazy(LazyThreadSafetyMode.NONE) { collectMeta(document) }
+        extractJsonLd(document, base, pageUrl, meta)?.let { return it }
+        extractMetaPlayer(document, base, pageUrl, meta)?.let { return it }
+        extractMicrodata(document, base, pageUrl, meta)?.let { return it }
+        extractDomVideo(document, base, pageUrl, meta)?.let { return it }
+        extractOembedOrIframe(document, base, pageUrl, meta)?.let { return it }
+        return extractInlineConfig(document, base, pageUrl, meta)
     }
 
     internal fun isStandaloneChallenge(document: Document): Boolean {
@@ -52,7 +78,89 @@ class LocalHtmlEvidenceParser {
             ("verify you are human" in bodyText || document.selectFirst(".cf-turnstile, #challenge-stage") != null)
     }
 
-    private fun extractJsonLd(document: Document, base: URI, pageUrl: String): PageEvidence? {
+    private fun sniffMetaCharset(bytes: ByteArray): Charset? {
+        val prefixLen = minOf(bytes.size, MAX_CHARSET_SNIFF_BYTES)
+        if (prefixLen == 0) return null
+        val head = String(bytes, 0, prefixLen, Charsets.ISO_8859_1)
+        var pos = 0
+        var inspected = 0
+        while (pos < head.length && inspected < MAX_META_SNIFF_TAGS) {
+            val start = head.indexOf("<meta", pos, ignoreCase = true)
+            if (start < 0) break
+            val nextIdx = start + 5
+            if (nextIdx < head.length && !head[nextIdx].isWhitespace() && head[nextIdx] != '>') {
+                pos = nextIdx
+                continue
+            }
+            inspected++
+            val end = head.indexOf('>', start).takeIf { it > start && it - start <= MAX_META_TAG_CHARS }
+            if (end == null) {
+                pos = nextIdx
+                continue
+            }
+            val attrs = parseSimpleHtmlAttributes(head.substring(nextIdx, end))
+            attrs["charset"]?.let(::supportedCharsetOrNull)?.let { return it }
+            val httpEquiv = attrs["http-equiv"]?.trim()?.lowercase(Locale.ROOT)
+            val content = attrs["content"]
+            if (httpEquiv == "content-type" && content != null) {
+                extractCharsetFromHeader(content)?.let { return it }
+            }
+            pos = end + 1
+        }
+        return null
+    }
+
+    private fun parseSimpleHtmlAttributes(raw: String): Map<String, String> {
+        val attrs = linkedMapOf<String, String>()
+        var i = 0
+        while (i < raw.length && attrs.size < 16) {
+            while (i < raw.length && (raw[i].isWhitespace() || raw[i] == '/')) i++
+            if (i >= raw.length) break
+            val nameStart = i
+            while (i < raw.length && !raw[i].isWhitespace() && raw[i] != '=' && raw[i] != '/') i++
+            val name = raw.substring(nameStart, i).lowercase(Locale.ROOT)
+            while (i < raw.length && raw[i].isWhitespace()) i++
+            if (i >= raw.length || raw[i] != '=') {
+                if (name.isNotEmpty()) attrs[name] = ""
+                continue
+            }
+            i++
+            while (i < raw.length && raw[i].isWhitespace()) i++
+            if (i >= raw.length) break
+            val value = when (val quote = raw[i]) {
+                '"', '\'' -> {
+                    i++
+                    val valStart = i
+                    while (i < raw.length && raw[i] != quote) i++
+                    raw.substring(valStart, i).also { if (i < raw.length) i++ }
+                }
+                else -> {
+                    val valStart = i
+                    while (i < raw.length && !raw[i].isWhitespace()) i++
+                    raw.substring(valStart, i)
+                }
+            }
+            if (name.isNotEmpty()) attrs[name] = value
+        }
+        return attrs
+    }
+
+    private fun supportedCharsetOrNull(rawName: String): Charset? {
+        val normalized = rawName.trim().trim('"', '\'', ';', ',').lowercase(Locale.ROOT)
+        return when (normalized) {
+            "utf-8", "utf8" -> Charsets.UTF_8
+            "gb18030", "gbk", "gb2312", "gb_2312-80", "csgb2312", "x-gbk" -> gb18030Charset
+            "iso-8859-1", "iso_8859-1", "iso8859-1", "latin1", "latin-1", "l1" -> Charsets.ISO_8859_1
+            else -> null
+        }
+    }
+
+    private fun extractJsonLd(
+        document: Document,
+        base: URI,
+        pageUrl: String,
+        meta: Map<String, List<String>>,
+    ): PageEvidence? {
         val scripts = document.select("script[type]")
         var inspected = 0
         for (script in scripts) {
@@ -70,7 +178,6 @@ class LocalHtmlEvidenceParser {
             val contentUrl = firstSafeMediaUrl(rawContentUrls, base, requireVideoExt = false)
             val embedUrl = firstSafeMediaUrl(stringOrStringList(videoObj["embedUrl"]), base, requireVideoExt = false)
             val sourceCandidate = contentUrl ?: embedUrl ?: continue
-            val meta = collectMeta(document)
             val title = cleanText((videoObj["name"] as? LocalJson.Str)?.value, MAX_TITLE_LEN)
                 ?: extractTitle(document, meta)
             val description = cleanText((videoObj["description"] as? LocalJson.Str)?.value, MAX_DESC_LEN)
@@ -143,8 +250,12 @@ class LocalHtmlEvidenceParser {
         else -> null
     }
 
-    private fun extractMetaPlayer(document: Document, base: URI, pageUrl: String): PageEvidence? {
-        val meta = collectMeta(document)
+    private fun extractMetaPlayer(
+        document: Document,
+        base: URI,
+        pageUrl: String,
+        meta: Map<String, List<String>>,
+    ): PageEvidence? {
         val ogVideoType = meta["og:video:type"]?.firstOrNull()?.lowercase(Locale.ROOT)
         val streamType = meta["twitter:player:stream:content_type"]?.firstOrNull()?.lowercase(Locale.ROOT)
         if (ogVideoType != null && ogVideoType.startsWith("audio/")) return null
@@ -181,31 +292,127 @@ class LocalHtmlEvidenceParser {
         )
     }
 
-    private fun extractDomVideo(document: Document, base: URI, pageUrl: String): PageEvidence? {
-        val videos = document.select("video")
-        if (videos.isEmpty()) return null
+    private fun extractMicrodata(
+        document: Document,
+        base: URI,
+        pageUrl: String,
+        meta: Map<String, List<String>>,
+    ): PageEvidence? {
+        val scopes = document.select("[itemscope][itemtype]")
+        if (scopes.isEmpty()) return null
+        var inspected = 0
+        for (scope in scopes) {
+            val itemTypes = scope.attr("itemtype").trim().lowercase(Locale.ROOT).split(whitespaceRegex)
+            if (itemTypes.none { it.endsWith("://schema.org/videoobject") || it == "schema.org/videoobject" }) continue
+            if (++inspected > MAX_MICRODATA_NODES) break
+            if (!isEligibleElement(scope)) continue
+
+            val contentUrls = mutableListOf<String>()
+            val embedUrls = mutableListOf<String>()
+            var encodingFormat: String? = null
+            var name: String? = null
+            var description: String? = null
+            var thumbnail: String? = null
+            var duration: String? = null
+            var uploadDate: String? = null
+
+            for (propEl in scope.select("[itemprop]").take(64)) {
+                val ownerScope = propEl.parents().firstOrNull { it.hasAttr("itemscope") }
+                if (ownerScope !== scope) continue
+                val value = microdataPropValue(propEl) ?: continue
+                for (propName in propEl.attr("itemprop").trim().lowercase(Locale.ROOT).split(whitespaceRegex)) {
+                    when (propName) {
+                        "contenturl" -> contentUrls += value
+                        "embedurl" -> embedUrls += value
+                        "encodingformat" -> if (encodingFormat == null) encodingFormat = value.lowercase(Locale.ROOT)
+                        "name" -> if (name == null) name = cleanText(value, MAX_TITLE_LEN)
+                        "description" -> if (description == null) description = cleanText(value, MAX_DESC_LEN)
+                        "thumbnailurl", "thumbnail" -> if (thumbnail == null) thumbnail = safeThumbnailUri(value, base)
+                        "duration" -> if (duration == null) duration = value
+                        "uploaddate", "datepublished" -> if (uploadDate == null) uploadDate = value
+                    }
+                }
+            }
+
+            if (encodingFormat != null && encodingFormat.startsWith("audio/")) continue
+            if (contentUrls.any(::isExplicitUnsafeUrl)) continue
+            val contentCandidate = firstSafeNonAdMediaUrl(contentUrls, base)
+            val embedCandidate = firstSafeNonAdMediaUrl(embedUrls, base)
+            val sourceCandidate = contentCandidate ?: embedCandidate ?: continue
+            return PageEvidence(
+                raw = RawVideoResult(
+                    pageUrl = pageUrl,
+                    videoConfirmed = true,
+                    title = name ?: extractTitle(document, meta),
+                    thumbnailUrl = thumbnail ?: extractMetaThumbnail(meta, base),
+                    durationMs = duration?.let(::parseIsoDurationMs) ?: extractMetaDurationMs(meta),
+                    description = description ?: extractDescription(document, meta),
+                    publishedAtEpochMillis = uploadDate?.let(::parseIsoDateTimeMillis),
+                    validationLevel = ValidationLevel.STATIC_METADATA,
+                    validationConfidence = CONFIDENCE_MICRODATA,
+                ),
+                sourceCandidate = sourceCandidate,
+            )
+        }
+        return null
+    }
+
+    private fun microdataPropValue(el: Element): String? {
+        val raw = when (el.tagName()) {
+            "meta" -> el.attr("content")
+            "audio", "embed", "iframe", "img", "source", "track", "video" -> el.attr("src")
+            "a", "area", "link" -> el.attr("href")
+            "object" -> el.attr("data")
+            "data", "meter" -> el.attr("value").ifBlank { el.text() }
+            "time" -> el.attr("datetime").ifBlank { el.text() }
+            else -> el.text()
+        }.trim()
+        return raw.takeIf { it.isNotEmpty() }
+    }
+
+    private fun extractDomVideo(
+        document: Document,
+        base: URI,
+        pageUrl: String,
+        meta: Map<String, List<String>>,
+    ): PageEvidence? {
         var bestScore = Int.MIN_VALUE
-        var bestVideo: Element? = null
+        var bestElement: Element? = null
         var bestSources: List<String> = emptyList()
 
-        for (video in videos.take(MAX_VIDEOS)) {
-            if (!isEligibleVideo(video)) continue
+        for (video in document.select("video").take(MAX_VIDEOS)) {
+            if (!isEligibleElement(video)) continue
             val sources = extractVideoSources(video, base)
             if (sources.isEmpty()) continue
-            val explicit = video.attr("data-esv-primary") == "true"
-            val inMain = video.parents().any { it.tagName() == "main" }
-            val hasControls = video.hasAttr("controls")
-            val score = (if (explicit) 8 else 0) + (if (inMain) 4 else 0) + (if (hasControls) 2 else 0)
+            val score = scoreDomMediaElement(video, base, isVideoTag = true)
             if (score > bestScore) {
                 bestScore = score
-                bestVideo = video
+                bestElement = video
                 bestSources = sources
             }
         }
-        val chosen = bestVideo ?: return null
-        val meta = collectMeta(document)
+
+        if (bestElement == null) {
+            val lazyContainers = document.select(LAZY_CONTAINER_SELECTOR)
+            for (container in lazyContainers.take(MAX_VIDEOS)) {
+                if (container.tagName() in nonPlayerContainerTags) continue
+                if (!isEligibleElement(container)) continue
+                val sources = extractLazyMediaAttributes(container, base, requireExtensionForDataSrc = true)
+                if (sources.isEmpty()) continue
+                val score = scoreDomMediaElement(container, base, isVideoTag = false)
+                if (score > bestScore) {
+                    bestScore = score
+                    bestElement = container
+                    bestSources = sources
+                }
+            }
+        }
+
+        val chosen = bestElement ?: return null
         val title = extractTitle(document, meta)
-        val thumbnailUrl = safeThumbnailUri(chosen.attr("poster"), base) ?: extractMetaThumbnail(meta, base)
+        val thumbnailUrl = safeThumbnailUri(chosen.attr("poster"), base)
+            ?: safeThumbnailUri(chosen.attr("data-poster"), base)
+            ?: extractMetaThumbnail(meta, base)
         val durationMs = chosen.attr("data-duration-ms").trim().toLongOrNull()?.takeIf { it in 1L..MAX_DURATION_MS }
         val description = extractDescription(document, meta)
         return PageEvidence(
@@ -223,24 +430,61 @@ class LocalHtmlEvidenceParser {
         )
     }
 
-    private fun isEligibleVideo(video: Element): Boolean {
-        val explicit = video.attr("data-esv-primary") == "true"
-        if (video.attr("width").trim() == "0" || video.attr("height").trim() == "0") return false
-        val chain = listOf(video) + video.parents()
+    private fun scoreDomMediaElement(element: Element, base: URI, isVideoTag: Boolean): Int {
+        val explicit = element.attr("data-esv-primary") == "true"
+        val inMain = element.parents().any { it.tagName() == "main" }
+        val hasControls = element.hasAttr("controls")
+        val notInArticle = element.parents().none { it.tagName() == "article" }
+        val hasPoster = safeThumbnailUri(element.attr("poster"), base) != null
+        return (if (explicit) 32 else 0) +
+            (if (isVideoTag) 16 else 0) +
+            (if (inMain) 8 else 0) +
+            (if (hasControls) 4 else 0) +
+            (if (notInArticle) 2 else 0) +
+            (if (hasPoster) 1 else 0)
+    }
+
+    private fun isEligibleElement(element: Element): Boolean {
+        val width = parsePixelDimension(element.attr("width"))
+        val height = parsePixelDimension(element.attr("height"))
+        if ((width != null && width <= 1) || (height != null && height <= 1)) return false
+        val chain = listOf(element) + element.parents()
         for (node in chain) {
             if (node.hasAttr("hidden") || node.attr("aria-hidden").equals("true", ignoreCase = true)) return false
             val style = node.attr("style").lowercase(Locale.ROOT).filterNot(Char::isWhitespace)
             if ("display:none" in style || "visibility:hidden" in style) return false
+            if (node === element && hasTinyStyleDimension(style)) return false
             val markers = (node.id() + " " + node.className()).lowercase(Locale.ROOT).split(nonAlnumRegex)
             if (markers.any(adTokens::contains)) return false
         }
-        if (video.parents().any {
-                it.tagName() in setOf("svg", "aside", "template", "noscript") ||
-                    (!explicit && it.tagName() == "article")
-            }) {
+        if (element.parents().any { it.tagName() in excludedParentTags }) {
             return false
         }
         return true
+    }
+
+    private fun parsePixelDimension(raw: String): Int? {
+        val trimmed = raw.trim().lowercase(Locale.ROOT).removeSuffix("px").trim()
+        if (trimmed.isEmpty() || trimmed.any { it !in '0'..'9' }) return null
+        return trimmed.toIntOrNull()
+    }
+
+    private fun hasTinyStyleDimension(compactLowerStyle: String): Boolean {
+        if (compactLowerStyle.isEmpty()) return false
+        for (prop in listOf("width:", "height:")) {
+            var idx = compactLowerStyle.indexOf(prop)
+            while (idx >= 0) {
+                val atBoundary = idx == 0 || compactLowerStyle[idx - 1] == ';'
+                if (atBoundary) {
+                    val valueStart = idx + prop.length
+                    val valueEnd = compactLowerStyle.indexOf(';', valueStart).let { if (it < 0) compactLowerStyle.length else it }
+                    val value = compactLowerStyle.substring(valueStart, valueEnd)
+                    if (value == "0" || value == "0px" || value == "1px") return true
+                }
+                idx = compactLowerStyle.indexOf(prop, idx + prop.length)
+            }
+        }
+        return false
     }
 
     private fun extractVideoSources(video: Element, base: URI): List<String> {
@@ -252,12 +496,367 @@ class LocalHtmlEvidenceParser {
         for (source in video.select("source").take(16)) {
             val type = source.attr("type").trim().lowercase(Locale.ROOT)
             if (isAudioOnlyType(type)) continue
-            val src = source.attr("src").trim()
-            if (src.isEmpty() || isExplicitUnsafeUrl(src)) continue
-            if (!type.startsWith("video/") && hasAudioExtension(src)) continue
-            resolveSafeUri(src, base)?.let(resolved::add)
+            for (attrName in listOf("src", "data-src")) {
+                val src = source.attr(attrName).trim()
+                if (src.isEmpty() || isExplicitUnsafeUrl(src)) continue
+                if (!type.startsWith("video/") && hasAudioExtension(src)) continue
+                if (attrName == "data-src") {
+                    resolvePublicHttpsMediaUri(src, base)?.let(resolved::add)
+                } else {
+                    resolveSafeUri(src, base)?.let(resolved::add)
+                }
+            }
+        }
+        resolved.addAll(extractLazyMediaAttributes(video, base, requireExtensionForDataSrc = false))
+        return resolved.toList()
+    }
+
+    private fun extractLazyMediaAttributes(
+        element: Element,
+        base: URI,
+        requireExtensionForDataSrc: Boolean,
+    ): List<String> {
+        val resolved = linkedSetOf<String>()
+        for (attr in LAZY_MEDIA_ATTRS) {
+            val raw = element.attr(attr).trim()
+            if (raw.isEmpty()) continue
+            val candidate = resolvePublicHttpsMediaUri(raw, base) ?: continue
+            if (attr == "data-src" && requireExtensionForDataSrc && !hasVideoStreamExtensionOrQuery(candidate)) continue
+            resolved.add(candidate)
         }
         return resolved.toList()
+    }
+
+    private fun resolvePublicHttpsMediaUri(raw: String, base: URI): String? {
+        if (isExplicitUnsafeUrl(raw) || hasAudioExtension(raw)) return null
+        val resolved = resolveSafeUri(raw, base) ?: return null
+        if (VerificationOriginPolicy.origin(resolved) == null) return null
+        if (isAdOrTrackerUrl(resolved) || hasNonVideoAssetExtension(resolved)) return null
+        return resolved
+    }
+
+    private fun extractOembedOrIframe(
+        document: Document,
+        base: URI,
+        pageUrl: String,
+        meta: Map<String, List<String>>,
+    ): PageEvidence? {
+        for (link in document.select("link[rel][href]").take(64)) {
+            val relTokens = link.attr("rel").trim().lowercase(Locale.ROOT).split(whitespaceRegex)
+            if ("alternate" !in relTokens) continue
+            val type = link.attr("type").substringBefore(';').trim().lowercase(Locale.ROOT)
+            if (type !in oembedTypes) continue
+            val href = link.attr("href").trim()
+            if (href.isEmpty() || isExplicitUnsafeUrl(href)) continue
+            val resolved = resolveSafeUri(href, base) ?: continue
+            if (VerificationOriginPolicy.origin(resolved) == null || isAdOrTrackerUrl(resolved)) continue
+            return PageEvidence(
+                raw = RawVideoResult(
+                    pageUrl = pageUrl,
+                    videoConfirmed = true,
+                    title = extractTitle(document, meta),
+                    thumbnailUrl = extractMetaThumbnail(meta, base),
+                    durationMs = extractMetaDurationMs(meta),
+                    description = extractDescription(document, meta),
+                    validationLevel = ValidationLevel.STATIC_METADATA,
+                    validationConfidence = CONFIDENCE_EMBED,
+                ),
+                sourceCandidate = resolved,
+            )
+        }
+
+        for (iframe in document.select("iframe[src]").take(32)) {
+            if (!isEligibleElement(iframe)) continue
+            val allowsFullscreen = iframe.hasAttr("allowfullscreen") ||
+                "fullscreen" in iframe.attr("allow").lowercase(Locale.ROOT)
+            if (!allowsFullscreen) continue
+            val width = parsePixelDimension(iframe.attr("width"))
+            val height = parsePixelDimension(iframe.attr("height"))
+            if (width != null && height != null) {
+                if (width < 120 || height < 90) continue
+                if (width.toDouble() / height.toDouble() >= 4.0) continue
+                if (height.toDouble() / width.toDouble() >= 3.0) continue
+            }
+            val rawSrc = iframe.attr("src").trim()
+            if (rawSrc.isEmpty() || isExplicitUnsafeUrl(rawSrc) || hasAudioExtension(rawSrc)) continue
+            val resolved = resolveSafeUri(rawSrc, base) ?: continue
+            if (VerificationOriginPolicy.origin(resolved) == null) continue
+            if (isAdOrTrackerUrl(resolved) || hasNonVideoAssetExtension(resolved)) continue
+            if (!hasVideoEmbedSemantics(resolved)) continue
+            return PageEvidence(
+                raw = RawVideoResult(
+                    pageUrl = pageUrl,
+                    videoConfirmed = true,
+                    title = cleanText(iframe.attr("title"), MAX_TITLE_LEN) ?: extractTitle(document, meta),
+                    thumbnailUrl = extractMetaThumbnail(meta, base),
+                    durationMs = extractMetaDurationMs(meta),
+                    description = extractDescription(document, meta),
+                    validationLevel = ValidationLevel.STATIC_METADATA,
+                    validationConfidence = CONFIDENCE_EMBED,
+                ),
+                sourceCandidate = resolved,
+            )
+        }
+        return null
+    }
+
+    private fun hasVideoEmbedSemantics(resolvedUrl: String): Boolean {
+        val uri = safeUri(resolvedUrl) ?: return false
+        val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+        val path = uri.rawPath?.lowercase(Locale.ROOT).orEmpty()
+        if (host.startsWith("player.") || host.startsWith("embed.") || host.startsWith("video.")) return true
+        return "/embed" in path || "/player" in path || "/video" in path || "/watch" in path || "/v/" in path
+    }
+
+    private fun extractInlineConfig(
+        document: Document,
+        base: URI,
+        pageUrl: String,
+        meta: Map<String, List<String>>,
+    ): PageEvidence? {
+        var inspected = 0
+        for (script in document.select("script")) {
+            if (script.hasAttr("src")) continue
+            val mediaType = script.attr("type").substringBefore(';').trim().lowercase(Locale.ROOT)
+            if (mediaType.isNotEmpty() && mediaType !in inlineScriptTypes) continue
+            if (++inspected > MAX_INLINE_SCRIPT_SCANS) break
+            val raw = script.data()
+            if (raw.isBlank()) continue
+            val bounded = if (raw.length > LocalStrictJson.MAX_SCRIPT_CHARS) {
+                raw.substring(0, LocalStrictJson.MAX_SCRIPT_CHARS)
+            } else raw
+
+            val ssrResult = extractSsrJsonEvidence(script, bounded, base)
+            if (ssrResult != null) {
+                return PageEvidence(
+                    raw = RawVideoResult(
+                        pageUrl = pageUrl,
+                        videoConfirmed = true,
+                        title = ssrResult.title ?: extractTitle(document, meta),
+                        thumbnailUrl = ssrResult.thumbnailUrl ?: extractMetaThumbnail(meta, base),
+                        durationMs = ssrResult.durationMs ?: extractMetaDurationMs(meta),
+                        description = extractDescription(document, meta),
+                        validationLevel = ValidationLevel.STATIC_METADATA,
+                        validationConfidence = CONFIDENCE_INLINE_CONFIG,
+                    ),
+                    sourceCandidate = ssrResult.sourceUrl,
+                )
+            }
+
+            val playerCandidate = scanInlinePlayerConfigUrl(bounded, base)
+            if (playerCandidate != null) {
+                return PageEvidence(
+                    raw = RawVideoResult(
+                        pageUrl = pageUrl,
+                        videoConfirmed = true,
+                        title = extractTitle(document, meta),
+                        thumbnailUrl = extractMetaThumbnail(meta, base),
+                        durationMs = extractMetaDurationMs(meta),
+                        description = extractDescription(document, meta),
+                        validationLevel = ValidationLevel.STATIC_METADATA,
+                        validationConfidence = CONFIDENCE_INLINE_CONFIG,
+                    ),
+                    sourceCandidate = playerCandidate,
+                )
+            }
+        }
+        return null
+    }
+
+    private data class SsrMediaMatch(
+        val sourceUrl: String,
+        val title: String? = null,
+        val thumbnailUrl: String? = null,
+        val durationMs: Long? = null,
+    )
+
+    private fun extractSsrJsonEvidence(script: Element, bounded: String, base: URI): SsrMediaMatch? {
+        val id = script.id()
+        val trimmed = bounded.trim()
+        if (id == "__NEXT_DATA__" && bounded.length == script.data().length && trimmed.startsWith("{")) {
+            val root = LocalStrictJson.parseOrNull(trimmed) ?: return null
+            return findMediaInJsonTree(root, base)
+        }
+        for (marker in listOf("__NEXT_DATA__", "__INITIAL_STATE__", "__NUXT__")) {
+            val idx = bounded.indexOf(marker)
+            if (idx < 0) continue
+            val eqIdx = bounded.indexOf('=', idx + marker.length)
+            if (eqIdx < 0 || eqIdx - idx > 64) continue
+            val objStart = bounded.indexOf('{', eqIdx + 1)
+            if (objStart < 0 || objStart - eqIdx > 32) continue
+            val slice = sliceBalancedJsonObject(bounded, objStart) ?: continue
+            val root = LocalStrictJson.parseOrNull(slice) ?: continue
+            findMediaInJsonTree(root, base)?.let { return it }
+        }
+        return null
+    }
+
+    private fun sliceBalancedJsonObject(text: String, start: Int): String? {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in start until text.length) {
+            val c = text[i]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (c == '\\') {
+                    escaped = true
+                } else if (c == '"') {
+                    inString = false
+                }
+            } else {
+                when (c) {
+                    '"' -> inString = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) return text.substring(start, i + 1)
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun findMediaInJsonTree(root: LocalJson, base: URI): SsrMediaMatch? {
+        var visited = 0
+        fun walk(node: LocalJson, depth: Int): SsrMediaMatch? {
+            if (depth > 12 || ++visited > 4096) return null
+            return when (node) {
+                is LocalJson.Arr -> {
+                    for (item in node.values.take(64)) {
+                        walk(item, depth + 1)?.let { return it }
+                    }
+                    null
+                }
+                is LocalJson.Obj -> {
+                    for ((key, value) in node.fields) {
+                        val lowerKey = key.lowercase(Locale.ROOT)
+                        if (value is LocalJson.Str && lowerKey in ssrVideoKeys) {
+                            val candidate = validateInlineMediaUrl(value.value, base, requireMediaExt = lowerKey in genericUrlKeys)
+                            if (candidate != null) {
+                                val title = ((node.fields["title"] ?: node.fields["name"]) as? LocalJson.Str)
+                                    ?.value?.let { cleanText(it, MAX_TITLE_LEN) }
+                                val thumb = ((node.fields["thumbnailUrl"] ?: node.fields["poster"] ?: node.fields["cover"]) as? LocalJson.Str)
+                                    ?.value?.let { safeThumbnailUri(it, base) }
+                                val dur = (node.fields["duration"] as? LocalJson.Str)?.value?.let(::parseIsoDurationMs)
+                                return SsrMediaMatch(candidate, title, thumb, dur)
+                            }
+                        }
+                    }
+                    for (value in node.fields.values) {
+                        walk(value, depth + 1)?.let { return it }
+                    }
+                    null
+                }
+                else -> null
+            }
+        }
+        return walk(root, 0)
+    }
+
+    /** Linear O(N) non-backtracking scanner for open-source player & SSR media URLs. */
+    private fun scanInlinePlayerConfigUrl(script: String, base: URI): String? {
+        val lower = script.lowercase(Locale.ROOT)
+        if (playerConfigMarkers.none { it in lower }) return null
+
+        var inspectedCandidates = 0
+        var idx = 0
+        while (idx < script.length && inspectedCandidates < MAX_URL_CANDIDATES_PER_SCRIPT) {
+            val plainIdx = lower.indexOf("https://", idx)
+            val escapedIdx = lower.indexOf("https:\\/\\/", idx)
+            val matchIdx = when {
+                plainIdx >= 0 && escapedIdx >= 0 -> minOf(plainIdx, escapedIdx)
+                plainIdx >= 0 -> plainIdx
+                else -> escapedIdx
+            }
+            if (matchIdx < 0) break
+            inspectedCandidates++
+
+            val quoteChar = if (matchIdx > 0 && script[matchIdx - 1] in setOf('"', '\'')) script[matchIdx - 1] else null
+            var end = matchIdx + 8
+            val maxEnd = minOf(script.length, matchIdx + 2048)
+            while (end < maxEnd) {
+                val c = script[end]
+                if (quoteChar != null) {
+                    if (c == quoteChar && script[end - 1] != '\\') break
+                } else if (c.isWhitespace() || c in setOf(',', '}', ']', ')', '"', '\'')) {
+                    break
+                }
+                end++
+            }
+            val rawUrl = script.substring(matchIdx, end).replace("\\/", "/")
+            idx = maxOf(end, matchIdx + 8)
+
+            val candidate = validateInlineMediaUrl(rawUrl, base, requireMediaExt = false) ?: continue
+            val beforeWindow = lower.substring(maxOf(0, matchIdx - 64), matchIdx)
+            val before = beforeWindow.substringAfterLast('{')
+            val afterWindow = lower.substring(end, minOf(lower.length, end + 96))
+            val after = afterWindow.substringBefore('}')
+            val key = extractPrecedingKey(beforeWindow)
+            if (key in rejectedInlineKeys) continue
+
+            val hasMediaExt = hasVideoStreamExtensionOrQuery(candidate)
+            val hasTypeHint = inlineStreamTypeHints.any { it in after || it in before }
+            val hasGenericSourceKey = key in genericUrlKeys
+            val hasUnambiguousVideoKey = key in unambiguousInlineVideoKeys
+            if (hasMediaExt || hasUnambiguousVideoKey || (hasGenericSourceKey && hasTypeHint)) {
+                return candidate
+            }
+        }
+        return null
+    }
+
+    private fun extractPrecedingKey(beforeLower: String): String {
+        var i = beforeLower.length - 1
+        while (i >= 0 && (beforeLower[i].isWhitespace() || beforeLower[i] in setOf('"', '\''))) i--
+        if (i < 0 || beforeLower[i] !in setOf(':', '=')) return ""
+        i--
+        while (i >= 0 && (beforeLower[i].isWhitespace() || beforeLower[i] in setOf('"', '\''))) i--
+        val keyEnd = i + 1
+        while (i >= 0 && (beforeLower[i].isLetterOrDigit() || beforeLower[i] == '_')) i--
+        return if (keyEnd > i + 1) beforeLower.substring(i + 1, keyEnd) else ""
+    }
+
+    private fun validateInlineMediaUrl(raw: String, base: URI, requireMediaExt: Boolean): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.length > 2048 || isExplicitUnsafeUrl(trimmed)) return null
+        if ('\\' in trimmed || '<' in trimmed || '>' in trimmed || '{' in trimmed || '}' in trimmed) return null
+        val resolved = resolveSafeUri(trimmed, base) ?: return null
+        if (VerificationOriginPolicy.origin(resolved) == null) return null
+        if (isAdOrTrackerUrl(resolved) || hasAudioExtension(resolved) || hasNonVideoAssetExtension(resolved)) return null
+        if (requireMediaExt && !hasVideoStreamExtensionOrQuery(resolved)) return null
+        return resolved
+    }
+
+    private fun hasVideoStreamExtensionOrQuery(url: String): Boolean {
+        val lower = url.lowercase(Locale.ROOT)
+        val path = lower.substringBefore('?').substringBefore('#')
+        if (videoStreamExtensions.any(path::endsWith)) return true
+        val query = lower.substringAfter('?', "").substringBefore('#')
+        return "format=hls" in query || "format=m3u8" in query || "format=mp4" in query ||
+            "mime=video/" in query || "mime=application/vnd.apple.mpegurl" in query
+    }
+
+    private fun firstSafeNonAdMediaUrl(candidates: List<String>, base: URI): String? {
+        for (raw in candidates) {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || isExplicitUnsafeUrl(trimmed) || hasAudioExtension(trimmed)) continue
+            val resolved = resolveSafeUri(trimmed, base) ?: continue
+            if (!isAdOrTrackerUrl(resolved)) return resolved
+        }
+        return null
+    }
+
+    private fun isAdOrTrackerUrl(resolvedUrl: String): Boolean {
+        val host = safeUri(resolvedUrl)?.host?.lowercase(Locale.ROOT) ?: return false
+        return host.split('.').any(adHostTokens::contains)
+    }
+
+    private fun hasNonVideoAssetExtension(url: String): Boolean {
+        val path = url.substringBefore('?').substringBefore('#').lowercase(Locale.ROOT)
+        return nonVideoAssetExtensions.any(path::endsWith)
     }
 
     private fun isAudioOnlyType(type: String): Boolean {
@@ -495,19 +1094,71 @@ class LocalHtmlEvidenceParser {
 
     private companion object {
         const val MAX_HTML_BYTES = 524_288
+        const val MAX_CHARSET_SNIFF_BYTES = 2048
+        const val MAX_META_SNIFF_TAGS = 32
+        const val MAX_META_TAG_CHARS = 512
         const val MAX_JSON_LD_BLOCKS = 16
         const val MAX_JSON_LD_ITEMS = 64
+        const val MAX_MICRODATA_NODES = 16
         const val MAX_VIDEOS = 64
+        const val MAX_INLINE_SCRIPT_SCANS = 24
+        const val MAX_URL_CANDIDATES_PER_SCRIPT = 64
         const val MAX_TITLE_LEN = 512
         const val MAX_DESC_LEN = 4096
         const val MAX_DURATION_MS = 365L * 86_400_000L
         const val CONFIDENCE_JSON_LD = 90
         const val CONFIDENCE_META_PLAYER = 85
+        const val CONFIDENCE_MICRODATA = 82
         const val CONFIDENCE_DOM_VIDEO = 80
+        const val CONFIDENCE_EMBED = 75
+        const val CONFIDENCE_INLINE_CONFIG = 72
+
+        const val LAZY_CONTAINER_SELECTOR =
+            "[data-hls], [data-hls-url], [data-video-src], [data-video-url], [data-mp4], [data-stream], [data-src]"
+        val LAZY_MEDIA_ATTRS = listOf(
+            "data-hls", "data-hls-url", "data-mp4", "data-video-src", "data-video-url", "data-stream", "data-src",
+        )
+        val gb18030Charset: Charset? = try {
+            Charset.forName("GB18030")
+        } catch (_: Exception) {
+            try { Charset.forName("GBK") } catch (_: Exception) { null }
+        }
+
+        val excludedParentTags = setOf("svg", "aside", "footer", "nav", "template", "noscript")
+        val nonPlayerContainerTags = setOf("video", "source", "img", "picture", "script", "style", "link", "meta", "a", "svg")
+        val oembedTypes = setOf("application/json+oembed", "text/xml+oembed")
+        val inlineScriptTypes = setOf("application/json", "text/javascript", "application/javascript", "module")
+        val ssrVideoKeys = setOf(
+            "contenturl", "videourl", "hlsurl", "mp4url", "streamurl", "playurl", "mediaurl", "m3u8url", "file", "src", "url",
+        )
+        val genericUrlKeys = setOf("file", "src", "url")
+        val unambiguousInlineVideoKeys = setOf(
+            "hlsurl", "mp4url", "videourl", "contenturl", "streamurl", "playurl", "mediaurl", "m3u8url",
+        )
+        val rejectedInlineKeys = setOf("poster", "thumbnail", "thumbnailurl", "thumb", "image", "cover", "preload", "icon")
+        val playerConfigMarkers = listOf(
+            "jwplayer", "videojs", "dplayer", "plyr", "artplayer", "new hls", "hls.js",
+            "__next_data__", "__initial_state__", "__nuxt__", "sources", "hlsurl", "mp4url", "videourl", "contenturl",
+        )
+        val inlineStreamTypeHints = listOf(
+            "application/x-mpegurl", "application/vnd.apple.mpegurl", "video/mp4", "video/webm", "\"hls\"", "'hls'", "type:\"hls\"", "type:'hls'",
+        )
 
         val adTokens = setOf("ad", "ads", "advert", "advertisement", "sponsored")
+        val adHostTokens = setOf(
+            "ad", "ads", "adserver", "adservice", "adsystem", "doubleclick",
+            "googlesyndication", "googleadservices", "taboola", "outbrain", "moatads",
+            "adnxs", "pubmatic", "criteo",
+        )
         val videoCodecs = setOf("vp8", "vp9", "vp09", "av01", "av1", "h264", "avc1", "avc3", "hev1", "hvc1", "theora", "mpeg", "mp4v")
+        val videoStreamExtensions = setOf(".m3u8", ".mp4", ".mov", ".webm", ".mpd")
         val audioExtensions = setOf(".mp3", ".m4a", ".aac", ".wav", ".flac", ".oga", ".opus")
+        val nonVideoAssetExtensions = setOf(
+            ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".ico",
+            ".js", ".mjs", ".css", ".html", ".htm", ".xhtml", ".xml", ".json", ".txt",
+            ".woff", ".woff2", ".ttf", ".otf", ".eot", ".pdf", ".zip",
+        )
+        val whitespaceRegex = Regex("\\s+")
         val nonAlnumRegex = Regex("[^a-z0-9]+")
         val hostNameRegex = Regex("[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?")
         val ipv6HostRegex = Regex("\\[[0-9A-Fa-f:.]+\\]")

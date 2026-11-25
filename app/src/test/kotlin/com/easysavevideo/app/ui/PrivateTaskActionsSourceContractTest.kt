@@ -69,19 +69,22 @@ class PrivateTaskActionsSourceContractTest {
             "onLibrary?.let { open -> TextButton(onClick = { actions.run(open) }", "R.string.flow_savetaskscreen_2",
             "onRecord?.let { open -> TextButton(onClick = { actions.run(open) }", "R.string.flow_savetaskscreen_3",
             "BackHandler(enabled = phoneDetail) { actions.run { selectedTaskId = null } }",
+            "BackHandler(enabled = multiSelectMode && !phoneDetail) { actions.run { multiSelectMode = false; checkedTaskIds = emptySet() } }",
             "onClick = { actions.run { tabChoice = true } }", "onClick = { actions.run { tabChoice = false } }",
             "onClick = { actions.run { showLimits = !showLimits } }", "onClick = { actions.run { historyOpen = !historyOpen } }",
             "onClick = { actions.run(runtime::dismissNotice) }",
             "onClick = { actions.run { recoveryAction.invoke(ticket) } }",
             "onClick = { actions.run { recoveryAction.cancel(ticket.taskId, runtime::cancel) } }",
             "onClick = { actions.run { recoveryAction.cancel(taskId, runtime::cancel) } }",
-            "onSelect = { actions.run { selectedTaskId = record.task.taskId } }",
             "onClick = { actions.run { selectedTaskId = null } }")) assertTrue(required, screen.contains(required))
-        assertEquals(13, Regex("onClick = ").findAll(screen).count())
-        assertEquals(13, Regex("onClick = \\{ actions.run").findAll(screen).count())
-        // The list card selection is the only non-onClick callback; it is also captured.
+        val onClickCount = Regex("onClick = ").findAll(screen).count()
+        assertTrue(onClickCount >= 18)
+        assertEquals(onClickCount, Regex("onClick = \\{\\s*actions\\.run").findAll(screen).count())
+        // List card tap & long-press selection must also stay inside the captured scope.
         assertEquals(1, Regex("onSelect = ").findAll(screen).count())
-        assertEquals(1, Regex("onSelect = \\{ actions.run").findAll(screen).count())
+        assertEquals(1, Regex("onSelect = \\{\\s*actions\\.run").findAll(screen).count())
+        assertEquals(1, Regex("onLongSelect = ").findAll(screen).count())
+        assertEquals(1, Regex("onLongSelect = \\{\\s*actions\\.run").findAll(screen).count())
         assertTrue(screen.contains("onDispose { recoveryAction.close() }"))
         assertTrue(screen.contains("runtime.recoveryRetryAction { currentRecoveryAdmission(runtime) }"))
     }

@@ -27,13 +27,17 @@ class AndroidThumbnailFrame internal constructor(private var bitmap: Bitmap?) : 
     override val allocationBytes: Long = requireNotNull(bitmap).allocationByteCount.toLong()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var submittedToCanvas = false
-    @Synchronized internal fun draw(canvas: Canvas, availableWidth: Float, availableHeight: Float) {
+    @Synchronized internal fun draw(canvas: Canvas, availableWidth: Float, availableHeight: Float, centerCrop: Boolean = false) {
         val current = bitmap ?: return
-        val scale = minOf(availableWidth / width, availableHeight / height)
+        val scale = if (centerCrop) maxOf(availableWidth / width, availableHeight / height)
+        else minOf(availableWidth / width, availableHeight / height)
         val renderedWidth = width * scale; val renderedHeight = height * scale
         val left = (availableWidth - renderedWidth) / 2f; val top = (availableHeight - renderedHeight) / 2f
         submittedToCanvas = true
+        if (centerCrop) canvas.save()
+        if (centerCrop) canvas.clipRect(0f, 0f, availableWidth, availableHeight)
         canvas.drawBitmap(current, null, RectF(left, top, left + renderedWidth, top + renderedHeight), paint)
+        if (centerCrop) canvas.restore()
     }
     @Synchronized override fun close() {
         if (!submittedToCanvas) bitmap?.recycle()

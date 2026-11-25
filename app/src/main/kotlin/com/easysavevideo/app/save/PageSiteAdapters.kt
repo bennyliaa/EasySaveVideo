@@ -20,6 +20,7 @@ data class PageDomVideoSnapshot(
     val rectArea: Long = 0L,
     val inAdContainer: Boolean = false,
     val isBlob: Boolean = false,
+    val title: String? = null,
 ) {
     override fun toString() = "PageDomVideoSnapshot([redacted])"
 }
@@ -31,6 +32,7 @@ data class PageJsonLdVideoItem(
     val durationMillis: Long? = null,
     val width: Int? = null,
     val height: Int? = null,
+    val name: String? = null,
 ) {
     override fun toString() = "PageJsonLdVideoItem([redacted])"
 }

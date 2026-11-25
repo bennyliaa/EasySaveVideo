@@ -9,8 +9,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.Proxy
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
 import java.util.Locale
 import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicBoolean
@@ -96,11 +94,14 @@ class LocalVerificationEngine private constructor(private val renderer: LocalDyn
     }
     override fun isPhysicallyIdle() = !busy.get() && (renderer?.isPhysicallyIdle() != false)
     private class Stopped(val outcome: EngineOutcome) : IOException("ESV_LOCAL_STOPPED")
+    private data class BodyRead(val bytes: ByteArray, val truncated: Boolean = false)
     private data class ReadResult(
         val outcome: EngineOutcome? = null,
         val bytes: ByteArray? = null,
         val redirectTo: HttpUrl? = null,
         val robotsAllowAll: Boolean = false,
+        val truncated: Boolean = false,
+        val responseCharset: java.nio.charset.Charset? = null,
     )
 
     override fun verify(request: EngineRequest, operation: DiscoveryOperation): EngineResult {
@@ -177,16 +178,23 @@ class LocalVerificationEngine private constructor(private val renderer: LocalDyn
             }
             try {
                 fence()
-                fun readIdentityBody(stream: InputStream, length: Long, bodyCap: Long): ByteArray? {
+                fun readIdentityBody(stream: InputStream, length: Long, bodyCap: Long, allowTruncate: Boolean): BodyRead? {
                     val buffer = ByteArrayOutputStream()
                     val chunk = ByteArray(4096)
+                    var truncated = false
                     while (true) {
                         fence()
                         val room = bodyCap - buffer.size()
-                        // No cap+1 probe: unknown-length data exactly at the cap abstains.
+                        // No cap+1 probe: unknown-length robots data exactly at the cap abstains;
+                        // oversize or cap-filling HTML pages return the bounded prefix with truncated = true.
                         if (room == 0L) {
                             if (length == bodyCap) break
-                            uncertainBytes.set(true); return null
+                            if (!allowTruncate) {
+                                uncertainBytes.set(true); return null
+                            }
+                            uncertainBytes.set(true)
+                            truncated = true
+                            break
                         }
                         val n = stream.read(chunk, 0, minOf(chunk.size.toLong(), room).toInt())
                         if (n > 0) { readBytes.addAndGet(n.toLong()); buffer.write(chunk, 0, n) }
@@ -195,20 +203,25 @@ class LocalVerificationEngine private constructor(private val renderer: LocalDyn
                         if (n == 0) { uncertainBytes.set(true); return null }
                         if (length >= 0 && buffer.size().toLong() == length) break
                     }
-                    if (length >= 0 && buffer.size().toLong() != length) {
+                    if (!truncated && length >= 0 && buffer.size().toLong() != length) {
                         uncertainBytes.set(true); return null
                     }
-                    return buffer.toByteArray()
+                    return BodyRead(buffer.toByteArray(), truncated)
                 }
-                fun readGzipBody(stream: InputStream, length: Long, bodyCap: Long): ByteArray? {
+                fun readGzipBody(stream: InputStream, length: Long, bodyCap: Long, allowTruncate: Boolean): BodyRead? {
+                    var wireLimitHit = false
                     val wire = object : InputStream() {
                         var wireBytesRead: Long = 0L
                         override fun read(): Int {
                             fence()
                             if (wireBytesRead >= bodyCap) {
-                                val probe = stream.read()
-                                fence()
-                                if (probe >= 0) throw Stopped(EngineOutcome.UNKNOWN)
+                                if (!allowTruncate) {
+                                    val probe = stream.read()
+                                    fence()
+                                    if (probe >= 0) throw Stopped(EngineOutcome.UNKNOWN)
+                                    return -1
+                                }
+                                wireLimitHit = true
                                 return -1
                             }
                             val v = stream.read()
@@ -219,12 +232,26 @@ class LocalVerificationEngine private constructor(private val renderer: LocalDyn
                         override fun read(b: ByteArray, off: Int, len: Int): Int {
                             if (len == 0) return 0
                             fence()
-                            val allowance = minOf(len.toLong(), bodyCap - wireBytesRead + 1).toInt()
+                            if (wireBytesRead >= bodyCap) {
+                                if (!allowTruncate) {
+                                    val probe = stream.read()
+                                    fence()
+                                    if (probe >= 0) throw Stopped(EngineOutcome.UNKNOWN)
+                                    return -1
+                                }
+                                wireLimitHit = true
+                                return -1
+                            }
+                            val allowance = if (allowTruncate) {
+                                minOf(len.toLong(), bodyCap - wireBytesRead).toInt()
+                            } else {
+                                minOf(len.toLong(), bodyCap - wireBytesRead + 1).toInt()
+                            }
                             val n = stream.read(b, off, allowance)
                             fence()
                             if (n < 0) return -1
                             if (n == 0 || n > allowance) throw Stopped(EngineOutcome.UNKNOWN)
-                            if (wireBytesRead + n > bodyCap) throw Stopped(EngineOutcome.UNKNOWN)
+                            if (!allowTruncate && wireBytesRead + n > bodyCap) throw Stopped(EngineOutcome.UNKNOWN)
                             wireBytesRead += n
                             return n
                         }
@@ -233,24 +260,32 @@ class LocalVerificationEngine private constructor(private val renderer: LocalDyn
                     }
                     val buffer = ByteArrayOutputStream()
                     val chunk = ByteArray(4096)
+                    var truncated = false
                     try {
                         GZIPInputStream(wire, 4096).use { gzip ->
                             while (true) {
                                 fence()
                                 val room = bodyCap - buffer.size()
-                                val allowance = minOf(chunk.size.toLong(), room + 1).toInt()
+                                if (room == 0L) {
+                                    val probe = gzip.read(chunk, 0, 1)
+                                    fence()
+                                    if (probe >= 0) {
+                                        uncertainBytes.set(true)
+                                        if (!allowTruncate) return null
+                                        truncated = true
+                                    }
+                                    break
+                                }
+                                val allowance = minOf(chunk.size.toLong(), room).toInt()
                                 val n = gzip.read(chunk, 0, allowance)
                                 fence()
                                 if (n < 0) break
                                 if (n == 0) { uncertainBytes.set(true); return null }
-                                if (buffer.size().toLong() + n > bodyCap) {
-                                    uncertainBytes.set(true); return null
-                                }
                                 readBytes.addAndGet(n.toLong())
                                 buffer.write(chunk, 0, n)
                             }
                         }
-                        if (wire.read() >= 0) {
+                        if (!truncated && !wireLimitHit && wire.read() >= 0) {
                             uncertainBytes.set(true); return null
                         }
                     } catch (stopped: Stopped) {
@@ -260,15 +295,25 @@ class LocalVerificationEngine private constructor(private val renderer: LocalDyn
                         throw stopped
                     } catch (_: ZipException) {
                         fence()
-                        uncertainBytes.set(true); return null
+                        uncertainBytes.set(true)
+                        return if (allowTruncate && wireLimitHit && buffer.size() > 0) {
+                            BodyRead(buffer.toByteArray(), truncated = true)
+                        } else null
                     } catch (_: EOFException) {
                         fence()
+                        uncertainBytes.set(true)
+                        return if (allowTruncate && (wireLimitHit || buffer.size().toLong() >= bodyCap) && buffer.size() > 0) {
+                            BodyRead(buffer.toByteArray(), truncated = true)
+                        } else null
+                    }
+                    if (wireLimitHit) {
+                        uncertainBytes.set(true)
+                        truncated = true
+                    }
+                    if (!truncated && length >= 0 && wire.wireBytesRead != length) {
                         uncertainBytes.set(true); return null
                     }
-                    if (length >= 0 && wire.wireBytesRead != length) {
-                        uncertainBytes.set(true); return null
-                    }
-                    return buffer.toByteArray()
+                    return BodyRead(buffer.toByteArray(), truncated)
                 }
                 fun resolveRedirectLocation(received: Response, target: HttpUrl): HttpUrl? {
                     val locations = received.headers("Location")
@@ -331,11 +376,18 @@ class LocalVerificationEngine private constructor(private val renderer: LocalDyn
                         }
                         if (received.code != 200) { uncertainBytes.set(true); return ReadResult(EngineOutcome.UNKNOWN) }
                         val type = received.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
-                        val expectedType = if (robots) "text/plain" else "text/html"
+                        val expectedTypes = if (robots) setOf("text/plain") else setOf("text/html", "application/xhtml+xml")
                         val media = received.body?.contentType()
                         val encoding = received.header("Content-Encoding")?.trim()?.lowercase(Locale.ROOT)
-                        if (type != expectedType || media?.charset(Charsets.UTF_8) != Charsets.UTF_8 ||
-                            (encoding != null && encoding != "identity" && encoding != "gzip")) {
+                        val responseCharset = if (robots) {
+                            if (media?.charset(Charsets.UTF_8) != Charsets.UTF_8) {
+                                uncertainBytes.set(true); return ReadResult(EngineOutcome.UNKNOWN)
+                            }
+                            Charsets.UTF_8
+                        } else {
+                            received.header("Content-Type")?.let(parser::extractCharsetFromHeader)
+                        }
+                        if (type !in expectedTypes || (encoding != null && encoding != "identity" && encoding != "gzip")) {
                             uncertainBytes.set(true); return ReadResult(EngineOutcome.UNKNOWN)
                         }
                         val body = received.body ?: run { uncertainBytes.set(true); return ReadResult(EngineOutcome.UNKNOWN) }
@@ -350,15 +402,17 @@ class LocalVerificationEngine private constructor(private val renderer: LocalDyn
                             uncertainBytes.set(true); return ReadResult(EngineOutcome.DENIED)
                         }
                         if (length < -1 || declaredLength?.let { it.toLongOrNull()?.takeIf { n -> n >= 0 } } == null && declaredLength != null ||
-                            declaredLength?.toLongOrNull()?.let { length >= 0 && it != length } == true || length > bodyCap) {
+                            declaredLength?.toLongOrNull()?.let { length >= 0 && it != length } == true ||
+                            (robots && length > bodyCap)) {
                             uncertainBytes.set(true); return ReadResult(EngineOutcome.UNKNOWN)
                         }
-                        val bytes = if (encoding == "gzip") {
-                            readGzipBody(body.byteStream(), length, bodyCap)
+                        if (length > bodyCap) uncertainBytes.set(true)
+                        val bodyRead = if (encoding == "gzip") {
+                            readGzipBody(body.byteStream(), length, bodyCap, allowTruncate = !robots)
                         } else {
-                            readIdentityBody(body.byteStream(), length, bodyCap)
+                            readIdentityBody(body.byteStream(), length, bodyCap, allowTruncate = !robots)
                         } ?: return ReadResult(EngineOutcome.UNKNOWN)
-                        return ReadResult(bytes = bytes)
+                        return ReadResult(bytes = bodyRead.bytes, truncated = bodyRead.truncated, responseCharset = responseCharset)
                     } finally {
                         // Cancel before close: no response-close drain may create another body budget.
                         // Keep activeCall and the physical owner until closing actually completes.
@@ -372,6 +426,8 @@ class LocalVerificationEngine private constructor(private val renderer: LocalDyn
                 var currentUrl = url
                 var currentOrigin = initialOrigin
                 val bytes: ByteArray
+                val pageTruncated: Boolean
+                val pageCharset: java.nio.charset.Charset?
                 while (true) {
                     if (hop > 0 && validTargetUrl(currentUrl, checkAllowedOrigins = false) != currentOrigin) {
                         return@submit result(EngineOutcome.DENIED)
@@ -419,31 +475,32 @@ class LocalVerificationEngine private constructor(private val renderer: LocalDyn
                     }
                     page.outcome?.let { return@submit result(it) }
                     bytes = requireNotNull(page.bytes)
+                    pageTruncated = page.truncated
+                    pageCharset = page.responseCharset
                     break
                 }
 
                 fence()
-                val text = try {
-                    if (bytes.size !in 1..MAX_PAGE_BYTES.toInt()) null
-                    else Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                        .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
-                } catch (_: Exception) { null }
+                val text = if (bytes.size !in 1..MAX_PAGE_BYTES.toInt()) null else {
+                    parser.decodeHtmlBytes(bytes, pageCharset)
+                }
                 val document = text?.let { Jsoup.parse(it, currentUrl.toString()) }
                 fence()
                 val static = document?.let { parser.parseDocument(it, currentUrl.toString()) }
                 fence()
+                val redirectedUrl = currentUrl.toString().takeIf { hop > 0 && it != request.candidate.pageUrl }
                 if (static != null) {
                     return@submit result(
                         EngineOutcome.PAGE_EVIDENCE,
                         evidence = EngineEvidence.HTML_VIDEO,
-                        raw = static.raw.copy(pageUrl = request.candidate.pageUrl),
+                        raw = static.raw.copy(pageUrl = request.candidate.pageUrl, resolvedPageUrl = redirectedUrl),
                     )
                 }
                 if (document != null && parser.isStandaloneChallenge(document)) {
                     refuseOrigin(currentOrigin)
                     return@submit result(EngineOutcome.DENIED)
                 }
-                if (request.dynamicAllowed && renderer != null && request.deadlineMonotonicMillis - monotonicMillis() >= 250) {
+                if (!pageTruncated && request.dynamicAllowed && renderer != null && request.deadlineMonotonicMillis - monotonicMillis() >= 250) {
                     fence()
                     val rendered = renderer.render(bytes, request, operation)
                     fence()
@@ -453,7 +510,7 @@ class LocalVerificationEngine private constructor(private val renderer: LocalDyn
                         return@submit result(
                             EngineOutcome.PAGE_EVIDENCE,
                             evidence = EngineEvidence.DYNAMIC_VIDEO,
-                            raw = dynamic.raw.copy(pageUrl = request.candidate.pageUrl),
+                            raw = dynamic.raw.copy(pageUrl = request.candidate.pageUrl, resolvedPageUrl = redirectedUrl),
                         )
                     }
                 }

@@ -36,34 +36,34 @@ class HistoryRuntimeWiringContractTest {
         assertTrue(host.contains("private val ordinaryHistory: AndroidHistoryRuntime? = null"))
         assertTrue(host.contains("private fun entryLive(entry: Entry): Boolean = !closed && !closing"))
         assertTrue(host.contains("private fun isSelected(entry: Entry): Boolean = !privacyBlocked && entry.owner === controller"))
-        val start = host.substringAfter("override fun onPageStarted").substringBefore("override fun onPageFinished")
-        for (required in listOf("view !== entry.view", "entry.admission?.onStarted(address.value) != true",
-            "val acceptedStart = owner.acceptPageStarted", "entry.historyRecorder?.started(request",
+        val start = host.substringAfter("override fun onPageStart(").substringBefore("override fun onProgressChange(")
+        for (required in listOf("session !== entry.geckoSession", "entry.admission?.onStarted(address.value) != true",
+            "val acceptedStart = owner.acceptPageStarted", "entry.historyRecorder?.started(",
             "acceptedStart = acceptedStart", "currentEntry = current(entry) === request && !entry.suppressed",
             "active = entryLive(entry) && isSelected(entry) && foreground && browserSurfaceAllowed()")) assertTrue(required, start.contains(required))
-        val finish = host.substringAfter("override fun onPageFinished").substringBefore("override fun doUpdateVisitedHistory")
-        for (required in listOf("view !== entry.view", "verifiedMainAddress(entry, url)",
+        val finish = host.substringAfter("override fun onPageStop(").substringBefore("override fun onSessionStateChange(")
+        for (required in listOf("session !== entry.geckoSession", "verifiedMainAddress(entry, url)",
             "entry.admission?.accepts(address.value) != true", "val acceptedFinish = owner.acceptPageFinished",
-            "if (acceptedFinish)", "entry.historyRecorder?.finished(request", "view, view.url, address.value",
+            "if (acceptedFinish)", "entry.historyRecorder?.finished(", "entry.view, entry.currentUrl, address.value",
             "currentEntry = current(entry) === request && !entry.suppressed", "acceptedFinish = true",
             "active = entryLive(entry) && isSelected(entry) && foreground && browserSurfaceAllowed()")) assertTrue(required, finish.contains(required))
         assertTrue(finish.indexOf("owner.acceptPageFinished") < finish.indexOf("entry.historyRecorder?.finished"))
     }
     @Test fun restoredStateAndHistoryApiCannotArmOrProduceVisits() {
         val host = source("browser/SystemBrowserHost.kt")
-        val ensure = host.substringAfter("private fun ensureEntry").substringBefore("private fun trimViews")
-        assertTrue(ensure.contains("ordinaryHistory?.recorder(ref, view)")); assertTrue(ensure.contains("view.restoreState(it)"))
+        val ensure = host.substringAfter("private fun ensureEntry(").substringBefore("private fun trimViews(")
+        assertTrue(ensure.contains("ordinaryHistory?.recorder(ref, view)")); assertTrue(ensure.contains("geckoSession::restoreState"))
         assertFalse(ensure.contains("controlledNavigationRequested"))
         assertTrue(ensure.contains("if (session != null) null else ordinaryHistory?.recorder(ref, view)"))
-        assertTrue(ensure.contains("if (session == null) history.remove(ref.tabId)?.let { view.restoreState(it) }"))
+        assertTrue(ensure.contains("history.remove(ref.tabId)?.let { serialized ->"))
         // Shared moveHistory replaces separate back/forward arming sites; reload routes via loadOwned.
         val move = host.substringAfter("private fun moveHistory(").substringBefore("fun reload()")
-        assertTrue(move.contains("if (delta < 0) entry.view.goBack() else entry.view.goForward()"))
-        assertTrue(move.contains("entry.historyRecorder?.controlledNavigationRequested()"))
-        assertTrue(move.indexOf("historyRecorder?.controlledNavigationRequested()") < move.indexOf("entry.view.goBack()"))
+        assertTrue(move.contains("if (delta < 0) old.geckoSession.goBack() else old.geckoSession.goForward()"))
+        assertTrue(move.contains("old.historyRecorder?.controlledNavigationRequested()"))
+        assertTrue(move.indexOf("historyRecorder?.controlledNavigationRequested()") < move.indexOf("old.geckoSession.goBack()"))
         assertTrue(host.substringAfter("fun reload()").substringBefore("fun stopSelected()").contains("loadOwned(request,"))
         assertTrue(host.contains("private fun canAct(): Boolean = !closed && !closing"))
-        val history = host.substringAfter("override fun doUpdateVisitedHistory").substringBefore("override fun onReceivedError")
+        val history = host.substringAfter("override fun onLocationChange(").substringBefore("override fun onLoadError(")
         assertFalse(history.contains("historyRecorder"))
         assertEquals(2, Regex("historyRecorder\\?\\.controlledNavigationRequested\\(\\)").findAll(host).count())
     }

@@ -318,7 +318,7 @@ Google Play / App Store / 其他市场 / FakeEntitlementSource
 
 Release 只记录必要 ERROR 技术日志，不记录普通业务过程、关键词、浏览历史、视频内容、Provider 结果、Cookie、Token、PIN、密码、密钥或私密媒体。日志必须轮转、限额、过期清理，默认不上传。正常进度更新是 UI/功能状态，不得借故变成行为日志。
 
-所有模块遵循 Fault Isolation + Self Recovery + Graceful Degradation。每个异步操作有 timeout、cancel、bounded retry、terminal state；Provider、WebView、Save、Recorder、Encoder 分别隔离。用户始终有可操作的稳定页面。原子更新与 Recovery Check 详见 02/04。
+所有模块遵循 Fault Isolation + Self Recovery + Graceful Degradation。每个异步操作有 timeout、cancel、bounded retry、terminal state；Provider、Browser（GeckoView）、Save、Recorder、Encoder 分别隔离。用户始终有可操作的稳定页面。原子更新与 Recovery Check 详见 02/04。
 
 ## 11. 保留需求与明确未承诺事项
 

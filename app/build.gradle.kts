@@ -16,6 +16,7 @@ android {
         targetSdk = 36
         versionCode = 9
         versionName = "0.9.0-ui-dev"
+        ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "com.easysavevideo.app.validation.OwnedVerificationInstrumentation"
         // Explicit build identity only. A channel does not select billing or authorize release.
         val distributionChannel = providers.gradleProperty("esv.distribution.channel").orElse("unconfigured").get()
@@ -41,8 +42,18 @@ android {
 dependencies {
     // Exact reviewed Coil core-only graph; network fetching remains the original ESV adapter.
     implementation("io.coil-kt.coil3:coil-core:3.3.0")
-    // Exact official WebKit 1.17.1 admission; runtime privacy still feature-gated.
-    implementation("androidx.webkit:webkit:1.17.1")
+    // Mozilla GeckoView 153 (MPL-2.0) + Apache-2.0 SnakeYAML only; existing reviewed
+    // Kotlin 2.2.10, AndroidX Core 1.15.0, Lifecycle 2.8.7, Compose 1.8.3, and Media3 1.11.1
+    // remain 100% byte-identical, and proprietary GMS play-services-fido is excluded.
+    implementation("org.mozilla.geckoview:geckoview-arm64-v8a:153.0.20260810162159") {
+        exclude(group = "org.jetbrains.kotlin")
+        exclude(group = "androidx.annotation")
+        exclude(group = "androidx.collection")
+        exclude(group = "androidx.core")
+        exclude(group = "androidx.lifecycle")
+        exclude(group = "androidx.media3")
+        exclude(group = "com.google.android.gms")
+    }
     implementation("com.squareup.okhttp3:okhttp:4.12.0") {
         // Already reviewed runtime bytes; the main anonymous-image adapter also requires compile visibility.
         exclude(group = "org.jetbrains.kotlin")
@@ -90,11 +101,11 @@ val contractResourceInputs = fileTree("src/main/res") {
     for (locale in listOf("values", "values-zh-rCN")) {
         for (resource in listOf(
             "private_recording.xml", "editor_back.xml", "settings_discovery.xml", "settings_privacy.xml", "settings_entitlements.xml", "settings_destination.xml", "settings_browser.xml", "save_concurrency.xml", "save_normalization.xml",
-            "recording_notification.xml", "save_authentication_origin.xml", "save_runtime_notice.xml", "save_authentication_navigation.xml", "save_display.xml", "discovery_body.xml", "discovery_recovery.xml", "discovery_address.xml", "discovery_pending.xml", "input_clear.xml",
+            "recording_notification.xml", "save_authentication_origin.xml", "save_runtime_notice.xml", "save_authentication_navigation.xml", "save_display.xml", "discovery_body.xml", "discovery_recovery.xml", "discovery_address.xml", "discovery_pending.xml", "discovery_pending_cues.xml", "input_clear.xml",
             "ordinary_destination.xml", "ordinary_destination_display.xml", "browser_copy.xml", "bookmark_panel.xml", "history_panel.xml", "browser_permission_notice.xml", "browser_cookie_clear.xml", "save_wifi.xml", "editor_defaults.xml", "video_presence.xml", "browser_js_dialog.xml", "new_tab_search.xml", "directory_batch.xml", "discovery_copy.xml", "discovery_layout.xml",
             "discovery_presentation.xml", "discovery_power.xml", "searxng_settings.xml", "verification_candidate_scope.xml", "filter_copy.xml", "finite_i18n.xml", "save_failure_guidance.xml",
             "library_batch_export.xml", "export_recovery.xml", "save_recovery.xml", "save_evaluation.xml", "save_method_settings.xml", "library_multi.xml", "library_display.xml", "provider_copy.xml",
-            "provider_dialog.xml", "declarative_provider.xml", "discovery_open_sources.xml", "discovery_options.xml", "media_player.xml", "region_validation.xml", "responsive_panes.xml", "runtime_messages.xml", "vault_runtime.xml", "vault_playback.xml", "vault_auto_lock_settings.xml", "vault_thumbnails.xml", "library_v5.xml", "settings_v6.xml", "recording_v7.xml", "editor_preview_v7.xml", "settings_browser_v7.xml", "discovery_controls_v7.xml", "final_*.xml"
+            "provider_dialog.xml", "declarative_provider.xml", "discovery_open_sources.xml", "discovery_options.xml", "discovery_blacklist.xml", "discovery_site_mode.xml", "media_player.xml", "region_validation.xml", "responsive_panes.xml", "runtime_messages.xml", "vault_runtime.xml", "vault_playback.xml", "vault_auto_lock_settings.xml", "vault_thumbnails.xml", "library_v5.xml", "settings_v6.xml", "recording_v7.xml", "editor_preview_v7.xml", "settings_browser_v7.xml", "discovery_controls_v7.xml", "final_*.xml"
         )) include("$locale/$resource")
     }
 }
@@ -136,6 +147,7 @@ val contractSourceInputs = files(
     "src/main/kotlin/com/easysavevideo/app/discovery/thumbnail/GenericDiscoveryThumbnailReader.kt",
     "src/main/kotlin/com/easysavevideo/app/discovery/thumbnail/AndroidDiscoveryThumbnails.kt",
     "src/main/kotlin/com/easysavevideo/app/ui/DiscoveryVerificationResources.kt",
+    "src/main/kotlin/com/easysavevideo/app/ui/PendingCandidateCueResources.kt",
     "src/main/res/values/flow_states.xml",
     "src/main/res/values-zh-rCN/flow_states.xml",
     "src/main/kotlin/com/easysavevideo/app/ui/DiscoveryAddressInput.kt",
@@ -305,6 +317,7 @@ val contractSourceInputs = files(
     "src/main/kotlin/com/easysavevideo/app/discovery/AndroidDiscoveryController.kt",
     "src/main/kotlin/com/easysavevideo/app/ui/DiscoveryOptionsUi.kt",
     "src/main/kotlin/com/easysavevideo/app/ui/DiscoveryPowerControls.kt",
+    "src/main/kotlin/com/easysavevideo/app/ui/DiscoverySiteModePanel.kt",
     "src/main/kotlin/com/easysavevideo/app/ui/DiscoveryScreen.kt",
     "src/main/kotlin/com/easysavevideo/app/browser/SystemBrowserHost.kt",
     "src/main/kotlin/com/easysavevideo/app/browser/history/AndroidHistoryRuntime.kt",
@@ -412,8 +425,8 @@ tasks.configureEach {
 android {
     buildTypes {
         getByName("debug") {
-            buildConfigField("String", "COMMONS_CONTACT", "\"bennyliaa@gmail.com\"")
-            buildConfigField("boolean", "COMMONS_ENABLED", "true")
+            buildConfigField("String", "COMMONS_CONTACT", "\"\"")
+            buildConfigField("boolean", "COMMONS_ENABLED", "false")
         }
     }
 }

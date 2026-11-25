@@ -24,6 +24,7 @@
     <string name="discovery_visual_page_current">第 %1$d 页，当前页</string>
     <string name="discovery_visual_status_details">状态详情</string>
     <string name="discovery_visual_status_hide">收起状态详情</string>
+    <string name="discovery_clear_results">清除结果</string>
     <string name="discovery_visual_empty_change_source">更换来源</string>
     <string name="discovery_visual_empty_adjust_filters">调整筛选</string>
     <string name="discovery_visual_empty_safe_search">关闭安全搜索…</string>

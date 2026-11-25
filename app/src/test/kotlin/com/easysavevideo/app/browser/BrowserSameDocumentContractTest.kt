@@ -13,19 +13,19 @@ class BrowserSameDocumentContractTest {
 
     @Test fun hostBindsAcceptedRevisionAndExactOrdinaryEntryToPostReadSynchronization() {
         val host = source("browser/SystemBrowserHost.kt")
-        val history = host.substringAfter("override fun doUpdateVisitedHistory").substringBefore("override fun onReceivedError")
+        val history = host.substringAfter("override fun onLocationChange(").substringBefore("override fun onLoadError(")
         for (required in listOf("val owner = entry.owner", "val request = current(entry)",
             "val observedAddress = entry.inspectionDocument.address", "val observedRevision = entry.inspectionDocument.revision",
             "entry.session == null && owner === ordinaryController && request != null",
-            "BrowserSameDocumentUpdate.accept(owner, request, entry.inspectionDocument,",
-            "observedAddress, observedRevision", "canGoBack = { view.canGoBack() }", "canGoForward = { view.canGoForward() }",
-            "viewUrl = { view.url }", "view === entry.view && entry.owner === owner && owner === ordinaryController",
-            "current(entry) === request && !entry.suppressed",
-            "entry.admission?.hasStarted() == true", "})) publish()")) assertTrue(required, history.contains(required))
+            "BrowserSameDocumentUpdate.accept(", "owner, request, entry.inspectionDocument,",
+            "observedAddress, observedRevision,", "canGoBack = { entry.canGoBack }, canGoForward = { entry.canGoForward },",
+            "viewUrl = { entry.currentUrl },", "entry.geckoSession === session && entry.owner === owner && owner === ordinaryController &&",
+            "current(entry) === request && !entry.suppressed &&",
+            "entry.admission?.hasStarted() == true", ")) publish()")) assertTrue(required, history.contains(required))
         assertTrue(history.indexOf("val request = current(entry)") < history.indexOf("entry.inspectionDocument.history"))
         assertTrue(history.indexOf("entry.inspectionDocument.history") < history.indexOf("val observedRevision"))
         assertTrue(history.indexOf("val observedRevision") < history.indexOf("BrowserSameDocumentUpdate.accept"))
-        val synchronization = history.substringAfter("if (entry.session == null && owner === ordinaryController")
+        val synchronization = history.substringAfter("else if (entry.session == null && owner === ordinaryController")
         assertFalse(synchronization.contains("isSelected")); assertFalse(synchronization.contains("foreground"))
         assertFalse(synchronization.contains(".accepts(")); assertFalse(synchronization.contains("stopReason"))
         val live = host.substringAfter("private fun entryLive(entry: Entry)").substringBefore("private fun isSelected")
@@ -60,8 +60,8 @@ class BrowserSameDocumentContractTest {
         val host = source("browser/SystemBrowserHost.kt")
         val reload = host.substringAfter("fun reload()").substringBefore("fun back()")
         assertTrue(reload.contains("touched()")); assertTrue(reload.contains("owner.reload(")); assertTrue(reload.contains("loadOwned("))
-        val owned = host.substringAfter("private fun loadOwned(").substringBefore("override fun stop(")
-        assertTrue(owned.contains("request.address")); assertTrue(owned.contains("entry.view.loadUrl(address.value)"))
+        val owned = host.substringAfter("private fun loadOwned(").substringBefore("fun back():")
+        assertTrue(owned.contains("request.address")); assertTrue(owned.contains("entry.geckoSession.loadUri(address.value)"))
     }
 
     @Test fun checkpointAndExplicitResumeKeepTheirExistingOrdinaryOriginBoundary() {
@@ -72,8 +72,8 @@ class BrowserSameDocumentContractTest {
         val runtime = source("save/AndroidSaveRuntime.kt")
         val lease = runtime.substringAfter("private fun leaseFor(").substringBefore("fun canSave(")
         assertTrue(lease.contains("if (browser.isPrivateMode) throw SaveFailure(SaveError.SOURCE_RESELECTION_REQUIRED)"))
-        assertTrue(lease.contains("page?.loadState == BrowserLoadState.READY && view?.url == page.address?.value && sameOrigin(page.address?.value, url.value)"))
-        assertTrue(lease.indexOf("if (browser.isPrivateMode)") < lease.indexOf("CookieManager.getInstance().getCookie"))
+        assertTrue(lease.contains("page?.loadState == BrowserLoadState.READY && sameOrigin(page.address?.value, url.value)"))
+        assertTrue(lease.indexOf("if (browser.isPrivateMode)") < lease.indexOf("browser.ordinarySameOriginCookie(url.value)"))
         val resume = runtime.substringAfter("private fun continueResumedAdmission(").substringBefore("fun canSave(")
         assertTrue(resume.contains("if (record.request.isPrivateNetwork && record.transfer == null)"))
         assertTrue(resume.contains("entry.refreshForExplicitResume()"))
@@ -82,14 +82,14 @@ class BrowserSameDocumentContractTest {
 
     @Test fun historyKeepsInspectionInvalidationAndDoesNotCreateVisitSaveOrRecordingCommands() {
         val host = source("browser/SystemBrowserHost.kt")
-        val history = host.substringAfter("override fun doUpdateVisitedHistory").substringBefore("override fun onReceivedError")
+        val history = host.substringAfter("override fun onLocationChange(").substringBefore("override fun onLoadError(")
         for (required in listOf("entry.captureDocumentIdentity = Any(); authenticationDocuments.invalidate(entry)",
-            "entry.inspectionDocument.history(url, view.url, isReload", "current(entry) != null && !entry.suppressed",
-            "entry.admission?.hasStarted() == true", "tab?.loadState == BrowserLoadState.READY"))
+            "url, entry.currentUrl, false,", "request != null && !entry.suppressed && entry.admission?.hasStarted() == true",
+            "tab?.loadState != BrowserLoadState.READY"))
             assertTrue(required, history.contains(required))
         for (forbidden in listOf("historyRecorder?.", "inspectFromUserClick", "recordSeen", ".stop(", ".discard(", "beginNavigation(", "CookieManager"))
             assertFalse(forbidden, history.contains(forbidden))
-        val finish = host.substringAfter("override fun onPageFinished").substringBefore("override fun doUpdateVisitedHistory")
+        val finish = host.substringAfter("override fun onPageStop(").substringBefore("override fun onSessionStateChange(")
         assertTrue(finish.contains("verifiedMainAddress(entry, url) ?: return"))
         assertTrue(finish.contains("entry.admission?.accepts(address.value) != true"))
         assertTrue(finish.contains("if (tab.loadState != BrowserLoadState.LOADING) return"))

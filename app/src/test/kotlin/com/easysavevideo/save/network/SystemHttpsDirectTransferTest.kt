@@ -491,6 +491,41 @@ class SystemHttpsDirectTransferTest {
         assertTrue(response.closed && storage.closed)
     }
 
+    @Test fun refererAndOriginSentOnFirstHopOnlyAndStrippedOnRedirect() {
+        val leases = RequestContextLeaseStore()
+        val ref = leases.put(
+            url,
+            cookie = "sid=secret",
+            referer = "https://iframe.example.invalid/embed?id=1",
+            origin = "https://iframe.example.invalid",
+        )
+        val hop1 = ScriptedResponse(
+            status = 302,
+            headers = mapOf("Location" to "https://cdn-redirect.example.invalid/final.mp4"),
+        )
+        val hop2 = ScriptedResponse(
+            status = 200,
+            body = GeneratedInput(4),
+            headers = headers(4),
+        )
+        val storage = CountingStaging()
+        SystemHttpsDirectTransfer(storage, leases, connections = ScriptedFactory(hop1, hop2)).transfer(
+            resource(ref),
+            artifact,
+            null,
+            operation(),
+            limits(),
+            Progress(),
+        )
+        assertEquals("sid=secret", hop1.requestHeaders["Cookie"])
+        assertEquals("https://iframe.example.invalid/embed?id=1", hop1.requestHeaders["Referer"])
+        assertEquals("https://iframe.example.invalid", hop1.requestHeaders["Origin"])
+        assertNull(hop2.requestHeaders["Cookie"])
+        assertNull(hop2.requestHeaders["Referer"])
+        assertNull(hop2.requestHeaders["Origin"])
+        assertEquals(4L, storage.size)
+    }
+
     private fun headers(size: Long, vararg overrides: Pair<String, String>) = linkedMapOf("Content-Length" to "$size", "Content-Type" to "video/mp4", "ETag" to "\"version-1\"").apply { putAll(overrides) }
     private fun fails(code: SaveError, action: () -> Any?): SaveFailure {
         try { action(); fail("Expected $code") } catch (failure: SaveFailure) { assertEquals(code, failure.code); return failure }

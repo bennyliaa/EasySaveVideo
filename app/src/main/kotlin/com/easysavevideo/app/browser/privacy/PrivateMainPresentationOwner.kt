@@ -2,7 +2,6 @@ package com.easysavevideo.app.browser.privacy
 
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -27,7 +26,7 @@ internal class PrivateMainPresentationOwner(
     private val captureDrained: () -> Boolean,
     private val captureExceptionInactive: () -> Boolean,
     private val protectForPresentationTransition: () -> Boolean,
-    private val audioDisposition: (WebView) -> PrivateBrowsingAudioDisposition,
+    private val audioDisposition: (View) -> PrivateBrowsingAudioDisposition,
     private val continuousCaptureAuthorized: () -> Boolean = { false },
     private val independentRecordingOwner: () -> Boolean = { false },
     private val vault: () -> VaultProtectedHost? = { null },
@@ -65,7 +64,7 @@ internal class PrivateMainPresentationOwner(
     override fun isVisible(claim: PrivateBrowsingPresentationClaim): Boolean = current?.let {
         it.claim === claim && appliedCurrent(it) && guard.hasVisiblePrivatePresentation(claim.targetIdentity, claim.presentationIdentity)
     } == true
-    override fun captureAudioDisposition(view: WebView) = audioDisposition(view)
+    override fun captureAudioDisposition(view: View) = audioDisposition(view)
 
     /** The guard invokes this on every revocation; reveal below separately publishes a fresh epoch. */
     fun inputRevoked() { if (!closed) { inputEpoch++; invalidateChildComposition() } }

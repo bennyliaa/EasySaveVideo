@@ -18,4 +18,16 @@
     <string name="task_v3_recovery_title">Unfinished tasks found</string>
     <string name="task_v3_empty_tab">No tasks here.</string>
     <string name="task_v3_limits">Limits</string>
+    <string name="task_v3_select_mode">Select</string>
+    <string name="task_v3_select_done">Cancel</string>
+    <string name="task_v3_select_all">Select all</string>
+    <string name="task_v3_select_none">Clear all</string>
+    <string name="task_v3_selected_count">%1$d selected</string>
+    <string name="task_v3_delete">Delete</string>
+    <string name="task_v3_delete_single_title">Delete download task?</string>
+    <string name="task_v3_delete_batch_title">Delete %1$d download tasks?</string>
+    <string name="task_v3_delete_body">Active tasks will be stopped and removed from this list. Videos already saved to the library will not be deleted.</string>
+    <string name="task_v3_delete_confirm">Delete</string>
+    <string name="task_v3_delete_cancel">Cancel</string>
+    <string name="task_v3_long_press_delete">Delete task</string>
 </resources>

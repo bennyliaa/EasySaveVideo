@@ -11,6 +11,7 @@ import com.easysavevideo.app.vault.*
 import com.easysavevideo.app.ui.RecordingSessionControls
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -30,6 +31,7 @@ import com.easysavevideo.app.ui.RuntimeMessageCopy
 import com.easysavevideo.app.ui.RuntimeMessageText
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import android.view.View
 import android.view.ViewGroup
 import com.easysavevideo.app.browser.privacy.*
 import com.easysavevideo.app.recording.PrivateRecordingBridge
@@ -131,7 +133,7 @@ class MainActivity : ComponentActivity() {
         previewReceipt == null && libraryPreviewReference == null && saves.segmentRecording?.previewActive != true
     private fun captureSourcesDrained() = ::privateRecording.isInitialized &&
         privateRecording.captureSourceDrained && saves.recordingSourceObligationsDrained()
-    private fun captureAudioDisposition(view: android.webkit.WebView): PrivateBrowsingAudioDisposition = when {
+    private fun captureAudioDisposition(view: View): PrivateBrowsingAudioDisposition = when {
         !::privateRecording.isInitialized -> PrivateBrowsingAudioDisposition.OWNED_OR_UNCERTAIN
         saves.continuousRecordingAuthorization != null -> PrivateBrowsingAudioDisposition.AUTHORIZED_CONTINUOUS_CAPTURE
         !privateRecording.hasSetupOwner && captureSourcesDrained() && !recordingConsent.requestInFlight ->
@@ -185,14 +187,22 @@ class MainActivity : ComponentActivity() {
     private var initialDestination = EsvDestination.DISCOVER
     private var activeDestination by mutableStateOf(EsvDestination.DISCOVER)
     private var newTabInputGeneration by mutableLongStateOf(0L)
-    private fun navigate(destination: EsvDestination) {
+    private val discoverBrowserResume = com.easysavevideo.app.ui.shell.DiscoverBrowserResumeState()
+    private var suppressingDiscoverResumeReset = false
+    private fun navigate(requested: EsvDestination) {
+        val controller = navController
+        val currentRoute = controller?.currentDestination?.route?.let(EsvDestination::fromRoute) ?: activeDestination
+        val hasLoadedTab = ::browser.isInitialized && browser.state.tabs.any { it.address != null }
+        val destination = discoverBrowserResume.resolve(currentRoute, requested, hasLoadedTab)
         if (destination == EsvDestination.VAULT && (!AndroidVaultRuntimeEntry.ENABLED || vaultHost == null ||
                 browser.isPrivateMode || privateWindowGuard.hasContinuousCaptureAuthorization || !captureSourcesDrained())) return
         if (destination == EsvDestination.VAULT && vaultHost?.attach() != true) return
-        val controller = navController ?: return
+        if (controller == null) return
         if (controller.currentDestination?.route != destination.route && !protectBeforePresentationMove()) return
         if (!prepareRouteMode(destination)) return
-        dispatchEsvNavigation(controller.currentDestination?.route, destination, onLeaving = {
+        val preserveResume = destination != EsvDestination.DISCOVER
+        if (preserveResume) suppressingDiscoverResumeReset = true
+        try { dispatchEsvNavigation(controller.currentDestination?.route, destination, onLeaving = {
             newTabInputGeneration++
             if (::browser.isInitialized) { browser.setJsDialogUiVisible(false); browser.setVideoPresenceUiVisible(false) }
             libraryBatchExportSelection=null
@@ -209,12 +219,19 @@ class MainActivity : ComponentActivity() {
                         restoreState = true
                     }
                 }
+            } else if (target == EsvDestination.BROWSER && currentRoute in EsvDestination.roots && currentRoute != EsvDestination.DISCOVER) {
+                controller.navigate(target.route) {
+                    launchSingleTop = true
+                    popUpTo(EsvDestination.DISCOVER.route) { saveState = true }
+                }
             } else {
                 controller.navigate(target.route) { launchSingleTop = true }
             }
-        })
+        }) } finally { suppressingDiscoverResumeReset = false }
     }
     private fun backTo(destination: EsvDestination = EsvDestination.DISCOVER) {
+        val currentRoute = navController?.currentDestination?.route?.let(EsvDestination::fromRoute) ?: activeDestination
+        discoverBrowserResume.clearOnBackFromBrowser(currentRoute)
         if (!protectBeforePresentationMove()) return
         if (navController?.popBackStack() != true) navigate(destination)
     }
@@ -457,7 +474,7 @@ class MainActivity : ComponentActivity() {
                 val protected = privateRecording.protectForLifecycle()
                 return reserved && protected
             }
-            override fun allowVisibleAudio(view: android.webkit.WebView): Boolean = when (captureAudioDisposition(view)) {
+            override fun allowVisibleAudio(view: View): Boolean = when (captureAudioDisposition(view)) {
                 PrivateBrowsingAudioDisposition.NO_CAPTURE_OWNER -> isForeground && hasFocusedWindow && actualBrowserPresentation()
                 PrivateBrowsingAudioDisposition.AUTHORIZED_CONTINUOUS_CAPTURE ->
                     isForeground && hasFocusedWindow && actualBrowserPresentation()
@@ -543,6 +560,9 @@ class MainActivity : ComponentActivity() {
                             if (::saves.isInitialized) saves.libraryExports?.cancelBatchForLeavingLibrary()
                         }
                         activeDestination = nextDestination
+                        if (!suppressingDiscoverResumeReset && nextDestination == EsvDestination.DISCOVER) {
+                            discoverBrowserResume.reset()
+                        }
                         vaultHost?.observePresence(); drainOrdinaryVaultRetirements()
                         if (activeDestination != EsvDestination.BROWSER) { browser.setJsDialogUiVisible(false); browser.setVideoPresenceUiVisible(false) }
                     }
@@ -562,14 +582,33 @@ class MainActivity : ComponentActivity() {
                 }
                 val fullscreen = browser.fullScreenView != null
                 DisposableEffect(fullscreen) {
+                    val previousCutoutMode = window.attributes.layoutInDisplayCutoutMode
                     if (fullscreen) {
-                        window.insetsController?.hide(WindowInsets.Type.systemBars())
+                        window.insetsController?.let { controller ->
+                            controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                            controller.hide(WindowInsets.Type.systemBars())
+                        }
+                        window.attributes = window.attributes.apply {
+                            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                        }
                         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     } else {
                         window.insetsController?.show(WindowInsets.Type.systemBars())
+                        window.attributes = window.attributes.apply {
+                            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                        }
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                     }
-                    onDispose { window.insetsController?.show(WindowInsets.Type.systemBars()); window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+                    onDispose {
+                        window.insetsController?.show(WindowInsets.Type.systemBars())
+                        window.attributes = window.attributes.apply {
+                            layoutInDisplayCutoutMode = previousCutoutMode
+                        }
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
                 }
                 val repository = saves.libraryRepository
                 val library = remember(repository) { repository?.let { AndroidLibraryRuntime(it, runtimeText) } }

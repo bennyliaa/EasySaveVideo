@@ -169,9 +169,12 @@ class SystemHttpsHlsFetcher(
                     connection.setRequestProperty("Accept-Encoding", "identity")
                     connection.setRequestProperty("Accept", type.accept)
                     connection.setRequestProperty("Connection", "close")
-                    // Leases are exact-source-URL only, and NEVER follow a redirect or a playlist URI.
+                    // Leases are exact-source-URL only for credentials; public Referer/Origin context may apply on first hop of sub-manifests/segments.
                     if (type == ResourceType.PLAYLIST && hop == 0 && HttpsRequestPolicy.canonical(selected) == HttpsRequestPolicy.canonical(target)) {
                         requestContexts.headers(resource.requestContextRef, selected, target, true)
+                            .forEach { (name, value) -> guard.check(); connection.setRequestProperty(name, value) }
+                    } else if (hop == 0) {
+                        requestContexts.navigationHeaders(resource.requestContextRef, target, true)
                             .forEach { (name, value) -> guard.check(); connection.setRequestProperty(name, value) }
                     }
                     guard.check()

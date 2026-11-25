@@ -1,7 +1,6 @@
 package com.easysavevideo.discovery
 
 import com.easysavevideo.core.model.RepeatPolicy
-import java.text.Normalizer
 import java.util.Locale
 
 data class PoolEntry(val result: VideoSearchResult, val discoveredAtEpochMillis: Long, val order: Long)
@@ -82,7 +81,7 @@ class ResultPool(private val capacity: Int = 500) {
         val usedAliases = state.entries.filter { it.result.resultId in allocated }.flatMap { it.result.identityAliases }.toMutableSet()
         val eligible = state.entries.filter { it.result.resultId !in allocated && SeenHistoryPolicy.allows(policy, history(it.result)) }
         val sorted = if (sortOrder == ResultSort.RELEVANCE && query.isNotBlank()) {
-            val terms = parseQueryTerms(query)
+            val terms = QueryRelevanceMatcher.parseQueryTerms(query)
             if (terms == null) {
                 eligible.sortedWith(compareBy<PoolEntry> { SeenHistoryPolicy.priority(policy, history(it.result)) }
                     .thenBy { it.order }.thenBy { it.result.resultId })
@@ -167,14 +166,6 @@ class ResultPool(private val capacity: Int = 500) {
         )
     }
 
-    private data class QueryTerms(
-        val normQuery: String,
-        val wordTokens: List<String>,
-        val cjkPhrases: List<String>,
-        val cjkBigrams: List<String>,
-        val cjkUnigrams: List<String>,
-    )
-
     private data class ScoredEntry(val entry: PoolEntry, val score: Int, val bucket: Int)
 
     private fun rankByRelevance(entries: List<PoolEntry>, terms: QueryTerms): List<PoolEntry> {
@@ -213,70 +204,7 @@ class ResultPool(private val capacity: Int = 500) {
     }
 
     private fun scoreResult(result: VideoSearchResult, terms: QueryTerms): Int {
-        var score = 0
-        val title = result.title?.let(::normalizeText)
-        if (!title.isNullOrEmpty()) {
-            if (title == terms.normQuery) score += 500
-            else if (title.contains(terms.normQuery)) score += 300
-
-            var matchedWords = 0
-            for (token in terms.wordTokens) {
-                if (containsWholeWord(title, token)) {
-                    score += 150
-                    matchedWords++
-                } else if (title.contains(token)) {
-                    score += 100
-                    matchedWords++
-                }
-            }
-            if (terms.wordTokens.isNotEmpty() && matchedWords == terms.wordTokens.size) {
-                score += 100
-            }
-
-            for (phrase in terms.cjkPhrases) {
-                if (phrase != terms.normQuery && title.contains(phrase)) score += 140
-            }
-            for (bigram in terms.cjkBigrams) {
-                if (title.contains(bigram)) score += 80
-            }
-            var matchedCjk = 0
-            for (unigram in terms.cjkUnigrams) {
-                if (title.contains(unigram)) {
-                    score += 30
-                    matchedCjk++
-                }
-            }
-            if (terms.cjkUnigrams.isNotEmpty() && matchedCjk == terms.cjkUnigrams.size) {
-                score += 80
-            }
-        }
-
-        val desc = result.description?.let(::normalizeText)
-        if (!desc.isNullOrEmpty()) {
-            if (desc.contains(terms.normQuery)) score += 45
-            var descWordScore = 0
-            for (token in terms.wordTokens) {
-                if (descWordScore >= 45) break
-                if (containsWholeWord(desc, token)) descWordScore += 20
-                else if (desc.contains(token)) descWordScore += 12
-            }
-            score += minOf(descWordScore, 45)
-
-            var descBigramScore = 0
-            for (bigram in terms.cjkBigrams) {
-                if (descBigramScore >= 36) break
-                if (desc.contains(bigram)) descBigramScore += 12
-            }
-            score += minOf(descBigramScore, 36)
-
-            var descUnigramScore = 0
-            for (unigram in terms.cjkUnigrams) {
-                if (descUnigramScore >= 16) break
-                if (desc.contains(unigram)) descUnigramScore += 4
-            }
-            score += minOf(descUnigramScore, 16)
-        }
-
+        var score = QueryRelevanceMatcher.scoreTitleAndDescription(result.title, result.description, terms)
         score += (result.provenance.size - 1).coerceIn(0, 4) * 12
         if (result.thumbnailUrl != null) score += 8
         if (result.durationMs != null) score += 8
@@ -290,87 +218,7 @@ class ResultPool(private val capacity: Int = 500) {
         return score
     }
 
-    private fun parseQueryTerms(query: String): QueryTerms? {
-        val norm = normalizeText(query)
-        if (norm.isEmpty()) return null
-        val words = linkedSetOf<String>()
-        val cjkPhrases = linkedSetOf<String>()
-        val cjkBigrams = linkedSetOf<String>()
-        val cjkUnigrams = linkedSetOf<String>()
-        var i = 0
-        while (i < norm.length) {
-            val cp = norm.codePointAt(i)
-            val charCount = Character.charCount(cp)
-            if (isCjkCodePoint(cp)) {
-                val start = i
-                i += charCount
-                while (i < norm.length) {
-                    val next = norm.codePointAt(i)
-                    if (!isCjkCodePoint(next)) break
-                    i += Character.charCount(next)
-                }
-                val run = norm.substring(start, i)
-                val chars = run.codePointCount(0, run.length)
-                if (chars >= 2 && cjkPhrases.size < 12) cjkPhrases += run
-                var pos = 0
-                var prevChar: String? = null
-                while (pos < run.length) {
-                    val nextCount = Character.charCount(run.codePointAt(pos))
-                    val cur = run.substring(pos, pos + nextCount)
-                    if (cjkUnigrams.size < 24) cjkUnigrams += cur
-                    if (prevChar != null && cjkBigrams.size < 32) cjkBigrams += prevChar + cur
-                    prevChar = cur
-                    pos += nextCount
-                }
-            } else if (Character.isLetterOrDigit(cp)) {
-                val start = i
-                i += charCount
-                while (i < norm.length) {
-                    val next = norm.codePointAt(i)
-                    if (isCjkCodePoint(next) || !Character.isLetterOrDigit(next)) break
-                    i += Character.charCount(next)
-                }
-                if (words.size < 24) words += norm.substring(start, i)
-            } else {
-                i += charCount
-            }
-        }
-        if (words.isEmpty() && cjkUnigrams.isEmpty()) return null
-        return QueryTerms(norm, words.toList(), cjkPhrases.toList(), cjkBigrams.toList(), cjkUnigrams.toList())
-    }
-
-    private fun normalizeText(value: String): String = Normalizer.normalize(value, Normalizer.Form.NFKC)
-        .lowercase(Locale.ROOT)
-        .replace(WHITESPACE_REGEX, " ")
-        .trim()
-
-    private fun containsWholeWord(text: String, token: String): Boolean {
-        var from = 0
-        while (from <= text.length - token.length) {
-            val idx = text.indexOf(token, from)
-            if (idx < 0) return false
-            val leftOk = idx == 0 || !isAsciiOrLetterDigitBefore(text, idx)
-            val rightIdx = idx + token.length
-            val rightOk = rightIdx == text.length || !Character.isLetterOrDigit(text.codePointAt(rightIdx))
-            if (leftOk && rightOk) return true
-            from = idx + 1
-        }
-        return false
-    }
-
-    private fun isAsciiOrLetterDigitBefore(text: String, index: Int): Boolean =
-        Character.isLetterOrDigit(text.codePointBefore(index))
-
-    private fun isCjkCodePoint(cp: Int): Boolean {
-        val script = Character.UnicodeScript.of(cp)
-        return script == Character.UnicodeScript.HAN ||
-            script == Character.UnicodeScript.HIRAGANA ||
-            script == Character.UnicodeScript.KATAKANA ||
-            script == Character.UnicodeScript.HANGUL
-    }
-
     private companion object {
         const val RELEVANCE_BUCKET_WIDTH = 40
-        val WHITESPACE_REGEX = Regex("\\s+")
     }
 }

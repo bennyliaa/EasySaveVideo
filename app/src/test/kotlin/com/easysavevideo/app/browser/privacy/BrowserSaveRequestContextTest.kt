@@ -165,4 +165,23 @@ class BrowserSaveRequestContextTest {
         assertTrue(finished.await(5, TimeUnit.SECONDS)); assertNull(result.get()); assertNull(authority.refreshForExplicitResume())
     }
 
+    @Test fun requestContextOptionalRefererAndOriginAreRedactedInToString() {
+        val plain = BrowserSaveRequestContext(BrowserSavePartition.Ordinary, null, "ua-fixture")
+        assertNull(plain.referer)
+        assertNull(plain.origin)
+
+        val withReferer = BrowserSaveRequestContext(
+            partition = BrowserSavePartition.Private(lease()),
+            cookie = "sid=secret",
+            userAgent = "ua-fixture",
+            referer = "https://iframe.example.invalid/embed?token=secret",
+            origin = "https://iframe.example.invalid",
+        )
+        assertEquals("https://iframe.example.invalid/embed?token=secret", withReferer.referer)
+        assertEquals("https://iframe.example.invalid", withReferer.origin)
+        assertEquals("BrowserSaveRequestContext([redacted])", withReferer.toString())
+        assertFalse(withReferer.toString().contains("iframe.example.invalid"))
+        assertFalse(withReferer.toString().contains("secret"))
+    }
+
 }

@@ -1,42 +1,59 @@
 package com.easysavevideo.app.browser
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
-import android.graphics.Bitmap
 import android.net.Uri
-import android.net.http.SslError
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.Parcel
-import java.util.WeakHashMap
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.*
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.easysavevideo.core.domain.BrowserSessionController
-import com.easysavevideo.core.model.*
-import com.easysavevideo.app.discovery.*
-import com.easysavevideo.app.save.SaveInspectionPage
-import com.easysavevideo.app.save.PageSaveSelection
-import com.easysavevideo.app.save.AuthenticationOriginToken
-import com.easysavevideo.app.save.AuthenticationOriginDocument
-import com.easysavevideo.app.save.AuthenticationOriginDocuments
-import com.easysavevideo.app.save.authenticationOriginInteractionCurrent
 import com.easysavevideo.app.browser.bookmarks.BookmarkPageToken
 import com.easysavevideo.app.browser.bookmarks.BookmarkPolicy
+import com.easysavevideo.app.browser.gecko.GeckoBridgeProtocol
+import com.easysavevideo.app.browser.gecko.GeckoRuntimeOwner
+import com.easysavevideo.app.browser.gecko.GeckoSessionBridgeListener
 import com.easysavevideo.app.browser.history.AndroidHistoryRuntime
 import com.easysavevideo.app.browser.history.HistoryRecordingAdapter
+import com.easysavevideo.app.browser.privacy.*
+import com.easysavevideo.app.discovery.*
+import com.easysavevideo.app.save.AuthenticationOriginDocument
+import com.easysavevideo.app.save.AuthenticationOriginDocuments
+import com.easysavevideo.app.save.AuthenticationOriginToken
+import com.easysavevideo.app.save.PageSaveInspectionSource
+import com.easysavevideo.app.save.PageSaveSelection
+import com.easysavevideo.app.save.SaveInspectionPage
+import com.easysavevideo.app.save.authenticationOriginInteractionCurrent
+import com.easysavevideo.core.domain.BrowserSessionController
+import com.easysavevideo.core.model.*
 import com.easysavevideo.discovery.PageSnapshot
 import com.easysavevideo.discovery.VideoSearchResult
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSession.ContentDelegate
+import org.mozilla.geckoview.GeckoSession.NavigationDelegate
+import org.mozilla.geckoview.GeckoSession.PermissionDelegate
+import org.mozilla.geckoview.GeckoSession.ProgressDelegate
+import org.mozilla.geckoview.GeckoSession.PromptDelegate
+import org.mozilla.geckoview.GeckoSession.ScrollDelegate
+import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.MediaSession
+import org.mozilla.geckoview.WebRequestError
+import org.mozilla.geckoview.WebResponse
+import java.net.IDN
+import java.net.URI
+import java.util.Locale
 import java.util.UUID
-import com.easysavevideo.app.browser.privacy.*
+import java.util.WeakHashMap
 
-/** Main-thread Android adapter. WebView and Android objects never cross into Core. */
+/** Main-thread Android browser adapter backed exclusively by Mozilla GeckoView. */
 class SystemBrowserHost(
     private val context: Context,
     private val errors: ErrorSink,
@@ -47,6 +64,7 @@ class SystemBrowserHost(
     private val onDiscoverySaveCompleted: DiscoverySaveOriginCompletion,
     private val ordinaryHistory: AndroidHistoryRuntime? = null,
 ) : BrowserAdapter, AutoCloseable {
+    private val geckoOwner = GeckoRuntimeOwner.get(context)
     private val ordinaryController = BrowserSessionController(maxTabs = 12)
     private var privateController = BrowserSessionController(maxTabs = 12)
     private var privateMode = false
@@ -67,15 +85,17 @@ class SystemBrowserHost(
     @Volatile private var privacyBlocked = false
     private var privateReleaseFailed = false
     @Volatile private var closing = false
-    private val privateViews = WeakHashMap<WebView, PrivateBrowsingSession>()
+    private val privateViews = WeakHashMap<GeckoView, PrivateBrowsingSession>()
     // Failed native releases must stay strongly owned until process-level recovery; GC is not drain.
-    private val quarantinedViews = mutableSetOf<WebView>()
+    private val quarantinedViews = mutableSetOf<GeckoView>()
+
     internal val isPrivateMode: Boolean get() = privateMode
     internal val privateStatus: PrivateBrowsingStatus get() = privateRuntime.status
     internal val privateIntegrationReady: Boolean get() = integrationReady() && !privacyBlocked && !closed
     internal val privateEntryAvailable: Boolean get() = canAct() && !privateMode && foreground &&
         browserSurfaceAllowed() && integrationReady() && canEnterPrivateMode() &&
         privateRuntime.status.phase in setOf(PrivateBrowsingPhase.READY, PrivateBrowsingPhase.ACTIVE)
+
     internal fun installPrivateIntegration(value: PrivateBrowserIntegration) {
         requireMain()
         check(!closed && !closing && !openingPrivate && privateSession == null && privateIntegration == null)
@@ -83,6 +103,7 @@ class SystemBrowserHost(
         // typed persistence, capture/window barriers and actual drain adapters have been wired.
         privateIntegration = value
     }
+
     /** Root input ownership is mandatory and default-closed, independent of capture eligibility. */
     internal fun installPrivatePresentationBinding(value: PrivateBrowserPresentationBinding) {
         requireMain()
@@ -90,10 +111,12 @@ class SystemBrowserHost(
         check(!value.inputLifetime.isAdmitted)
         privatePresentationBinding = value
     }
+
     private fun canEnterPrivateMode(): Boolean = try { privateIntegration?.canEnterPrivateMode() == true } catch (_: Exception) { false }
     private fun integrationReady(): Boolean = try {
         privateIntegration?.ready() == true && privatePresentationBinding?.ready() == true
     } catch (_: Exception) { false }
+
     /** Revoke before any root/capture callback or native transition. No provider work is performed. */
     private fun revokePrivatePresentationInput() {
         privatePresentationGeneration = Any()
@@ -101,7 +124,9 @@ class SystemBrowserHost(
         privatePresentationBinding?.inputLifetime?.revoke()
         privateViews.keys.toList().forEach(privateRuntime::revokeViewInput)
     }
+
     private fun canAct(): Boolean = !closed && !closing && !openingPrivate && !transitioning && !checkingPrivateAudio && !retiringPrivate && !privacyBlocked
+
     private fun protectPrivateTransition(lifecycle: PrivateBrowserLifecycleTransition? = null): Boolean {
         if (transitioning) return false
         transitioning = true
@@ -109,56 +134,63 @@ class SystemBrowserHost(
             revokePrivatePresentationInput()
             val integration = privateIntegration ?: return false
             val protected = if (lifecycle == null) integration.protectForPresentationTransition()
-                else integration.protectForLifecycle(lifecycle)
+            else integration.protectForLifecycle(lifecycle)
             protected && !privacyBlocked
-        }
-        catch (_: Exception) { false }
-        finally { transitioning = false }
+        } catch (_: Exception) { false } finally { transitioning = false }
     }
+
     private fun cancelPrivateOpening() {
         if (!openingPrivate) return
         openingPrivate = false; openingGeneration++
         privateRuntime.cancelOpening()
     }
+
     internal fun enterPrivateMode(): Boolean {
         requireMain()
         if (!canAct() || privateMode || !foreground || !browserSurfaceAllowed() || !integrationReady() || !canEnterPrivateMode()) return false
         if (!protectPrivateTransition()) { blockPrivateExposure(); return false }
         if (!leaveCurrentTab()) return false
+        cancelTransientMediaProbes()
         val existing = privateSession
         if (existing != null) {
             if (!privateRuntime.owns(existing) || privateLease?.isLive() != true) { exitPrivateSession(); return false }
-            privateMode = true; interactionChanged(); publish(); resumeSelectedView(allowRehydrate = true); return !privacyBlocked
+            privateMode = true; challengeThirdPartyCookieHint = false; interactionChanged(); publish(); resumeSelectedView(allowRehydrate = true); return !privacyBlocked
         }
         openingPrivate = true
         val generation = ++openingGeneration
-        val accepted = try { privateRuntime.open { session ->
-            val expected = openingPrivate && generation == openingGeneration
-            if (expected) openingPrivate = false
-            if (session == null) return@open
-            if (!expected || closed || closing || privacyBlocked || !foreground || !browserSurfaceAllowed() ||
-                !integrationReady() || !canEnterPrivateMode() || !protectPrivateTransition()) {
-                // An unpublished session has no Host-owned Views or Save leases.
-                privateRuntime.retire(session, { it() }, { it() })
-                return@open
+        val accepted = try {
+            privateRuntime.open { session ->
+                val expected = openingPrivate && generation == openingGeneration
+                if (expected) openingPrivate = false
+                if (session == null) return@open
+                if (!expected || closed || closing || privacyBlocked || !foreground || !browserSurfaceAllowed() ||
+                    !integrationReady() || !canEnterPrivateMode() || !protectPrivateTransition()) {
+                    // An unpublished session has no Host-owned Views or Save leases.
+                    privateRuntime.retire(session, { it() }, { it() })
+                    return@open
+                }
+                cancelTransientMediaProbes()
+                privateSession = session; privateLease = PrivateSessionLease(session); privateReleaseFailed = false
+                privateController = BrowserSessionController(maxTabs = 12)
+                privateController.openTab(UUID.randomUUID().toString(), UUID.randomUUID().toString(), incognito = true)
+                privateMode = true; challengeThirdPartyCookieHint = false; interactionChanged(); publish()
             }
-            privateSession = session; privateLease = PrivateSessionLease(session); privateReleaseFailed = false
-            privateController = BrowserSessionController(maxTabs = 12)
-            privateController.openTab(UUID.randomUUID().toString(), UUID.randomUUID().toString(), incognito = true)
-            privateMode = true; interactionChanged(); publish()
-        } } catch (_: Exception) { false }
+        } catch (_: Exception) { false }
         if (!accepted && generation == openingGeneration) openingPrivate = false
         return accepted && !privacyBlocked
     }
+
     internal fun returnToOrdinaryMode(): Boolean {
         requireMain()
         if (closed || closing || transitioning || retiringPrivate || privacyBlocked) return false
         cancelPrivateOpening()
         if (!privateMode) return true
         if (!leaveCurrentTab()) return false
-        privateMode = false; interactionChanged(); publish(); resumeSelectedView(allowRehydrate = true)
+        cancelTransientMediaProbes()
+        privateMode = false; challengeThirdPartyCookieHint = false; interactionChanged(); publish(); resumeSelectedView(allowRehydrate = true)
         return !privacyBlocked
     }
+
     /** Host fences first; runtime alone revokes the actual session and owns asynchronous clearing. */
     internal fun exitPrivateSession() {
         requireMain()
@@ -167,13 +199,14 @@ class SystemBrowserHost(
         val session = privateSession ?: return
         val lease = privateLease
         retiringPrivate = true
+        cancelTransientMediaProbes()
         val protected = protectPrivateTransition()
         if (!protected) blockPrivateExposure(retire = false)
         transitioning = true
         val owner = privateController
         // Remove live authority before invoking any native/user callback. Local lease revocation
         // dispatches real network-source cancellations before page destruction; independent projection is not a source.
-        privateMode = false; privateSession = null; privateLease = null
+        privateMode = false; privateSession = null; privateLease = null; challengeThirdPartyCookieHint = false
         interactionChanged(); authenticationDocuments.clear(); mediaCueStore.clearPrivate()
         lease?.revokeAndDrain { }
         // Fullscreen and file/JS results are independent native holders; retire them even when
@@ -200,16 +233,20 @@ class SystemBrowserHost(
             }
             if (pagesReleased) done() // Never acknowledge an uncertain detach/destroy/mute.
         }
-        val accepted = try { privateRuntime.retire(session, ::retirePages, { done ->
-            if (lease != null) lease.revokeAndDrain(done)
-        }) } catch (_: Exception) { false }
+        val accepted = try {
+            privateRuntime.retire(session, ::retirePages) { done ->
+                if (lease != null) lease.revokeAndDrain(done)
+            }
+        } catch (_: Exception) { false }
         if (!accepted) { retirePages { }; blockPrivateExposure(retire = false) }
         transitioning = false; retiringPrivate = false
         if (privateReleaseFailed) blockPrivateExposure(retire = false)
         publish(); if (!privacyBlocked) resumeSelectedView()
     }
+
     private fun blockPrivateExposure(retire: Boolean = true) {
         revokePrivatePresentationInput()
+        cancelTransientMediaProbes()
         privacyBlocked = true; platformAvailable = false; privateReleaseFailed = true
         // This fallback is additional to the required Activity opaque cover. It is not proof that
         // window/recents protection succeeded; the Host stays blocked until it is recreated.
@@ -218,11 +255,12 @@ class SystemBrowserHost(
             try { privateRuntime.mute(view) } catch (_: Exception) { quarantinedViews += view }
         }
         try { fullScreenView?.visibility = View.INVISIBLE } catch (_: Exception) { }
-        state = BrowserSessionState()
+        state = BrowserSessionState(); challengeThirdPartyCookieHint = false
         mediaCueStore.clearPrivate()
         notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_private_unconfirmed)
         if (retire && !transitioning && !retiringPrivate) exitPrivateSession()
     }
+
     /** Protection-path only: synchronously mute every private View without consulting grants. */
     internal fun mutePrivateCaptureAudio(): Boolean {
         requireMain()
@@ -230,15 +268,16 @@ class SystemBrowserHost(
         privateViews.keys.toList().forEach { view ->
             try { privateRuntime.mute(view) } catch (_: Exception) { success = false }
         }
-        // Existing fallback hides/quarantines and retires only when not in a transition.
         if (!success) blockPrivateExposure()
         return success
     }
+
     /** Re-evaluates existing composition proof after capture state changes; grants no new authority. */
     internal fun refreshPrivateCaptureAudio() {
         requireMain()
         resumeSelectedPrivateAudio()
     }
+
     private fun resumeSelectedPrivateAudio() {
         if (transitioning || checkingPrivateAudio || retiringPrivate) return
         val session = privateSession ?: return
@@ -247,8 +286,6 @@ class SystemBrowserHost(
             try {
                 val candidate = !privacyBlocked && foreground && selected != null && selected.view === view &&
                     selected.session === session && entryLive(selected)
-                // Selected visible browser playback is independent of the recording audio-track choice.
-                // Unknown native ownership remains closed; hidden/stale Views never become eligible.
                 checkingPrivateAudio = true
                 val allowed = try {
                     val binding = privatePresentationBinding
@@ -269,9 +306,8 @@ class SystemBrowserHost(
             } catch (_: Exception) { checkingPrivateAudio = false; blockPrivateExposure(); return }
         }
     }
+
     private fun resumeSelectedView(allowRehydrate: Boolean = false) {
-        // Lifecycle/automatic retirement must never turn address-only cold restoration into IO.
-        // Only explicit mode/tab selection (or closing a tab to select its neighbor) opts in.
         if (!canAct() || !foreground || !browserSurfaceAllowed()) return
         val owner = controller
         val tab = owner.state.selectedTab ?: return
@@ -280,8 +316,6 @@ class SystemBrowserHost(
         if (entry == null && allowRehydrate) {
             if (!tab.incognito && tab.context.tabId in history) entry = ensureEntry(tab.context)
             else if (address != null) {
-                // A mode/tab return is explicit navigation. Rehydrate only this exact partition;
-                // private entries replay the RAM current address, never WebView saved state.
                 val request = owner.beginNavigation(tab.context.tabId, address, operation())
                 loadOwned(request, if (tab.incognito) privateNavigation[tab.context.tabId]?.index?.takeIf { it >= 0 } else null)
                 entry = authenticationEntry(tab.context)?.takeIf { entryLive(it) }
@@ -289,19 +323,26 @@ class SystemBrowserHost(
         }
         val selected = entry ?: return
         if (!entryLive(selected) || !isSelected(selected)) return
-        try { selected.view.onResume(); resumeSelectedPrivateAudio() }
-        catch (_: Exception) { if (selected.session != null) blockPrivateExposure() }
+        try {
+            selected.geckoSession.setActive(true)
+            resumeSelectedPrivateAudio()
+        } catch (_: Exception) { if (selected.session != null) blockPrivateExposure() }
     }
+
     var state by mutableStateOf(controller.state); private set
     var settings by mutableStateOf(BrowserSettings()); private set
     internal var notice by mutableStateOf<BrowserNotice?>(null); private set
     var fullScreenView by mutableStateOf<View?>(null); private set
     var viewRevision by mutableStateOf(0); private set
-    var platformAvailable by mutableStateOf(true); private set
+    var platformAvailable by mutableStateOf(geckoOwner.available); private set
     var bookmarkNavigationRevision by mutableStateOf(0L); private set
+    var challengeThirdPartyCookieHint by mutableStateOf(false); private set
+    @Volatile private var thirdPartyCookiesEnabled = false
+
     private class Entry(
         val context: BrowserContextRef,
-        val view: WebView,
+        val view: GeckoView,
+        val geckoSession: GeckoSession,
         val owner: BrowserSessionController,
         val session: PrivateBrowsingSession?,
         val lease: PrivateSessionLease?,
@@ -319,13 +360,23 @@ class SystemBrowserHost(
         var historyPosition: Int? = null,
         var captureDocumentIdentity: Any = Any(),
         @Volatile var activeCueScope: CueScope? = null,
+        @Volatile var challengeScope: CueScope? = null,
+        @Volatile var currentUrl: String? = null,
+        @Volatile var currentTitle: String? = null,
+        var canGoBack: Boolean = false,
+        var canGoForward: Boolean = false,
+        var lastSessionState: GeckoSession.SessionState? = null,
+        var activeMediaSession: MediaSession? = null,
+        val originCookies: MutableMap<String, String> = HashMap(),
     )
+
     private data class CueScope(
         val tabId: String,
         val epoch: Long,
         val documentRevision: Long,
         val incognito: Boolean,
     )
+
     /** URL-only history in RAM. Never a Bundle, checkpoint, diagnostic, or restored authority. */
     internal class PrivateNavigation {
         val addresses = mutableListOf<String>()
@@ -345,18 +396,21 @@ class SystemBrowserHost(
         fun canBack() = index > 0
         fun canForward() = index >= 0 && index < addresses.lastIndex
     }
+
     private val privateNavigation = mutableMapOf<String, PrivateNavigation>()
     private val entries = LinkedHashMap<String, Entry>(4, 0.75f, true)
-    private val history = mutableMapOf<String, Bundle>()
+    private val entriesByGeckoSession = WeakHashMap<GeckoSession, Entry>()
+    private val history = mutableMapOf<String, String>()
     private val authenticationDocuments = AuthenticationOriginDocuments(android.os.SystemClock::elapsedRealtime)
     private val mediaCueStore = DocumentMediaCueStore()
     private enum class ReleaseState { RELEASING, RELEASED, QUARANTINED }
-    private val released = WeakHashMap<WebView, ReleaseState>()
+    private val released = WeakHashMap<GeckoView, ReleaseState>()
     private val handler = Handler(Looper.getMainLooper())
     @Volatile private var closed = false
     private var foreground = true
     private var videoPresenceUiVisible = false
     internal var videoPresence by mutableStateOf(BrowserVideoPresence.UNKNOWN); private set
+
     private val videoPresenceController = BrowserVideoPresenceController(
         android.os.SystemClock::elapsedRealtime,
         schedule = { delay, action ->
@@ -365,49 +419,80 @@ class SystemBrowserHost(
             val cancel: () -> Unit = { handler.removeCallbacks(work) }; cancel
         },
         evaluate = { target, reply ->
-            // Revalidate immediately before execution AND receipt; no source text is interpolated.
             syncVideoPresence()
             if (target == videoPresenceTarget()) {
-                (target.owner as WebView).evaluateJavascript(BrowserVideoPresenceScript.SCRIPT) { raw ->
-                    syncVideoPresence()
-                    if (target == videoPresenceTarget()) reply(raw)
+                val entry = entries.values.firstOrNull { it.view === target.owner && entryLive(it) }
+                if (entry != null) {
+                    geckoOwner.bridge.checkVideoPresence(entry.geckoSession) { raw ->
+                        syncVideoPresence()
+                        if (target == videoPresenceTarget()) reply(raw)
+                    }
+                } else {
+                    reply(null)
                 }
             }
         },
         changed = { videoPresence = it },
     )
+
     internal fun setVideoPresenceUiVisible(visible: Boolean) {
         requireMain(); videoPresenceUiVisible = visible; syncVideoPresence()
     }
+
     private fun videoPresenceTarget(): BrowserVideoPresenceTarget? {
         if (!canAct() || !foreground || !videoPresenceUiVisible || !browserSurfaceAllowed() || !settings.javaScriptEnabled) return null
         val tab = state.selectedTab ?: return null
         val entry = entries[tab.context.tabId] ?: return null
         if (tab.loadState != BrowserLoadState.READY || entry.context != tab.context || entry.suppressed ||
-            current(entry) == null || entry.bookmarkAddress == null || entry.bookmarkAddress != entry.view.url) return null
-        return BrowserVideoPresenceTarget(entry.view, entry.presenceBudget, tab.epoch,
-            interactionRevision, entry.presenceNavigationRevision)
+            current(entry) == null || entry.bookmarkAddress == null || entry.bookmarkAddress != entry.currentUrl) return null
+        return BrowserVideoPresenceTarget(
+            entry.view, entry.presenceBudget, tab.epoch,
+            interactionRevision, entry.presenceNavigationRevision,
+        )
     }
-    private fun syncVideoPresence() { videoPresenceController.update(videoPresenceTarget()) }
+
+    private fun syncVideoPresence() {
+        val target = videoPresenceTarget()
+        videoPresenceController.update(target)
+        if (target != null && hasConfirmedPassiveCueForCurrentDocument()) {
+            videoPresenceController.notifyPassiveCuePresent(target)
+        }
+    }
+
+    private fun hasConfirmedPassiveCueForCurrentDocument(): Boolean {
+        val tab = state.selectedTab ?: return false
+        val entry = entries[tab.context.tabId] ?: return false
+        if (tab.loadState != BrowserLoadState.READY || entry.context != tab.context || entry.suppressed ||
+            current(entry) == null || entry.inspectionDocument.address == null ||
+            entry.inspectionDocument.address != entry.currentUrl) return false
+        return mediaCueStore.cues(tab.context.tabId, tab.epoch, entry.inspectionDocument.revision)
+            .any { it.confidence == CueConfidence.CONFIRMED_EXT }
+    }
+
     internal fun notifyVideoPresenceInteraction() {
         requireMain()
         videoPresenceController.notifyUserInteraction(videoPresenceTarget())
     }
+
     private var jsDialogUiVisible = false
     private var jsDialogUiBlocked = false
     internal var jsDialog by mutableStateOf<BrowserJsDialogRequest?>(null); private set
     private val jsDialogs = BrowserJsDialogController(android.os.SystemClock::elapsedRealtime) { jsDialog = it }
+
     internal fun setJsDialogUiVisible(visible: Boolean) {
         requireMain(); jsDialogUiVisible = visible
         if (!visible) jsDialogs.cancel()
     }
+
     internal fun setJsDialogUiBlocked(blocked: Boolean) {
         requireMain(); jsDialogUiBlocked = blocked
         if (blocked) jsDialogs.cancel()
     }
+
     internal fun finishJsDialog(request: BrowserJsDialogRequest, accepted: Boolean, input: String? = null, block: Boolean = false) {
         requireMain(); jsDialogs.finish(request, accepted, input, block)
     }
+
     private fun jsDialogAllowed(entry: Entry): Boolean = canAct() && isSelected(entry) && foreground && jsDialogUiVisible &&
         !jsDialogUiBlocked && settings.javaScriptEnabled && !entry.suppressed && !entry.jsDialogsBlocked &&
         entries[entry.context.tabId] === entry && state.selectedTab?.context == entry.context &&
@@ -415,38 +500,50 @@ class SystemBrowserHost(
         current(entry) != null && entry.admission?.hasStarted() == true &&
         fileChoice == null && !pickerInFlight && fullScreenView == null
 
-    private fun showJsDialog(entry: Entry, view: WebView, url: String, message: String,
-        kind: BrowserJsDialogKind, defaultValue: String = "", result: JsResult): Boolean {
+    private fun showJsDialog(
+        entry: Entry,
+        geckoSession: GeckoSession,
+        message: String,
+        kind: BrowserJsDialogKind,
+        defaultValue: String = "",
+        completePrompt: (Boolean, String?) -> Unit,
+    ) {
         requireMain()
-        if (view !== entry.view || !jsDialogAllowed(entry) || entry.session != null && !prepareEntryNavigation(entry)) {
-            try { result.cancel() } catch (_: Exception) { }
-            return true
+        val pageUrl = entry.currentUrl
+        if (geckoSession !== entry.geckoSession || !jsDialogAllowed(entry) ||
+            (entry.session != null && !prepareEntryNavigation(entry))) {
+            try { completePrompt(false, null) } catch (_: Exception) { }
+            return
         }
         entry.captureDocumentIdentity = Any()
         val document = entry.jsDocument
         val epoch = state.selectedTab?.epoch
-        val origin = BrowserJsDialogPolicy.origin(url, view.url)
-        val valid = { jsDialogAllowed(entry) && entry.view === view && entry.jsDocument == document &&
-            state.selectedTab?.epoch == epoch && origin != null && BrowserJsDialogPolicy.origin(view.url, view.url) == origin }
-        if (jsDialogs.offer(kind, origin, message, defaultValue,
+        val origin = BrowserJsDialogPolicy.origin(pageUrl, pageUrl)
+        val valid = {
+            jsDialogAllowed(entry) && entry.geckoSession === geckoSession && entry.jsDocument == document &&
+                state.selectedTab?.epoch == epoch && origin != null &&
+                BrowserJsDialogPolicy.origin(entry.currentUrl, entry.currentUrl) == origin
+        }
+        if (jsDialogs.offer(
+                kind, origin, message, defaultValue,
                 allowed = valid() && entry.jsDialogCount < BrowserJsDialogPolicy.MAX_PER_DOCUMENT,
-                valid = valid, blockDocument = { entry.jsDialogsBlocked = true }, owner = view) { accepted, input ->
-                // No page text, prompt input, URL or native exception details enter diagnostics.
+                valid = valid, blockDocument = { entry.jsDialogsBlocked = true }, owner = entry.view,
+            ) { accepted, input ->
                 try {
-                    if (!accepted) result.cancel()
-                    else if (kind == BrowserJsDialogKind.PROMPT) (result as JsPromptResult).confirm(input.orEmpty())
-                    else result.confirm()
-                } catch (_: RuntimeException) { /* Retired native result. Never retry a completion. */ }
-            }) entry.jsDialogCount++
-        return true
+                    completePrompt(accepted, input)
+                } catch (_: RuntimeException) { }
+            }) {
+            entry.jsDialogCount++
+        }
     }
+
     var pickerInFlight: Boolean = false
         private set
     private var fullscreenOwner: Entry? = null
-    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private var fileChoice: FileChoice? = null
     internal val hasPendingFileChoice: Boolean get() = fileChoice != null
     internal var evaluationOwner: com.easysavevideo.app.save.DebugSaveEvaluationOwner? = null
+
     internal fun beginEvaluationPage(): com.easysavevideo.app.save.DebugSaveEvaluationOwner.EvaluationPageLease? {
         if (!com.easysavevideo.app.BuildConfig.DEBUG) return null
         val page = saveInspectionPage()?.takeIf { it.isUsable() } ?: return null
@@ -454,8 +551,12 @@ class SystemBrowserHost(
         if (entry.session != null) return null
         return evaluationOwner?.beginPage(current(entry) ?: return null, entry.view, page.documentRevision)
     }
-    internal fun openEvaluationCandidate(candidate: com.easysavevideo.discovery.PendingVideoCandidate,
-        fixture: Boolean, sourceCurrent: () -> Boolean): Boolean {
+
+    internal fun openEvaluationCandidate(
+        candidate: com.easysavevideo.discovery.PendingVideoCandidate,
+        fixture: Boolean,
+        sourceCurrent: () -> Boolean,
+    ): Boolean {
         requireMain()
         val evaluation = evaluationOwner ?: return false
         if (!com.easysavevideo.app.BuildConfig.DEBUG || !evaluation.active() || !sourceCurrent() ||
@@ -469,6 +570,7 @@ class SystemBrowserHost(
             sourceCurrent() && interactionRevision == revision && ordinaryController.isCurrent(request)
         }, evaluationAdmission = { view -> evaluation.opened(candidate, fixture, request, view) })
     }
+
     private var interactionRevision by mutableLongStateOf(0L)
     private val discoveryOrigins = DiscoveryOriginTracker()
     private var discoveryOrigin: DiscoveryOriginToken? = null
@@ -477,6 +579,7 @@ class SystemBrowserHost(
     val hasUserInteracted: Boolean get() = interactionRevision > 0
     /** Fences user-selected detection across tab switches, including switch-away-and-back. */
     val saveInspectionRevision: Long get() = interactionRevision
+
     /** Passive in-memory media cue readback for the currently active accepted document only. */
     internal fun observedMediaCues(
         context: BrowserContextRef,
@@ -492,6 +595,103 @@ class SystemBrowserHost(
             entry.inspectionDocument.revision != documentRevision) return emptyList()
         return mediaCueStore.cues(context.tabId, epoch, documentRevision)
     }
+
+    internal class TransientMediaProbeHandle internal constructor(
+        val isLive: () -> Boolean,
+        val complete: () -> Unit,
+    )
+
+    internal class TransientMediaProbeRegistry {
+        internal class EntryHandle(
+            val context: BrowserContextRef,
+            private val onCancel: () -> Unit,
+        ) {
+            private val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+            fun isLive(): Boolean = !cancelled.get()
+            fun cancel() {
+                if (cancelled.compareAndSet(false, true)) {
+                    try { onCancel() } catch (_: Exception) { }
+                }
+            }
+        }
+
+        private val active = java.util.concurrent.CopyOnWriteArraySet<EntryHandle>()
+
+        fun register(context: BrowserContextRef, onCancel: () -> Unit): EntryHandle {
+            val handle = EntryHandle(context, onCancel)
+            active.add(handle)
+            return handle
+        }
+
+        fun unregister(handle: EntryHandle) {
+            active.remove(handle)
+        }
+
+        fun cancel(context: BrowserContextRef? = null) {
+            if (active.isEmpty()) return
+            for (handle in active) {
+                if (context == null || handle.context == context) {
+                    active.remove(handle)
+                    handle.cancel()
+                }
+            }
+        }
+
+        internal fun activeCountForTest(): Int = active.size
+    }
+
+    private val transientMediaProbes = TransientMediaProbeRegistry()
+
+    private fun cancelTransientMediaProbes(context: BrowserContextRef? = null) {
+        transientMediaProbes.cancel(context)
+    }
+
+    internal fun registerTransientMediaProbe(
+        context: BrowserContextRef,
+        epoch: Long,
+        documentRevision: Long,
+        onCancel: () -> Unit,
+    ): TransientMediaProbeHandle? {
+        requireMain()
+        if (!canAct() || !foreground || !browserSurfaceAllowed()) return null
+        val tab = state.selectedTab ?: return null
+        if (tab.context != context || tab.epoch != epoch) return null
+        val entry = authenticationEntry(context) ?: return null
+        if (!entryLive(entry) || !isSelected(entry) || entry.suppressed ||
+            entry.inspectionDocument.revision != documentRevision) return null
+        val session = entry.session
+        if (session == null) {
+            val registered = transientMediaProbes.register(context, onCancel)
+            return TransientMediaProbeHandle(
+                isLive = { registered.isLive() },
+                complete = { transientMediaProbes.unregister(registered) },
+            )
+        }
+        val lease = entry.lease?.takeIf { it.isLive() && it === privateLease && privateRuntime.owns(session) }
+            ?: return null
+        val registered = transientMediaProbes.register(context, onCancel)
+        val registration = lease.register(PrivateWorkKind.NETWORK_CANCEL) {
+            transientMediaProbes.unregister(registered)
+            registered.cancel()
+        }
+        if (registration == null) {
+            transientMediaProbes.unregister(registered)
+            return null
+        }
+        if (!registration.startQueued { true }) {
+            transientMediaProbes.unregister(registered)
+            registration.complete()
+            return null
+        }
+        return TransientMediaProbeHandle(
+            isLive = { registered.isLive() },
+            complete = {
+                transientMediaProbes.unregister(registered)
+                registration.complete()
+            },
+        )
+    }
+
     /** Only a host-accepted live document can authorize explicit media inspection. */
     internal fun saveInspectionPage(): SaveInspectionPage? {
         requireMain()
@@ -499,13 +699,72 @@ class SystemBrowserHost(
         val entry = entries[tab.context.tabId] ?: return null
         if (!canAct() || !foreground || !browserSurfaceAllowed() || !isSelected(entry) || entry.context != tab.context || entry.suppressed ||
             current(entry) == null || entry.admission?.hasStarted() != true) return null
-        return SaveInspectionPage(tab.context, tab.epoch, tab.loadState == BrowserLoadState.READY,
-            entry.inspectionDocument.address, entry.view.url, entry.view, saveInspectionRevision,
-            entry.inspectionDocument.revision)
+        return SaveInspectionPage(
+            tab.context, tab.epoch, tab.loadState == BrowserLoadState.READY,
+            entry.inspectionDocument.address, entry.currentUrl, entry.view, saveInspectionRevision,
+            entry.inspectionDocument.revision, entry.currentTitle ?: tab.title,
+        )
     }
+
+    internal fun pageSaveInspectionSource(page: SaveInspectionPage): PageSaveInspectionSource? {
+        requireMain()
+        val entry = entries[page.context.tabId]?.takeIf { entryLive(it) && it.view === page.viewIdentity } ?: return null
+        val expectedUrl = page.pageUrl
+        val isPrivate = entry.session != null
+        val privateSessionOwner = entry.session
+        return object : PageSaveInspectionSource {
+            override val javaScriptEnabled: Boolean get() = settings.javaScriptEnabled
+            override fun currentUrl(): String? = entry.currentUrl
+            override fun evaluateSaveScript(callback: (String?) -> Unit) {
+                var remaining = 2
+                var scriptPayload: String? = null
+                fun finishIfReady() {
+                    if (--remaining == 0) callback(scriptPayload)
+                }
+                geckoOwner.bridge.inspectPageSave(entry.geckoSession) { payload ->
+                    scriptPayload = payload
+                    finishIfReady()
+                }
+                if (expectedUrl != null) {
+                    geckoOwner.bridge.queryCookies(expectedUrl, isPrivate) { cookieHeader ->
+                        if (entryLive(entry) && entry.currentUrl == expectedUrl) {
+                            if (privateSessionOwner != null && privateSessionOwner.isLive()) {
+                                privateRuntime.recordCookie(privateSessionOwner, expectedUrl, cookieHeader)
+                            } else if (privateSessionOwner == null) {
+                                val origin = BrowserInputPolicy.origin(expectedUrl)
+                                if (origin != null) {
+                                    if (cookieHeader.isNullOrBlank()) entry.originCookies.remove(origin)
+                                    else entry.originCookies[origin] = cookieHeader
+                                }
+                            }
+                        }
+                        finishIfReady()
+                    }
+                } else {
+                    finishIfReady()
+                }
+            }
+        }
+    }
+
+    internal fun ordinarySameOriginCookie(sourceUrl: String): String? {
+        requireMain()
+        if (isPrivateMode) return null
+        val page = state.selectedTab ?: return null
+        val entry = entries[page.context.tabId] ?: return null
+        val pageUrl = page.address?.value ?: return null
+        val sourceOrigin = BrowserInputPolicy.origin(sourceUrl) ?: return null
+        if (page.loadState != BrowserLoadState.READY || entry.currentUrl != pageUrl ||
+            BrowserInputPolicy.origin(pageUrl) != sourceOrigin) return null
+        return entry.originCookies[sourceOrigin]
+    }
+
+    internal fun userAgentString(): String = geckoOwner.defaultUserAgent
+
     /** Availability inspection must not touch the access-order View LRU. */
     private fun authenticationEntry(context: BrowserContextRef): Entry? =
         entries.entries.firstOrNull { it.key == context.tabId }?.value?.takeIf { it.context == context }
+
     /** Process-local document identity, never reconstructed from a URL or persisted tab. */
     private fun authenticationDocument(context: BrowserContextRef): AuthenticationOriginDocument? {
         val tab = state.tabs.singleOrNull { it.context == context } ?: return null
@@ -514,14 +773,16 @@ class SystemBrowserHost(
         val address = entry.inspectionDocument.address ?: return null
         if (!canAct() || !foreground || !platformAvailable || !entryLive(entry) || entry.owner !== controller || entry.context != context || entry.suppressed ||
             request.context != context || !entry.owner.isCurrent(request) ||
-            entry.admission?.hasStarted() != true || address != entry.view.url) return null
-        return AuthenticationOriginDocument(context, tab.epoch, entry.inspectionDocument.revision,
-            entry, entry.view, address, tab.loadState == BrowserLoadState.READY, tab.incognito)
+            entry.admission?.hasStarted() != true || address != entry.currentUrl) return null
+        return AuthenticationOriginDocument(
+            context, tab.epoch, entry.inspectionDocument.revision,
+            entry, entry.view, address, tab.loadState == BrowserLoadState.READY, tab.incognito,
+        )
     }
+
     /**
      * Issues a fresh normal-browsing transition claim; never creates/loads a View or inspects page
      * text/cookies. Callers reserve/cover the root and bind this claim before attaching private Views.
-     * READY-only PrivateCaptureTarget is deliberately not used for empty/loading/error/fullscreen.
      */
     internal fun capturePrivateBrowsingPresentation(): PrivateBrowsingPresentationClaim? {
         requireMain()
@@ -531,6 +792,7 @@ class SystemBrowserHost(
             }
         } catch (_: Exception) { null }
     }
+
     /** A private app route may show its protected Compose shell, never an attached browser View. */
     internal fun capturePrivateApplicationPresentation(): PrivateBrowsingPresentationClaim? {
         requireMain()
@@ -540,6 +802,7 @@ class SystemBrowserHost(
             }
         } catch (_: Exception) { null }
     }
+
     private fun privateBrowsingPresentationIdentity(kind: PrivateBrowsingPresentationKind): PrivateBrowsingPresentationIdentity? {
         if (closed || closing || openingPrivate || transitioning || retiringPrivate || privacyBlocked ||
             !privateMode || !foreground || !platformAvailable) return null
@@ -552,24 +815,28 @@ class SystemBrowserHost(
         val entry = authenticationEntry(tab.context)
         val fullscreen = fullScreenView
         if (kind == PrivateBrowsingPresentationKind.APPLICATION && fullscreen != null) return null
-        val renderedContent = privateBrowsingRenderedContent(tab.loadState, entry != null,
-            tab.address != null, fullscreen != null) ?: return null
+        val renderedContent = privateBrowsingRenderedContent(
+            tab.loadState, entry != null,
+            tab.address != null, fullscreen != null,
+        ) ?: return null
         if (entry != null && (!entryLive(entry) || !isSelected(entry) || entry.owner !== owner ||
-            entry.session !== session || entry.lease !== lease)) return null
-        if (fullscreen != null && (fullscreenOwner !== entry || fullscreenCallback == null)) return null
+                entry.session !== session || entry.lease !== lease)) return null
+        if (fullscreen != null && fullscreenOwner !== entry) return null
         val errorShell = renderedContent == PrivateBrowsingRenderedContent.ERROR_SHELL
-        return PrivateBrowsingPresentationIdentity(session, lease, owner, entry ?: tab.context,
+        return PrivateBrowsingPresentationIdentity(
+            session, lease, owner, entry ?: tab.context,
             tab.context, tab.epoch, interactionRevision, privatePresentationGeneration,
             entry?.captureDocumentIdentity, entry?.jsDocument, entry?.view, fullscreen, kind,
-            renderedContent, tab.loadState.takeIf { errorShell }, tab.error?.code.takeIf { errorShell })
+            renderedContent, tab.loadState.takeIf { errorShell }, tab.error?.code.takeIf { errorShell },
+        )
     }
+
     private fun privateBrowsingIdentityCurrent(claim: PrivateBrowsingPresentationClaim): Boolean =
         privateBrowsingPresentationIdentity(claim.kind)?.let(claim.identity::sameAs) == true
 
     /**
      * Short read-only main-thread predicate. Does not touch the access-order LRU, create/load pages,
      * inspect URLs/cookies, reenter commands, or require media inspection to have reached READY.
-     * The selected WebView/fullscreen attachment is the real root owner's separate exact check.
      */
     internal fun isPrivateBrowsingPresentationCurrent(claim: PrivateBrowsingPresentationClaim): Boolean {
         requireMain()
@@ -579,11 +846,7 @@ class SystemBrowserHost(
             }
         } catch (_: Exception) { false }
     }
-    /**
-     * Main owner calls under its cover BEFORE first attachment/focus. The runtime already fixed
-     * this View's root lifetime at construction; only this exact presentation is admitted here.
-     * A later reveal publishes a fresh root generation, so old retained connections remain dead.
-     */
+
     internal fun bindPrivatePresentationInput(claim: PrivateBrowsingPresentationClaim): Boolean {
         requireMain()
         val binding = privatePresentationBinding ?: return false
@@ -595,23 +858,19 @@ class SystemBrowserHost(
                 if (view !== claim.webView) privateRuntime.revokeViewInput(view)
                 privateRuntime.mute(view)
             }
-            claim.webView?.let { privateRuntime.bindViewInput(session, it, claim.presentationIdentity) }
+            (claim.webView as? GeckoView)?.let { privateRuntime.bindViewInput(session, it, claim.presentationIdentity) }
             if (!privateBrowsingIdentityCurrent(claim)) {
-                claim.webView?.let(privateRuntime::revokeViewInput)
+                (claim.webView as? GeckoView)?.let(privateRuntime::revokeViewInput)
                 false
             } else { boundPrivatePresentation = claim; true }
         } catch (_: Exception) { blockPrivateExposure(); false }
     }
-    /**
-     * Called after removing the old AndroidView parent and before the new attachment/focus. The
-     * old detach may have revoked the binding installed during prepareComposition. Rebind only
-     * the still-bound claim under the exact root cover; never issue or replace presentation proof.
-     */
+
     internal fun beforePrivateViewAttachment(view: View): Boolean {
         requireMain()
         val binding = privatePresentationBinding ?: return false
         val claim = boundPrivatePresentation ?: return false
-        val webView = claim.webView ?: return false
+        val webView = claim.webView as? GeckoView ?: return false
         fun attachmentCurrent(): Boolean = view.parent == null && privateViewAttachmentAllowed(
             claim, boundPrivatePresentation, view, binding.isCovered(), binding.inputLifetime.isAdmitted,
             privateBrowsingIdentityCurrent(claim),
@@ -621,7 +880,6 @@ class SystemBrowserHost(
             val session = privateSession ?: return false
             privateRuntime.mute(webView)
             if (!attachmentCurrent()) return false
-            // Runtime retains the lifetime fixed at View construction; this cannot retarget it.
             privateRuntime.bindViewInput(session, webView, claim.presentationIdentity)
             if (!attachmentCurrent()) {
                 privateRuntime.revokeViewInput(webView)
@@ -629,12 +887,7 @@ class SystemBrowserHost(
             } else true
         } catch (_: Exception) { blockPrivateExposure(); false }
     }
-    /**
-     * Read-only owner evidence, never merely !privateMode. Memory-only private sessions/network
-     * sources may remain; every old presentation callback/input binding must already be retired.
-     * Quarantined private Views remain in privateViews and cannot disappear from this readback.
-     * Main adds exact ordinary composition, app-dialog absence and real capture-drain evidence.
-     */
+
     internal fun readPrivateOrdinaryDeparture(): PrivateHostOrdinaryDepartureReadback {
         requireMain()
         return try {
@@ -651,16 +904,16 @@ class SystemBrowserHost(
                 privatePresentationBinding?.inputLifetime?.isAdmitted != true &&
                 (oldClaim == null || oldClaim.identity.hostGeneration !== privatePresentationGeneration) &&
                 views.none(privateRuntime::hasViewInputBinding) && jsDialog == null &&
-                fileChoice == null && !pickerInFlight && fullscreenCallback == null
+                fileChoice == null && !pickerInFlight
             PrivateHostOrdinaryDepartureReadback(ordinary, detached, retired)
         } catch (_: Exception) { PrivateHostOrdinaryDepartureReadback(false, false, false) }
     }
 
-    /** Identity only. The recording owner separately binds fresh user consent, grant and surface proof. */
     internal fun capturePrivateCaptureTarget(): PrivateCaptureTarget? {
         requireMain()
         return try { capturePrivateCaptureTargetChecked() } catch (_: Exception) { null }
     }
+
     private fun capturePrivateCaptureTargetChecked(): PrivateCaptureTarget? {
         val page = saveInspectionPage()?.takeIf { it.isUsable() } ?: return null
         val entry = authenticationEntry(page.context) ?: return null
@@ -669,14 +922,14 @@ class SystemBrowserHost(
             fullScreenView != null || pickerInFlight || fileChoice != null || jsDialog != null) return null
         return PrivateCaptureTarget(session, entry, entry.captureDocumentIdentity, entry.view)
     }
+
     internal fun isPrivateCaptureTargetCurrent(target: PrivateCaptureTarget): Boolean {
         requireMain()
         return try { isPrivateCaptureTargetCurrentChecked(target) } catch (_: Exception) { false }
     }
+
     private fun isPrivateCaptureTargetCurrentChecked(target: PrivateCaptureTarget): Boolean {
         val entry = target.tabIdentity as? Entry ?: return false
-        // Route-independent authority: surfaceCurrent(evidence) separately proves the exact
-        // isolated capture surface. This method alone never authorizes clearing window protection.
         if (closed || closing || openingPrivate || transitioning || retiringPrivate || privacyBlocked ||
             !privateMode || !foreground || !entryLive(entry) || !isSelected(entry) ||
             entry.session !== target.session || entry.view !== target.viewIdentity ||
@@ -684,9 +937,8 @@ class SystemBrowserHost(
             fullScreenView != null || pickerInFlight || fileChoice != null || jsDialog != null) return false
         val tab = entry.owner.state.selectedTab ?: return false
         return tab.loadState == BrowserLoadState.READY && entry.admission?.hasStarted() == true &&
-            entry.inspectionDocument.address != null && entry.inspectionDocument.address == entry.view.url
+            entry.inspectionDocument.address != null && entry.inspectionDocument.address == entry.currentUrl
     }
-    /** Recording③ binds the exact target directly; it does not require a detected media candidate. */
 
     private fun invalidateDocumentAuthority(entry: Entry) {
         evaluationOwner?.documentInvalidated(entry.view)
@@ -694,12 +946,17 @@ class SystemBrowserHost(
         else if (entry.session != null) privateRuntime.revokeViewInput(entry.view)
         entry.captureDocumentIdentity = Any()
         entry.inspectionDocument.started(); authenticationDocuments.invalidate(entry)
-        entry.activeCueScope = null; mediaCueStore.clearTab(entry.context.tabId)
+        cancelTransientMediaProbes(entry.context)
+        entry.activeCueScope = null; entry.challengeScope = null; mediaCueStore.clearTab(entry.context.tabId)
+        entry.originCookies.clear()
+        entry.session?.takeIf { it.isLive() }?.let(privateRuntime::clearCookies)
     }
+
     internal fun captureSaveRequestContext(selection: PageSaveSelection, source: String): BrowserSaveRequestContext? {
         requireMain()
         return try { captureSaveRequestContextChecked(selection, source) } catch (_: Exception) { null }
     }
+
     private fun captureSaveRequestContextChecked(selection: PageSaveSelection, source: String): BrowserSaveRequestContext? {
         if (!selection.candidates.any { it.url.value == source && it.supported && !it.protected }) return null
         if (BrowserInputPolicy.address(source)?.value != source || Uri.parse(source).scheme != "https") return null
@@ -716,25 +973,41 @@ class SystemBrowserHost(
             !entry.suppressed && entry.admission?.hasStarted() == true && entry.inspectionDocument.address == selection.pageUrl &&
             entries[selection.context.tabId] === entry &&
             state.selectedTab?.context == selection.context && state.selectedTab?.epoch == selection.epoch &&
-            interactionRevision == revision && entry.inspectionDocument.revision == document && entry.view.url == selection.pageUrl &&
+            interactionRevision == revision && entry.inspectionDocument.revision == document && entry.currentUrl == selection.pageUrl &&
             (session == null || (privateSession === session && lease?.isLive() == true && privateRuntime.owns(session)))
         if (!valid()) return null
         return try {
-            val sameOrigin = BrowserInputPolicy.origin(source) == BrowserInputPolicy.origin(selection.pageUrl)
+            val sourceOrigin = BrowserInputPolicy.origin(source)
+            val sameOrigin = sourceOrigin != null && sourceOrigin == BrowserInputPolicy.origin(selection.pageUrl)
             val cookie = if (!sameOrigin) null else if (session != null) privateRuntime.cookie(session, source)
-                else CookieManager.getInstance().getCookie(source)
-            val agent = entry.view.settings.userAgentString
+            else entry.originCookies[sourceOrigin]
+            val agent = userAgentString()
+            val matchingCue = mediaCueStore.cues(selection.context.tabId, selection.epoch, document)
+                .firstOrNull { it.url.substringBefore('#') == source }
+            val candidate = selection.candidates.firstOrNull { it.url.value == source }
+            val referer = DocumentMediaCueStore.sanitizePublicHttpsReferer(matchingCue?.referer)
+                ?: DocumentMediaCueStore.sanitizePublicHttpsReferer(candidate?.referer)
+                ?: DocumentMediaCueStore.sanitizePublicHttpsReferer(selection.pageUrl)
+            val origin = DocumentMediaCueStore.sanitizePublicHttpsOrigin(matchingCue?.origin)
+                ?: DocumentMediaCueStore.sanitizePublicHttpsOrigin(candidate?.origin)
             if (!valid()) null else {
                 val resume = if (session != null && lease != null) retainedPrivateRequestAuthority(
-                    entry, session, lease, source, selection.pageUrl, document, selection.epoch) else null
+                    entry, session, lease, source, selection.pageUrl, document, selection.epoch, referer, origin,
+                ) else null
                 BrowserSaveRequestContext(
-                    if (lease == null) BrowserSavePartition.Ordinary else BrowserSavePartition.Private(lease), cookie, agent, resume)
+                    if (lease == null) BrowserSavePartition.Ordinary else BrowserSavePartition.Private(lease),
+                    cookie, agent, resume, referer, origin,
+                )
             }
         } catch (_: Exception) { null }
     }
+
     /** Initial exact candidate checks have already succeeded. Never accepts a replacement source URL. */
-    private fun retainedPrivateRequestAuthority(entry: Entry, session: PrivateBrowsingSession, lease: PrivateSessionLease,
-        source: String, pageAddress: String, document: Long, epoch: Long): BrowserSaveResumeAuthority {
+    private fun retainedPrivateRequestAuthority(
+        entry: Entry, session: PrivateBrowsingSession, lease: PrivateSessionLease,
+        source: String, pageAddress: String, document: Long, epoch: Long,
+        referer: String? = null, origin: String? = null,
+    ): BrowserSaveResumeAuthority {
         lateinit var authority: BrowserSaveResumeAuthority
         authority = BrowserSaveResumeAuthority {
             requireMain()
@@ -742,13 +1015,15 @@ class SystemBrowserHost(
                 entry.session === session && privateSession === session && entry.lease === lease && privateLease === lease &&
                 lease.isLive() && privateRuntime.owns(session) && current(entry) != null && !entry.suppressed &&
                 entry.owner.state.selectedTab?.epoch == epoch && entry.owner.state.selectedTab?.loadState == BrowserLoadState.READY &&
-                entry.inspectionDocument.revision == document && entry.inspectionDocument.address == pageAddress && entry.view.url == pageAddress &&
+                entry.inspectionDocument.revision == document && entry.inspectionDocument.address == pageAddress && entry.currentUrl == pageAddress &&
                 entry.admission?.hasStarted() == true && fileChoice == null && !pickerInFlight && jsDialog == null && fullScreenView == null
             if (!valid()) null else {
                 val sameOrigin = BrowserInputPolicy.origin(source) == BrowserInputPolicy.origin(pageAddress)
                 val cookie = if (sameOrigin) privateRuntime.cookie(session, source) else null
-                val agent = entry.view.settings.userAgentString
-                if (!valid()) null else BrowserSaveRequestContext(BrowserSavePartition.Private(lease), cookie, agent, authority)
+                val agent = userAgentString()
+                if (!valid()) null else BrowserSaveRequestContext(
+                    BrowserSavePartition.Private(lease), cookie, agent, authority, referer, origin,
+                )
             }
         }
         return authority
@@ -762,6 +1037,7 @@ class SystemBrowserHost(
         val document = authenticationDocument(selection.context) ?: return null
         return authenticationDocuments.capture(document, source)
     }
+
     internal fun canSelectAuthenticationOrigin(token: AuthenticationOriginToken): Boolean {
         requireMain()
         if (!canAct() || !foreground || !platformAvailable || !browserCommandAllowed() ||
@@ -770,6 +1046,7 @@ class SystemBrowserHost(
         val document = authenticationDocument(context) ?: return false
         return authenticationDocuments.resolve(token, document)
     }
+
     /** Explicit selection of an already-live entry only. Never restore history or create a View. */
     internal fun selectAuthenticationOrigin(token: AuthenticationOriginToken, expectedBrowserRevision: Long): Boolean {
         requireMain()
@@ -781,14 +1058,14 @@ class SystemBrowserHost(
         if (!touched()) return false
         val selectionRevision = interactionRevision
         if (!leaveCurrentTab()) return false
-        // Recheck after native dismissal callbacks; they cannot redirect the original claim.
         if (!authenticationOriginInteractionCurrent(selectionRevision, interactionRevision) ||
             !canSelectAuthenticationOrigin(token) || authenticationEntry(context) !== entry) return false
         if (entry.owner !== controller || !entry.owner.selectTab(context.tabId)) return false
-        entry.view.onResume()
+        entry.geckoSession.setActive(true)
         publish()
         return state.selectedTab?.context == context
     }
+
     private val timeout = object : Runnable {
         override fun run() {
             if (closed) return
@@ -801,7 +1078,13 @@ class SystemBrowserHost(
             handler.postDelayed(this, 1_000)
         }
     }
-    init { privateRuntime.recover(); newTab(userAction = false); handler.postDelayed(timeout, 1_000) }
+
+    init {
+        geckoOwner.warmUp()
+        privateRuntime.recover()
+        newTab(userAction = false)
+        handler.postDelayed(timeout, 1_000)
+    }
 
     class FileChoice internal constructor(
         internal val context: BrowserContextRef,
@@ -809,45 +1092,54 @@ class SystemBrowserHost(
         val origin: String,
         val acceptTypes: Array<String>,
         val multiple: Boolean,
-        internal val callback: ValueCallback<Array<Uri>>,
+        internal val onResult: (Array<Uri>?) -> Unit,
     )
 
     fun restore(checkpoint: BrowserSessionCheckpoint?) {
         requireMain()
         if (checkpoint == null || hasUserInteracted || !canAct() || privateMode) return
-        invalidateDiscoveryOrigin()
+        invalidateDiscoveryOrigin(); challengeThirdPartyCookieHint = false
         ordinaryController.state.tabs.map { it.context.tabId }.forEach { id -> ordinaryController.closeTab(id)?.let(::destroy) }
         ordinaryController.restore(checkpoint) { UUID.randomUUID().toString() }
         if (ordinaryController.state.tabs.isEmpty()) newTab(userAction = false)
         publish(persist = false)
     }
+
     fun newTab(userAction: Boolean = true) {
         requireMain(); if (!canAct()) return
         val owner = controller
         if (owner.state.tabs.size >= 12) { notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_tab_limit); return }
         if (userAction && !touched()) return
         if (!leaveCurrentTab() || owner !== controller || !canAct()) return
+        challengeThirdPartyCookieHint = false
         owner.openTab(UUID.randomUUID().toString(), UUID.randomUUID().toString(), incognito = privateMode)
         publish()
     }
+
     fun selectTab(id: String) {
         requireMain(); if (!canAct() || id == state.selectedTabId) return
         val owner = controller
         if (owner.state.tabs.none { it.context.tabId == id } || !touched() || !leaveCurrentTab() || owner !== controller) return
         if (owner.selectTab(id)) {
+            challengeThirdPartyCookieHint = false
             owner.state.selectedTab?.let { tab -> if (!tab.incognito && id in history) ensureEntry(tab.context) }
             publish(); resumeSelectedView(allowRehydrate = true)
         }
     }
+
     fun closeTab(id: String) {
         requireMain(); if (!canAct()) return
         val owner = controller
         if (owner.state.tabs.none { it.context.tabId == id } || !touched() || !dismissTransientUi() || owner !== controller) return
+        val wasSelected = state.selectedTabId == id
+        cancelTransientMediaProbes()
         owner.closeTab(id)?.let(::destroy)
         if (!canAct()) return
+        if (wasSelected) { challengeThirdPartyCookieHint = false }
         if (owner.state.tabs.isEmpty()) { if (privateMode) exitPrivateSession() else newTab(userAction = false) }
         publish(); resumeSelectedView(allowRehydrate = true)
     }
+
     fun navigate(input: String) {
         requireMain(); if (!canAct()) return
         val address = BrowserInputPolicy.address(input, allowBareHost = true)
@@ -857,11 +1149,14 @@ class SystemBrowserHost(
         if (!touched() || owner !== controller || owner.state.selectedTab?.context != tab.context) return
         load(owner.beginNavigation(tab.context.tabId, address, operation()))
     }
+
     private var openingOrdinaryAddress = false
 
     /** Explicit Discovery address admission; never changes mode or creates card/Seen authority. */
-    internal fun openOrdinaryAddress(input: String, expectedContext: BrowserContextRef,
-        expectedEpoch: Long, expectedInteractionRevision: Long, sourceCurrent: () -> Boolean): Boolean {
+    internal fun openOrdinaryAddress(
+        input: String, expectedContext: BrowserContextRef,
+        expectedEpoch: Long, expectedInteractionRevision: Long, sourceCurrent: () -> Boolean,
+    ): Boolean {
         requireMain()
         if (openingOrdinaryAddress) return false
         openingOrdinaryAddress = true
@@ -881,8 +1176,7 @@ class SystemBrowserHost(
             return loadOwned(request, continuation = {
                 sourceAllowed() && interactionRevision == acceptedRevision && ordinaryController.isCurrent(request)
             })
-        } catch (_: Exception) { return false }
-        finally { openingOrdinaryAddress = false }
+        } catch (_: Exception) { return false } finally { openingOrdinaryAddress = false }
     }
 
     /** A history row opens only in the selected ordinary session, without changing its mode. */
@@ -896,22 +1190,27 @@ class SystemBrowserHost(
         return !closed && !tab.incognito && tab.loadState == BrowserLoadState.LOADING &&
             tab.address?.value == address && entry.context == tab.context && !entry.suppressed && current(entry) != null
     }
+
     /** Snapshot identity is revalidated synchronously on the explicit add click. No storage or load. */
     fun bookmarkPage(): BookmarkPageToken? {
         requireMain()
         val tab = state.selectedTab ?: return null
         val entry = entries[tab.context.tabId] ?: return null
         if (!canAct() || entry.session != null || !isSelected(entry) || current(entry) == null) return null
-        return BookmarkPolicy.capture(tab, entry.view.url, entry.bookmarkAddress, entry.view.title,
-            interactionRevision, bookmarkNavigationRevision, !closed && foreground)
+        return BookmarkPolicy.capture(
+            tab, entry.currentUrl, entry.bookmarkAddress, entry.currentTitle,
+            interactionRevision, bookmarkNavigationRevision, !closed && foreground,
+        )
     }
+
     fun acceptBookmarkPage(expected: BookmarkPageToken?): BookmarkPageToken? =
         BookmarkPolicy.accept(expected, bookmarkPage())
+
     /** Origin authority is process-local and never restored with tab addresses or history. */
     fun openDiscoveryResult(target: DiscoveryControlTarget, page: PageSnapshot, result: VideoSearchResult): Boolean {
         requireMain()
         if (!canAct() || privateMode || !foreground || !browserCommandAllowed() || state.selectedTab?.incognito == true ||
-            !com.easysavevideo.app.discovery.discoveryTargetMatchesPage(target, page, result)) return false
+            !discoveryTargetMatchesPage(target, page, result)) return false
         navigate(result.canonicalPageUrl)
         val tab = state.selectedTab ?: return false
         val entry = entries[tab.context.tabId] ?: return false
@@ -921,25 +1220,33 @@ class SystemBrowserHost(
         if (discoveryOrigin != null) discoveryNavigation = DiscoveryNavigationFence(result.canonicalPageUrl)
         return true
     }
+
     fun captureSaveOrigin(): DiscoverySaveOriginHandle? {
         requireMain()
         val tab = state.selectedTab ?: return null
         val entry = entries[tab.context.tabId] ?: return null
         val token = discoveryOrigin ?: return null
         if (!canAct() || entry.session != null || !isSelected(entry) || tab.incognito || tab.loadState != BrowserLoadState.READY ||
-            entry.view.url != tab.address?.value || discoveryNavigation?.accepts(entry.view.url) != true) return null
+            entry.currentUrl != tab.address?.value || discoveryNavigation?.accepts(entry.currentUrl) != true) return null
         val proof = discoveryOrigins.selectForSave(token, discoveryBrowserState(tab)) ?: return null
         return DiscoverySaveOriginHandle(discoveryOrigins, proof, onDiscoverySaveCompleted)
     }
+
     private fun discoveryBrowserState(tab: BrowserTab) = DiscoveryOriginBrowserState(
-        tab.context, tab.epoch, discoveryNavigationGeneration, tab.incognito, !closed)
+        tab.context, tab.epoch, discoveryNavigationGeneration, tab.incognito, !closed,
+    )
+
     private fun invalidateDiscoveryOrigin() {
         discoveryNavigationGeneration++
         discoveryOrigins.invalidateAll(); discoveryOrigin = null; discoveryNavigation = null
     }
+
     override fun load(request: BrowserRequest) { loadOwned(request) }
-    private fun loadOwned(request: BrowserRequest, historyPosition: Int? = null,
-        continuation: (() -> Boolean)? = null, evaluationAdmission: ((Any) -> Boolean)? = null): Boolean {
+
+    private fun loadOwned(
+        request: BrowserRequest, historyPosition: Int? = null,
+        continuation: (() -> Boolean)? = null, evaluationAdmission: ((Any) -> Boolean)? = null,
+    ): Boolean {
         requireMain()
         val owner = ownerOf(request.context) ?: return false
         var capturedEntry: Entry? = null
@@ -955,7 +1262,7 @@ class SystemBrowserHost(
             if (privateRequest && displayed && !preparePrivateNavigation()) return false
             if (displayed && !dismissTransientUi() || !owner.isCurrent(request)) return false
             if (continuation != null && !continuing()) return false
-            if (displayed) { invalidateDiscoveryOrigin(); evaluationOwner?.invalidate() }
+            if (displayed) { invalidateDiscoveryOrigin(); evaluationOwner?.invalidate(); challengeThirdPartyCookieHint = false }
             if (!browserCommandAllowed()) { fail(request, ErrorCode.POLICY_BLOCKED, owner = owner); return false }
             val entry = recreateEntry(request.context) ?: run { fail(request, ErrorCode.WEBVIEW_UNAVAILABLE, owner = owner); return false }
             capturedEntry = entry
@@ -964,16 +1271,20 @@ class SystemBrowserHost(
             val address = request.address ?: return false
             entry.request = request; entry.suppressed = false; entry.admission = NavigationAdmission(address.value)
             entry.historyPosition = historyPosition
+            entry.originCookies.clear()
+            cancelTransientMediaProbes(entry.context)
             mediaCueStore.clearTab(entry.context.tabId)
-            entry.activeCueScope = CueScope(entry.context.tabId, request.epoch, entry.inspectionDocument.revision, entry.session != null)
+            val cueScope = CueScope(entry.context.tabId, request.epoch, entry.inspectionDocument.revision, entry.session != null)
+            entry.activeCueScope = cueScope
+            entry.challengeScope = cueScope
             if (evaluationAdmission != null && !evaluationAdmission(entry.view)) return false
             try {
-                entry.view.stopLoading()
+                entry.geckoSession.stop()
                 if (current(entry) !== request) return false
                 if (continuation != null && !bound(entry)) return false
                 entry.historyRecorder?.controlledNavigationRequested()
                 if (continuation != null && !bound(entry)) return false
-                entry.view.loadUrl(address.value)
+                entry.geckoSession.loadUri(address.value)
             } catch (_: Exception) {
                 if (entry.session != null) blockPrivateExposure()
                 else fail(request, ErrorCode.WEBVIEW_UNAVAILABLE, owner = owner)
@@ -981,7 +1292,6 @@ class SystemBrowserHost(
             }
             if (continuation != null && !bound(entry)) return false
             publish()
-            // READY and an admitted redirect retain the exact request; neither is a failure.
             accepted = if (continuation == null) true else bound(entry) &&
                 owner.state.selectedTab?.loadState in setOf(BrowserLoadState.LOADING, BrowserLoadState.READY)
             return accepted
@@ -991,16 +1301,16 @@ class SystemBrowserHost(
         } finally {
             if (continuation != null && !accepted) {
                 val stopped = settleOrdinaryAddressRequest(owner, request) {
-                    // Never refetch by tabId: stop only the captured view still bound to this request.
                     val entry = capturedEntry
                     if (entry != null && entryLive(entry) && entry.owner === owner &&
                         entries[request.context.tabId] === entry && entry.context == request.context &&
-                        entry.request === request && owner.isCurrent(request)) entry.view.stopLoading()
+                        entry.request === request && owner.isCurrent(request)) entry.geckoSession.stop()
                 }
                 if (stopped) publish()
             }
         }
     }
+
     fun back(): Boolean {
         requireMain(); if (!canAct()) return false
         if (fullScreenView != null) {
@@ -1009,7 +1319,9 @@ class SystemBrowserHost(
         }
         return moveHistory(-1)
     }
+
     fun forward() { requireMain(); moveHistory(1) }
+
     private fun moveHistory(delta: Int): Boolean {
         if (!canAct()) return false
         val owner = controller
@@ -1024,20 +1336,28 @@ class SystemBrowserHost(
             loadOwned(request, target.first)
             return entries[tab.context.tabId]?.let { current(it) === request } == true
         }
-        if (delta < 0 && !old.view.canGoBack() || delta > 0 && !old.view.canGoForward()) return false
-        val list = old.view.copyBackForwardList()
-        val target = list.getItemAtIndex(list.currentIndex + delta)?.url ?: return false
+        if ((delta < 0 && !old.canGoBack) || (delta > 0 && !old.canGoForward)) return false
+        val sessionState = old.lastSessionState ?: return false
+        val targetIndex = sessionState.currentIndex + delta
+        val targetUrl = if (targetIndex in 0 until sessionState.size) sessionState[targetIndex]?.uri else null
+        val target = targetUrl?.let(BrowserInputPolicy::address) ?: return false
         if (!touched() || !dismissTransientUi() || owner !== controller || !entryLive(old)) return false
         val request = owner.beginHistoryNavigation(tab.context.tabId, operation())
-        val entry = recreateEntry(tab.context) ?: return false
-        if (!entryLive(entry) || !owner.isCurrent(request)) return false
-        entry.request = request; entry.admission = NavigationAdmission(target)
-        mediaCueStore.clearTab(entry.context.tabId)
-        entry.activeCueScope = CueScope(entry.context.tabId, request.epoch, entry.inspectionDocument.revision, entry.session != null)
-        entry.historyRecorder?.controlledNavigationRequested()
-        if (delta < 0) entry.view.goBack() else entry.view.goForward()
+        if (!entryLive(old) || !owner.isCurrent(request)) return false
+        old.request = request
+        old.suppressed = false
+        old.admission = NavigationAdmission(target.value)
+        old.originCookies.clear()
+        mediaCueStore.clearTab(old.context.tabId)
+        val cueScope = CueScope(old.context.tabId, request.epoch, old.inspectionDocument.revision, false)
+        old.activeCueScope = cueScope
+        old.challengeScope = cueScope
+        challengeThirdPartyCookieHint = false
+        old.historyRecorder?.controlledNavigationRequested()
+        if (delta < 0) old.geckoSession.goBack() else old.geckoSession.goForward()
         publish(); return true
     }
+
     fun reload() {
         requireMain(); if (!canAct()) return
         val owner = controller
@@ -1046,42 +1366,58 @@ class SystemBrowserHost(
         val request = owner.reload(tab.context.tabId, operation()) ?: return
         loadOwned(request, if (tab.incognito) privateNavigation[tab.context.tabId]?.index?.takeIf { it >= 0 } else null)
     }
+
     fun stopSelected() {
         requireMain(); if (!canAct() || !touched()) return
         controller.state.selectedTabId?.let { controller.cancelNavigation(it)?.let(::stop) }
         cancelFiles(); publish()
     }
+
     override fun stop(context: BrowserContextRef) {
         requireMain(); discoveryOrigins.invalidate(context)
         authenticationEntry(context)?.let { entry ->
             entry.historyRecorder?.cancel()
             entry.request = null; entry.suppressed = true; entry.admission?.cancel()
             invalidateDocumentAuthority(entry)
-            try { jsDialogs.cancel(entry.view); entry.view.stopLoading() }
-            catch (_: Exception) { if (entry.session != null) blockPrivateExposure() }
+            try { jsDialogs.cancel(entry.view); entry.geckoSession.stop() } catch (_: Exception) {
+                if (entry.session != null) blockPrivateExposure()
+            }
         }
     }
-    fun selectedView(): WebView? {
+
+    fun selectedView(): View? {
         requireMain()
         if (!canAct()) return null
         val tab = state.selectedTab ?: return null
         return entries[tab.context.tabId]?.takeIf { it.context == tab.context && isSelected(it) && entryLive(it) }?.view
     }
+
+    fun selectedCanGoBack(): Boolean {
+        requireMain()
+        if (!canAct()) return false
+        val tab = state.selectedTab ?: return false
+        val entry = entries[tab.context.tabId]?.takeIf { it.context == tab.context && isSelected(it) && entryLive(it) } ?: return false
+        return if (entry.session != null) privateNavigation[tab.context.tabId]?.canBack() == true else entry.canGoBack
+    }
+
     fun applySettings(value: BrowserSettings) {
         requireMain(); if (!canAct()) return
         settings = value
+        thirdPartyCookiesEnabled = value.acceptThirdPartyCookies
+        if (value.acceptThirdPartyCookies) challengeThirdPartyCookieHint = false
         if (!value.javaScriptEnabled) jsDialogs.cancel()
         for (entry in entries.values.toList()) {
             if (!entryLive(entry)) continue
-            try { applyPreferences(entry) }
-            catch (_: Exception) {
+            try { applyPreferences(entry) } catch (_: Exception) {
                 if (entry.session != null) { blockPrivateExposure(); return }
                 platformAvailable = false
             }
         }
         syncVideoPresence(); trimViews()
     }
+
     private val cookieClearFeedback = BrowserCookieClearFeedback()
+
     /** Boolean compatibility: true only for confirmed removal; false also covers failure/rejection. */
     fun clearCookies(feedbackCurrent: () -> Boolean = { true }, onComplete: (Boolean) -> Unit) {
         requireMain()
@@ -1103,58 +1439,56 @@ class SystemBrowserHost(
             isAllowed = { cookieClearFeedback.isCurrent(request) && currentPresentation() && cookieClearFeedback.isCurrent(request) },
             prepare = ::cancelFiles,
             acquire = {
-                val manager = CookieManager.getInstance()
+                entries.values.filter { it.session == null }.forEach { it.originCookies.clear() }
                 object : BrowserCookieClearPort {
-                    override fun removeAll(onRemoved: (Boolean) -> Unit) = manager.removeAllCookies { onRemoved(it) }
-                    override fun flush() = manager.flush()
+                    override fun removeAll(onRemoved: (Boolean) -> Unit) = geckoOwner.clearOrdinaryCookies(onRemoved)
+                    override fun flush() = Unit
                 }
             },
         ) { result ->
-            // Evaluate presentation, then recheck and consume this request immediately before publication.
             if (cookieClearFeedback.consume(request, ::currentPresentation)) notice = BrowserNotice.CookieClear(result)
             onComplete(result.removed)
         }
     }
+
     fun clearCache() { clearCacheWithResult() }
+
     internal fun clearCacheWithResult(): BrowserCacheClearResult {
         requireMain()
-        // Never route a private UI command to the default profile's cache or create a default View.
         if (!canAct() || privateSession != null || privateMode) {
             if (privateSession != null || privateMode) notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_leave_private_first)
             return BrowserCacheClearResult.FAILED
         }
-        val result = requestBrowserCacheClear {
-            val existing = entries.values.firstOrNull { it.session == null && entryLive(it) }?.view
-            if (existing != null) existing.clearCache(true) else {
-                val temporary = WebView(context)
-                try { temporary.clearCache(true) } finally { releaseView(temporary) }
-            }
-        }
-        notice = BrowserNotice.Resource(when (result) {
-            BrowserCacheClearResult.REQUESTED -> com.easysavevideo.app.R.string.br7_cache_requested
-            BrowserCacheClearResult.FAILED -> com.easysavevideo.app.R.string.br7_cache_failed
-        })
+        val result = requestBrowserCacheClear { geckoOwner.clearCaches() }
+        notice = BrowserNotice.Resource(
+            when (result) {
+                BrowserCacheClearResult.REQUESTED -> com.easysavevideo.app.R.string.br7_cache_requested
+                BrowserCacheClearResult.FAILED -> com.easysavevideo.app.R.string.br7_cache_failed
+            },
+        )
         return result
     }
+
     fun persistCurrentSession() { requireMain(); if (!closed) onCheckpoint(ordinaryController.persistableSession()) }
     fun dismissNotice() { notice = null }
     fun showNotice(text: String) { notice = BrowserNotice.Text(text) }
+    fun dismissChallengeThirdPartyCookieHint() { requireMain(); challengeThirdPartyCookieHint = false }
+
     fun resume() {
         requireMain(); if (closed || closing || privacyBlocked) return
         if (privateMode && (!integrationReady() || !protectPrivateTransition(PrivateBrowserLifecycleTransition.RESUME))) { blockPrivateExposure(); return }
         foreground = true
         ordinaryHistory?.load()
-        try { entries.values.firstOrNull { entryLive(it) }?.view?.resumeTimers() }
-        catch (_: Exception) { if (privateMode) { blockPrivateExposure(); return } }
         resumeSelectedView(); syncVideoPresence()
     }
+
     fun pause() {
         evaluationOwner?.invalidate()
         requireMain(); if (closed || closing) return
+        cancelTransientMediaProbes()
         if (privateSession != null) revokePrivatePresentationInput()
         foreground = false; cancelPrivateOpening(); authenticationDocuments.clear()
         var failed = privateSession != null && !protectPrivateTransition(PrivateBrowserLifecycleTransition.PAUSE)
-        // Protection is restored before dismissing or replacing any native presentation.
         privateViews.keys.toList().forEach { view ->
             try { privateRuntime.mute(view) } catch (_: Exception) { failed = true }
         }
@@ -1164,30 +1498,32 @@ class SystemBrowserHost(
         try { hideFullscreen() } catch (_: Exception) { if (privateSession != null) failed = true }
         entries.values.toList().forEach { entry ->
             entry.historyRecorder?.cancel()
-            try { entry.view.onPause() } catch (_: Exception) { if (entry.session != null) failed = true }
+            try { entry.geckoSession.setActive(false) } catch (_: Exception) { if (entry.session != null) failed = true }
         }
-        try { entries.values.firstOrNull()?.view?.pauseTimers() } catch (_: Exception) { if (privateSession != null) failed = true }
-        try { CookieManager.getInstance().flush() } catch (_: Exception) { }
-        // The ordinary jar alone is flushed; private persistence is never flushed here.
         if (failed) blockPrivateExposure()
     }
+
     fun hideFullscreen() {
+        clearFullscreenState(notifyGecko = true)
+    }
+
+    private fun clearFullscreenState(notifyGecko: Boolean) {
         requireMain()
         val view = fullScreenView
         val owner = fullscreenOwner
-        val callback = fullscreenCallback
         if (view != null && owner?.session != null) {
-            // Provider-initiated hide must protect before detaching/replacing the inline surface.
             if (!transitioning && !retiringPrivate && !protectPrivateTransition()) blockPrivateExposure(retire = false)
             else revokePrivatePresentationInput()
         }
-        fullScreenView = null; fullscreenOwner = null; fullscreenCallback = null
+        fullScreenView = null; fullscreenOwner = null
         owner?.captureDocumentIdentity = Any()
-        var failed = false
-        try { (view?.parent as? ViewGroup)?.removeView(view) } catch (_: Exception) { failed = true }
-        try { callback?.onCustomViewHidden() } catch (_: Exception) { failed = true }
-        if (failed && owner?.session != null) blockPrivateExposure()
+        if (notifyGecko) {
+            var failed = false
+            try { owner?.geckoSession?.exitFullScreen() } catch (_: Exception) { failed = true }
+            if (failed && owner?.session != null) blockPrivateExposure()
+        }
     }
+
     fun finishFiles(choice: FileChoice, uris: List<Uri>?) {
         requireMain()
         if (fileChoice !== choice) return
@@ -1195,10 +1531,11 @@ class SystemBrowserHost(
         val tab = state.selectedTab
         val entry = entries[choice.context.tabId]
         val valid = canAct() && foreground && tab?.context == choice.context && tab.epoch == choice.epoch &&
-            entry != null && isSelected(entry) && current(entry) != null && BrowserInputPolicy.origin(entry.view.url) == choice.origin
+            entry != null && isSelected(entry) && current(entry) != null && BrowserInputPolicy.origin(entry.currentUrl) == choice.origin
         val accepted = uris?.take(if (choice.multiple) 8 else 1)?.filter { it.scheme == "content" }
-        choice.callback.onReceiveValue(if (valid && !accepted.isNullOrEmpty()) accepted.toTypedArray() else null)
+        choice.onResult(if (valid && !accepted.isNullOrEmpty()) accepted.toTypedArray() else null)
     }
+
     fun beginFilePicker(choice: FileChoice): Boolean {
         requireMain()
         if (fileChoice !== choice || !canAct() || !foreground) return false
@@ -1206,10 +1543,12 @@ class SystemBrowserHost(
         if (!isSelected(entry) || current(entry) == null || entry.owner.state.selectedTab?.epoch != choice.epoch) return false
         pickerInFlight = true; return true
     }
+
     fun cancelFiles() {
         pickerInFlight = false
-        val pending = fileChoice; fileChoice = null; pending?.callback?.onReceiveValue(null)
+        val pending = fileChoice; fileChoice = null; pending?.onResult(null)
     }
+
     private fun dismissTransientUi(): Boolean {
         if (!canAct()) return false
         transitioning = true
@@ -1222,6 +1561,7 @@ class SystemBrowserHost(
         if (!success && privateMode) blockPrivateExposure()
         return success && canAct()
     }
+
     private fun preparePrivateNavigation(): Boolean {
         if (!canAct()) return false
         val session = privateSession
@@ -1229,133 +1569,161 @@ class SystemBrowserHost(
             !integrationReady() || !protectPrivateTransition()) { blockPrivateExposure(); return false }
         return canAct() && privateSession === session && privateLease?.isLive() == true
     }
+
     private fun prepareEntryNavigation(entry: Entry): Boolean {
         if (!entryLive(entry)) return false
         if (entry.session == null) return true
         if (isSelected(entry)) return preparePrivateNavigation() && entryLive(entry)
-        // Departure already restored protection and revoked the old target. A hidden page cannot
-        // stop an unrelated ordinary capture or dismiss the current tab's UI. Keep it muted.
-        return try { privateRuntime.revokeViewInput(entry.view); privateRuntime.mute(entry.view); entryLive(entry) }
-        catch (_: Exception) { blockPrivateExposure(); false }
+        return try { privateRuntime.revokeViewInput(entry.view); privateRuntime.mute(entry.view); entryLive(entry) } catch (_: Exception) {
+            blockPrivateExposure(); false
+        }
     }
+
     private fun leaveCurrentTab(): Boolean {
         if (!canAct() || privateMode && !preparePrivateNavigation()) return false
+        cancelTransientMediaProbes()
         val selected = entries.values.firstOrNull { isSelected(it) }
         if (selected?.session != null) {
             selected.captureDocumentIdentity = Any()
-            try { privateRuntime.mute(selected.view) }
-            catch (_: Exception) { blockPrivateExposure(); return false }
+            try { privateRuntime.mute(selected.view) } catch (_: Exception) { blockPrivateExposure(); return false }
         }
         if (!dismissTransientUi()) return false
         if (selected != null && entryLive(selected)) {
             selected.historyRecorder?.cancel()
-            try { selected.view.onPause() }
-            catch (_: Exception) { if (selected.session != null) blockPrivateExposure(); return false }
+            try { selected.geckoSession.setActive(false) } catch (_: Exception) {
+                if (selected.session != null) blockPrivateExposure(); return false
+            }
         }
         return canAct()
     }
+
     private fun interactionChanged() {
         if (privateSession != null) revokePrivatePresentationInput()
         entries.values.firstOrNull { isSelected(it) && it.session != null }?.captureDocumentIdentity = Any()
         interactionRevision++; invalidateDiscoveryOrigin(); evaluationOwner?.invalidate()
     }
+
     private fun touched(): Boolean {
         if (!canAct() || privateMode && !preparePrivateNavigation()) return false
         interactionChanged(); return true
     }
+
     private fun operation() = OperationContext(UUID.randomUUID().toString(), System.currentTimeMillis() + 60_000, CancellationSource())
+
     private fun publish(persist: Boolean = true) {
         state = if (privacyBlocked || closed) BrowserSessionState() else controller.state
         resumeSelectedPrivateAudio(); syncVideoPresence()
         if (persist && !closed) onCheckpoint(ordinaryController.persistableSession())
     }
+
     private fun requireMain() { check(Looper.myLooper() == Looper.getMainLooper()) }
 
-    @SuppressLint("SetJavaScriptEnabled")
     private fun applyPreferences(entry: Entry) {
-        val view = entry.view
         check(entryLive(entry))
-        view.settings.apply {
-            javaScriptEnabled = settings.javaScriptEnabled
-            domStorageEnabled = true
-            allowFileAccess = false
-            allowContentAccess = false
-            @Suppress("DEPRECATION")
-            allowFileAccessFromFileURLs = false
-            @Suppress("DEPRECATION")
-            allowUniversalAccessFromFileURLs = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            safeBrowsingEnabled = true
-            mediaPlaybackRequiresUserGesture = true
-            javaScriptCanOpenWindowsAutomatically = false
-            setSupportMultipleWindows(false)
-            setGeolocationEnabled(false)
-            builtInZoomControls = true; displayZoomControls = false
+        entry.geckoSession.settings.apply {
+            allowJavascript = settings.javaScriptEnabled
+            suspendMediaWhenInactive = true
         }
+        geckoOwner.applyJavaScriptEnabled(settings.javaScriptEnabled)
+        geckoOwner.applyThirdPartyCookies(settings.acceptThirdPartyCookies)
         val session = entry.session
         if (session != null) {
             check(entry.lease?.isLive() == true && entry.lease === privateLease && privateSession === session)
-            privateRuntime.configureCookies(session, view, settings.acceptThirdPartyCookies)
-        }
-        else {
-            CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(view, settings.acceptThirdPartyCookies)
+            privateRuntime.configureCookies(session, entry.view, settings.acceptThirdPartyCookies)
         }
     }
+
     private fun saveHistory(entry: Entry) {
         if (entry.session != null) return
-        val bundle = Bundle()
-        runCatching { entry.view.saveState(bundle) }
-        val parcel = Parcel.obtain()
-        try {
-            parcel.writeBundle(bundle)
-            if (parcel.dataSize() <= 128 * 1024) history[entry.context.tabId] = bundle
-            else notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_history_too_large)
-        } finally { parcel.recycle() }
+        val serialized = entry.lastSessionState?.toString() ?: return
+        if (serialized.toByteArray(Charsets.UTF_8).size <= 128 * 1024) {
+            history[entry.context.tabId] = serialized
+        } else {
+            notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_history_too_large)
+        }
     }
+
     private fun recreateEntry(ref: BrowserContextRef): Entry? {
         val old = authenticationEntry(ref)
         if (old != null) {
-            old.activeCueScope = null; mediaCueStore.clearTab(ref.tabId)
+            old.activeCueScope = null; old.challengeScope = null; mediaCueStore.clearTab(ref.tabId)
             entries.remove(ref.tabId); old.historyRecorder?.cancel(); authenticationDocuments.invalidate(old)
             saveHistory(old)
-            if (!releaseView(old.view) && old.session != null) { blockPrivateExposure(); return null }
+            if (!releaseView(old.view, old.geckoSession) && old.session != null) { blockPrivateExposure(); return null }
         }
         return ensureEntry(ref)
     }
-    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+
+    @SuppressLint("ClickableViewAccessibility")
     private fun ensureEntry(ref: BrowserContextRef): Entry? {
         if (!canAct()) return null
         entries[ref.tabId]?.let { return it.takeIf { value -> value.context == ref && entryLive(value) } }
+        val runtime = geckoOwner.runtime
+        if (runtime == null) {
+            platformAvailable = false
+            notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_webview_unavailable)
+            errors.report(ErrorEnvelope(ErrorCode.WEBVIEW_UNAVAILABLE, ErrorModule.BROWSER, true, UserAction.OPEN_SYSTEM_BROWSER))
+            return null
+        }
         val owner = ownerOf(ref) ?: return null
         val session = if (owner === privateController) privateSession ?: return null else null
         val lease = if (session != null) privateLease?.takeIf { it.isLive() && privateRuntime.owns(session) } ?: return null else null
-        var created: WebView? = null
+        var createdView: GeckoView? = null
+        var createdSession: GeckoSession? = null
         return try {
-            WebView.setWebContentsDebuggingEnabled(false)
-            val view = if (session != null) privateRuntime.createView(context, session,
-                checkNotNull(privatePresentationBinding).inputLifetime).also { privateViews[it] = session }
-                else WebView(context)
-            created = view
+            val view = if (session != null) {
+                privateRuntime.createView(context, session, checkNotNull(privatePresentationBinding).inputLifetime)
+                    .also { privateViews[it] = session }
+            } else {
+                GeckoView(context).apply { setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW) }
+            }
+            createdView = view
+            if (context is Activity) {
+                view.setActivityContextDelegate { context }
+            }
             if (session != null) {
-                // Apply after profile binding but before publishing/configuring/loading the View.
-                // Private fields must not enter OS autofill/content-capture or parent saved state.
                 view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
                 view.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
                 view.isSaveEnabled = false
                 view.isSaveFromParentEnabled = false
-                check(view.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS &&
-                    view.importantForContentCapture == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS &&
-                    !view.isSaveEnabled && !view.isSaveFromParentEnabled)
+                check(
+                    view.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS &&
+                        view.importantForContentCapture == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS &&
+                        !view.isSaveEnabled && !view.isSaveFromParentEnabled,
+                )
             }
-            val entry = Entry(ref, view, owner, session, lease, if (session != null) null else ordinaryHistory?.recorder(ref, view))
+            val sessionSettings = GeckoSessionSettings.Builder()
+                .usePrivateMode(session != null)
+                .apply { if (session != null) contextId(session.name.value) }
+                .allowJavascript(settings.javaScriptEnabled)
+                .suspendMediaWhenInactive(true)
+                .build()
+            val geckoSession = GeckoSession(sessionSettings)
+            createdSession = geckoSession
+            val entry = Entry(
+                ref, view, geckoSession, owner, session, lease,
+                if (session != null) null else ordinaryHistory?.recorder(ref, view),
+            )
             entries[ref.tabId] = entry
+            entriesByGeckoSession[geckoSession] = entry
+            wireDelegates(entry)
+            geckoOwner.bridge.registerSession(
+                geckoSession,
+                object : GeckoSessionBridgeListener {
+                    override fun currentDocumentUrl(): String? = entry.currentUrl
+                    override fun isPrivateSession(): Boolean = entry.session != null
+                    override fun onNetCue(event: GeckoBridgeProtocol.NetCueEvent) {
+                        handleNetCue(entry, event)
+                    }
+                },
+            )
+            geckoSession.open(runtime)
+            view.setSession(geckoSession)
             applyPreferences(entry)
-            if (session == null) history.remove(ref.tabId)?.let { view.restoreState(it) }
-            view.webViewClient = client(entry)
-            view.webChromeClient = chrome(entry)
-            view.setDownloadListener { _, _, _, _, _ ->
-                if (entryLive(entry) && isSelected(entry)) notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_download_not_started)
+            if (session == null) {
+                history.remove(ref.tabId)?.let { serialized ->
+                    GeckoSession.SessionState.fromString(serialized)?.let(geckoSession::restoreState)
+                }
             }
             view.setOnTouchListener { _, event ->
                 if (event.actionMasked == MotionEvent.ACTION_UP && entryLive(entry) && isSelected(entry)) {
@@ -1363,19 +1731,14 @@ class SystemBrowserHost(
                 }
                 false
             }
-            view.setOnScrollChangeListener { _, _, _, _, _ ->
-                if (entryLive(entry) && isSelected(entry)) {
-                    notifyVideoPresenceInteraction()
-                }
-            }
-            if (foreground) view.resumeTimers()
-            if (!foreground || !isSelected(entry)) view.onPause()
+            geckoSession.setActive(foreground && isSelected(entry))
             if (session != null) privateRuntime.mute(view)
             trimViews(except = ref.tabId)
             if (!entryLive(entry)) null else { viewRevision++; platformAvailable = true; entry }
         } catch (_: Exception) {
-            entries[ref.tabId]?.takeIf { it.view === created }?.let { entries.remove(ref.tabId) }
-            created?.let { releaseView(it) }
+            entries[ref.tabId]?.takeIf { it.view === createdView }?.let { entries.remove(ref.tabId) }
+            createdSession?.let { entriesByGeckoSession.remove(it) }
+            if (createdView != null) releaseView(createdView, createdSession) else createdSession?.close()
             if (session != null) blockPrivateExposure()
             else {
                 platformAvailable = false
@@ -1385,25 +1748,26 @@ class SystemBrowserHost(
             null
         }
     }
+
     private fun trimViews(except: String? = state.selectedTabId) {
         while (entries.size > settings.maxActiveWebViews) {
-            // Protect the displayed View even if a hidden callback created the newest Entry.
-            // Under a one-View budget, drop that hidden newcomer rather than blank the display.
             val visible = controller.state.selectedTabId
             val id = entries.keys.firstOrNull { it != except && it != visible }
                 ?: entries.keys.firstOrNull { it != visible } ?: break
             val entry = entries.remove(id) ?: break
-            entry.activeCueScope = null; mediaCueStore.clearTab(id)
+            entry.activeCueScope = null; entry.challengeScope = null; mediaCueStore.clearTab(id)
             entry.historyRecorder?.cancel(); authenticationDocuments.invalidate(entry); saveHistory(entry)
             entry.owner.cancelNavigation(id)
-            if (!releaseView(entry.view) && entry.session != null) { blockPrivateExposure(); break }
+            if (!releaseView(entry.view, entry.geckoSession) && entry.session != null) { blockPrivateExposure(); break }
         }
         viewRevision++; publish(persist = false)
     }
+
     override fun destroy(context: BrowserContextRef) {
         requireMain()
         if (!destroyEntry(context)) blockPrivateExposure()
     }
+
     private fun destroyEntry(context: BrowserContextRef): Boolean {
         discoveryOrigins.invalidate(context); history.remove(context.tabId); privateNavigation.remove(context.tabId)
         mediaCueStore.clearTab(context.tabId)
@@ -1411,11 +1775,12 @@ class SystemBrowserHost(
         entries.remove(context.tabId)
         entry.historyRecorder?.cancel(); authenticationDocuments.invalidate(entry)
         entry.request = null; entry.suppressed = true; entry.admission?.cancel(); invalidateDocumentAuthority(entry)
-        val released = releaseView(entry.view)
+        val releasedOk = releaseView(entry.view, entry.geckoSession)
         viewRevision++
-        return released || entry.session == null
+        return releasedOk || entry.session == null
     }
-    private fun releaseView(view: WebView, rendererDead: Boolean = false): Boolean {
+
+    private fun releaseView(view: GeckoView, geckoSession: GeckoSession? = null, rendererDead: Boolean = false): Boolean {
         evaluationOwner?.viewRemoved(view)
         released[view]?.let { return it == ReleaseState.RELEASED }
         released[view] = ReleaseState.RELEASING
@@ -1423,24 +1788,39 @@ class SystemBrowserHost(
         val privateView = session != null
         var success = true
         fun attempt(action: () -> Unit) { try { action() } catch (_: Exception) { success = false } }
-        // Revoke synchronously before any provider, detach or release callback.
         if (privateView) attempt { privateRuntime.revokeViewInput(view) }
-        // Continue through every cleanup step even if stop/detach/mute throws. Never retry destroy.
         if (privateView && !rendererDead) attempt { privateRuntime.mute(view) }
         attempt { jsDialogs.cancel(view) }
         attempt { view.visibility = View.INVISIBLE }
         attempt { (view.parent as? ViewGroup)?.removeView(view) }
-        if (!rendererDead) {
-            attempt { view.stopLoading() }; attempt { view.onPause() }
-            attempt { view.webChromeClient = null }; attempt { view.webViewClient = WebViewClient() }
-            attempt { view.setDownloadListener(null) }; attempt { view.setOnTouchListener(null) }
-            attempt { view.setOnScrollChangeListener(null) }; attempt { view.removeAllViews() }
+        geckoSession?.let { gs ->
+            entriesByGeckoSession.remove(gs)
+            attempt { geckoOwner.bridge.unregisterSession(gs) }
+            if (!rendererDead) {
+                attempt { gs.setActive(false) }
+                attempt { gs.stop() }
+                attempt { gs.navigationDelegate = null }
+                attempt { gs.progressDelegate = null }
+                attempt { gs.contentDelegate = null }
+                attempt { gs.promptDelegate = null }
+                attempt { gs.permissionDelegate = null }
+                attempt { gs.scrollDelegate = null }
+                attempt { gs.mediaSessionDelegate = null }
+            }
         }
-        attempt { view.destroy() }
+        attempt { view.setOnTouchListener(null) }
+        attempt {
+            val detached = view.releaseSession()
+            if (detached !== geckoSession) detached?.let {
+                entriesByGeckoSession.remove(it)
+                geckoOwner.bridge.unregisterSession(it)
+                if (!rendererDead) it.close()
+            }
+        }
+        attempt { if (!rendererDead) geckoSession?.close() }
+        attempt { view.removeAllViews() }
         if (success && privateView) attempt { privateRuntime.viewReleased(view) }
         if (!success && session != null) {
-            // Process-lifetime ownership survives this Host/Activity. A late callback cannot
-            // recycle a quarantined registry slot or turn uncertain release into completion.
             try { privateRuntime.quarantineView(session, view) } catch (_: Exception) { privateReleaseFailed = true }
         }
         released[view] = if (success) ReleaseState.RELEASED else ReleaseState.QUARANTINED
@@ -1451,336 +1831,593 @@ class SystemBrowserHost(
         }
         return success
     }
+
     private fun ownerOf(ref: BrowserContextRef): BrowserSessionController? = when {
         ordinaryController.state.tabs.any { it.context == ref } -> ordinaryController
         privateController.state.tabs.any { it.context == ref } -> privateController
         else -> null
     }
+
     private fun entryLive(entry: Entry): Boolean = !closed && !closing && !privacyBlocked && !retiringPrivate && !transitioning &&
         entries.entries.any { it.key == entry.context.tabId && it.value === entry } && released[entry.view] == null &&
         entry.owner.state.tabs.any { it.context == entry.context } &&
         (if (entry.session == null) entry.owner === ordinaryController && entry.lease == null
         else entry.owner === privateController && entry.session === privateSession && entry.lease === privateLease &&
             entry.lease?.isLive() == true && privateRuntime.owns(entry.session))
+
     private fun isSelected(entry: Entry): Boolean = !privacyBlocked && entry.owner === controller &&
         controller.state.selectedTab?.context == entry.context
+
     private fun current(entry: Entry): BrowserRequest? = entry.request?.takeIf {
         entryLive(entry) && it.context == entry.context && entry.owner.isCurrent(it)
     }
+
     private fun verifiedMainAddress(entry: Entry, url: String?): PageAddress? {
         if (!entryLive(entry)) return null
         val address = BrowserInputPolicy.address(url ?: return null) ?: return null
-        return address.takeIf { entry.view.url == url }
+        return address.takeIf { entry.currentUrl == url }
     }
-    private fun fail(request: BrowserRequest, code: ErrorCode, status: Int? = null,
-        owner: BrowserSessionController? = ownerOf(request.context)) {
+
+    private fun fail(
+        request: BrowserRequest, code: ErrorCode, status: Int? = null,
+        owner: BrowserSessionController? = ownerOf(request.context),
+    ) {
         val exactOwner = owner ?: return
         val failingEntry = authenticationEntry(request.context)
         if (exactOwner.isCurrent(request) && failingEntry?.session != null &&
             !prepareEntryNavigation(failingEntry)) return
-        val error = ErrorEnvelope(code, ErrorModule.BROWSER, code != ErrorCode.TLS_REJECTED,
-            UserAction.RETRY, SafeContext(httpStatus = status))
+        val error = ErrorEnvelope(
+            code, ErrorModule.BROWSER, code != ErrorCode.TLS_REJECTED,
+            UserAction.RETRY, SafeContext(httpStatus = status),
+        )
         if (exactOwner.acceptPageFailed(request, error, System.currentTimeMillis())) {
             authenticationEntry(request.context)?.takeIf { it.owner === exactOwner }?.let { entry ->
                 entry.historyRecorder?.cancel(); invalidateDocumentAuthority(entry)
                 jsDialogs.cancel(entry.view)
             }
             discoveryOrigins.invalidate(request.context)
+            if (exactOwner === controller && exactOwner.state.selectedTab?.context == request.context) {
+                challengeThirdPartyCookieHint = false
+            }
             errors.report(error); publish()
         }
     }
-    private fun client(entry: Entry) = object : WebViewClient() {
-        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-            if (view !== entry.view || closed || closing || privacyBlocked) return null
-            val scope = entry.activeCueScope ?: return null
-            if (scope.incognito && retiringPrivate) return null
-            val url = request.url?.toString() ?: return null
-            try {
-                mediaCueStore.record(scope.tabId, scope.epoch, scope.documentRevision, url, privateMode = scope.incognito)
-            } catch (_: Exception) { }
-            return null
-        }
-        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            if (view !== entry.view || !entryLive(entry)) return true
-            val address = BrowserInputPolicy.address(request.url.toString())
-            if (address == null) {
-                if (isSelected(entry)) notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_navigation_blocked)
-                return true
+
+    private fun handleNetCue(entry: Entry, event: GeckoBridgeProtocol.NetCueEvent) {
+        if (closed || closing || privacyBlocked || !entryLive(entry)) return
+        val challengeScope = entry.challengeScope
+        if (challengeScope != null && !challengeScope.incognito && entry.session == null &&
+            (event.isChallengeSubresource || isThirdPartyChallengeSubresource(event.url, event.isMainFrame)) &&
+            !thirdPartyCookiesEnabled && !entry.suppressed && isSelected(entry)) {
+            val selectedTab = state.selectedTab
+            val currentScope = entry.challengeScope
+            if (selectedTab != null && !selectedTab.incognito &&
+                selectedTab.context == entry.context && selectedTab.epoch == challengeScope.epoch &&
+                currentScope != null && currentScope.tabId == challengeScope.tabId &&
+                currentScope.epoch == challengeScope.epoch && !settings.acceptThirdPartyCookies) {
+                challengeThirdPartyCookieHint = true
             }
-            if (!request.isForMainFrame) return false
-            if (entry.session != null && !prepareEntryNavigation(entry)) return true
-            if (!entryLive(entry)) return true
-            entry.captureDocumentIdentity = Any(); authenticationDocuments.invalidate(entry)
-            if (isSelected(entry) && !dismissTransientUi()) return true
-            else jsDialogs.cancel(view)
-            if (!entryLive(entry)) return true
-            if (request.isRedirect) { discoveryOrigins.invalidate(entry.context); evaluationOwner?.viewRemoved(view) }
-            if (!request.hasGesture() && current(entry) != null && entry.admission?.expects(address.value) == true) return false
-            if (request.isRedirect && current(entry) != null) {
-                entry.admission?.allowRedirect(address.value); return false
-            }
-            val owner = entry.owner
-            val next = owner.beginNavigation(entry.context.tabId, address, operation())
-            invalidateDocumentAuthority(entry); discoveryOrigins.invalidate(entry.context)
-            // Capture both Entry and owner. A queued callback can neither target a different
-            // controller nor revive a retired generation after mode changes / same-URL ABA.
-            handler.post { if (entryLive(entry) && owner.isCurrent(next)) load(next) }
-            publish(); return true
         }
-        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-            if (view !== entry.view || !entryLive(entry) || entry.suppressed) return
-            val address = BrowserInputPolicy.address(url ?: return) ?: return
-            if (entry.session != null && !prepareEntryNavigation(entry)) return
-            if (!entryLive(entry)) return
-            evaluationOwner?.documentStarted(current(entry), view)
-            invalidateDocumentAuthority(entry)
-            entry.jsDocument++; entry.presenceBudget = BrowserVideoPresenceBudget()
-            if (isSelected(entry)) videoPresenceController.update(null)
-            entry.jsDialogCount = 0; entry.jsDialogsBlocked = false
-            jsDialogs.cancel(view)
-            if (!entryLive(entry)) return
-            if (isSelected(entry) && discoveryNavigation?.onStarted(address.value) == false) invalidateDiscoveryOrigin()
-            var request = current(entry)
-            val owner = entry.owner
-            val tab = owner.state.tabs.firstOrNull { it.context == entry.context } ?: return
-            // POST/script/history navigation may not call shouldOverrideUrlLoading.
-            if (request == null || tab.loadState == BrowserLoadState.READY) {
-                request = owner.beginNavigation(entry.context.tabId, address, operation()); entry.request = request
+        val scope = entry.activeCueScope ?: return
+        if (scope.incognito && retiringPrivate) return
+        val cue = mediaCueStore.record(
+            tabId = scope.tabId,
+            epoch = scope.epoch,
+            documentRevision = scope.documentRevision,
+            url = event.url,
+            privateMode = scope.incognito,
+            requestHeaders = event.requestHeaders,
+            isMainFrame = event.isMainFrame,
+            responseHeaders = event.responseHeaders,
+        )
+        if (cue != null && cue.confidence == CueConfidence.CONFIRMED_EXT && isSelected(entry)) {
+            val currentScope = entry.activeCueScope
+            if (currentScope != null && currentScope.tabId == scope.tabId && currentScope.epoch == scope.epoch) {
+                syncVideoPresence()
+            }
+        }
+    }
+
+    private fun wireDelegates(entry: Entry) {
+        val gs = entry.geckoSession
+        gs.navigationDelegate = object : NavigationDelegate {
+            override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+                if (session !== entry.geckoSession || !entryLive(entry)) return
+                entry.canGoBack = canGoBack
+                val tab = entry.owner.state.tabs.firstOrNull { it.context == entry.context }
+                if (entry.session == null && tab?.loadState == BrowserLoadState.READY) {
+                    current(entry)?.let { req ->
+                        entry.owner.acceptPageFinished(req, tab.address ?: return@let, canGoBack, entry.canGoForward, System.currentTimeMillis())
+                        publish(persist = false)
+                    }
+                }
+            }
+
+            override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
+                if (session !== entry.geckoSession || !entryLive(entry)) return
+                entry.canGoForward = canGoForward
+            }
+
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: NavigationDelegate.LoadRequest,
+            ): GeckoResult<AllowOrDeny> {
+                if (session !== entry.geckoSession || !entryLive(entry)) return GeckoResult.deny()
+                val rawUrl = request.uri
+                val address = BrowserInputPolicy.address(rawUrl)
+                if (address == null) {
+                    if (isSelected(entry)) notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_navigation_blocked)
+                    return GeckoResult.deny()
+                }
+                if (entry.session != null && !prepareEntryNavigation(entry)) return GeckoResult.deny()
+                if (!entryLive(entry)) return GeckoResult.deny()
+                entry.captureDocumentIdentity = Any(); authenticationDocuments.invalidate(entry)
+                if (isSelected(entry) && !dismissTransientUi()) return GeckoResult.deny()
+                else jsDialogs.cancel(entry.view)
+                if (!entryLive(entry)) return GeckoResult.deny()
+                if (request.isRedirect) { discoveryOrigins.invalidate(entry.context); evaluationOwner?.viewRemoved(entry.view) }
+                if (!request.hasUserGesture && current(entry) != null && entry.admission?.expects(address.value) == true) {
+                    return GeckoResult.allow()
+                }
+                if (request.isRedirect && current(entry) != null) {
+                    entry.admission?.allowRedirect(address.value)
+                    return GeckoResult.allow()
+                }
+                // Keep main-frame navigations in-place inside the live GeckoSession so
+                // sessionStorage, Referer, Sec-Fetch-Site, and challenge state stay intact.
+                invalidateDocumentAuthority(entry)
+                if (!entryLive(entry) || (entry.session != null && !prepareEntryNavigation(entry))) return GeckoResult.deny()
+                val owner = entry.owner
+                val next = owner.beginNavigation(entry.context.tabId, address, operation())
+                entry.request = next
+                entry.suppressed = false
+                entry.admission = NavigationAdmission(address.value)
                 entry.historyPosition = null
-                discoveryOrigins.invalidate(entry.context); entry.admission = NavigationAdmission(address.value)
+                mediaCueStore.clearTab(entry.context.tabId)
+                val cueScope = CueScope(entry.context.tabId, next.epoch, entry.inspectionDocument.revision, entry.session != null)
+                entry.activeCueScope = cueScope
+                entry.challengeScope = cueScope
+                cancelTransientMediaProbes(entry.context)
+                discoveryOrigins.invalidate(entry.context)
+                if (isSelected(entry)) challengeThirdPartyCookieHint = false
+                publish()
+                return if (!entryLive(entry) || !owner.isCurrent(next)) GeckoResult.deny() else GeckoResult.allow()
             }
-            if (entry.admission?.onStarted(address.value) != true) return
-            val acceptedStart = owner.acceptPageStarted(request, address, System.currentTimeMillis())
-            if (acceptedStart) {
-                entry.activeCueScope = CueScope(entry.context.tabId, request.epoch, entry.inspectionDocument.revision, entry.session != null)
+
+            override fun onSubframeLoadRequest(
+                session: GeckoSession,
+                request: NavigationDelegate.LoadRequest,
+            ): GeckoResult<AllowOrDeny> {
+                if (session !== entry.geckoSession || !entryLive(entry)) return GeckoResult.deny()
+                return if (isAllowedSubframeUrl(request.uri)) GeckoResult.allow() else GeckoResult.deny()
             }
-            entry.historyRecorder?.started(request,
-                owner.state.tabs.firstOrNull { it.context == entry.context }, owner.state.selectedTab?.context,
-                view, address.value, entry.admission, currentEntry = current(entry) === request && !entry.suppressed,
-                acceptedStart = acceptedStart, active = entryLive(entry) && isSelected(entry) && foreground && browserSurfaceAllowed())
-            if (isSelected(entry)) cancelFiles()
-            publish()
-        }
-        override fun onPageFinished(view: WebView, url: String?) {
-            if (view !== entry.view || entry.suppressed) return
-            val request = current(entry) ?: return
-            val address = verifiedMainAddress(entry, url) ?: return
-            if (entry.admission?.accepts(address.value) != true) return
-            val owner = entry.owner
-            val tab = owner.state.tabs.firstOrNull { it.context == entry.context } ?: return
-            if (tab.loadState != BrowserLoadState.LOADING) return
-            val memory = if (entry.session != null) privateNavigation.getOrPut(entry.context.tabId) { PrivateNavigation() } else null
-            val position = entry.historyPosition?.takeIf { memory != null && it in memory.addresses.indices }
-            val canBack = memory?.let { if (position != null) position > 0 else it.index >= 0 } ?: view.canGoBack()
-            val canForward = memory?.let { position != null && position < it.addresses.lastIndex } ?: view.canGoForward()
-            val nowMillis = System.currentTimeMillis()
-            val acceptedFinish = owner.acceptPageFinished(request, address, canBack, canForward, nowMillis)
-            if (acceptedFinish) {
-                memory?.committed(address.value, position)
-                entry.historyRecorder?.finished(request,
-                    owner.state.tabs.firstOrNull { it.context == entry.context }, owner.state.selectedTab?.context,
-                    view, view.url, address.value, entry.admission, view.title,
-                    currentEntry = current(entry) === request && !entry.suppressed, acceptedFinish = true,
-                    active = entryLive(entry) && isSelected(entry) && foreground && browserSurfaceAllowed(), nowMillis = nowMillis)
-                val preFinishRevision = entry.inspectionDocument.revision
-                entry.inspectionDocument.finished(address.value, view.url)
-                val finishedRevision = entry.inspectionDocument.revision
-                mediaCueStore.promoteRevision(entry.context.tabId, tab.epoch, preFinishRevision, finishedRevision)
-                entry.activeCueScope = if (entry.inspectionDocument.address != null) {
-                    CueScope(entry.context.tabId, tab.epoch, finishedRevision, entry.session != null)
+
+            override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? = null
+
+            override fun onLocationChange(
+                session: GeckoSession,
+                url: String?,
+                perms: MutableList<PermissionDelegate.ContentPermission>,
+                hasUserGesture: Boolean,
+            ) {
+                if (session !== entry.geckoSession || !entryLive(entry) || url.isNullOrBlank()) return
+                entry.currentUrl = url
+                val owner = entry.owner
+                val tab = owner.state.tabs.firstOrNull { it.context == entry.context }
+                val document = entry.inspectionDocument
+                if (tab?.loadState != BrowserLoadState.READY) return
+                // Same-document SPA update on a READY page.
+                evaluationOwner?.documentInvalidated(entry.view)
+                if (entry.session != null && !prepareEntryNavigation(entry)) return
+                if (!entryLive(entry)) return
+                entry.captureDocumentIdentity = Any(); authenticationDocuments.invalidate(entry)
+                jsDialogs.cancel(entry.view); entry.presenceNavigationRevision++
+                if (isSelected(entry)) bookmarkNavigationRevision++
+                val request = current(entry)
+                val privateSess = entry.session
+                val lease = entry.lease
+                val memory = privateNavigation[entry.context.tabId]
+                entry.inspectionDocument.history(
+                    url, entry.currentUrl, false,
+                    request != null && !entry.suppressed && entry.admission?.hasStarted() == true,
+                    true,
+                )
+                val observedAddress = entry.inspectionDocument.address
+                val observedRevision = entry.inspectionDocument.revision
+                mediaCueStore.clearTab(entry.context.tabId)
+                entry.activeCueScope = if (observedAddress != null && request != null && !entry.suppressed) {
+                    CueScope(entry.context.tabId, tab.epoch, observedRevision, entry.session != null)
                 } else null
-                if (entryLive(entry) && isSelected(entry) && entry.session == null && foreground)
-                    evaluationOwner?.documentFinished(request, view, entry.inspectionDocument.revision)
-                entry.bookmarkAddress = address.value; entry.presenceNavigationRevision++
-                if (isSelected(entry)) { bookmarkNavigationRevision++; discoveryNavigation?.onFinished() }
+                entry.bookmarkAddress = url.takeIf { actual ->
+                    request != null && entry.currentUrl == actual &&
+                        BrowserInputPolicy.origin(actual) != null && BrowserInputPolicy.origin(actual) == BrowserInputPolicy.origin(tab.address?.value)
+                }
+                if (isSelected(entry) && discoveryNavigation?.onVisitedHistory(url) == false) invalidateDiscoveryOrigin()
+                syncVideoPresence()
+                if (privateSess != null && lease != null && request != null && memory != null && owner === privateController) {
+                    if (BrowserSameDocumentUpdate.acceptPrivate(
+                            owner, request, document,
+                            observedAddress, observedRevision, memory, viewUrl = { entry.currentUrl },
+                            stillCurrent = {
+                                entry.geckoSession === session && entries[entry.context.tabId] === entry && entry.owner === owner &&
+                                    owner === privateController && entry.session === privateSess && privateSess === privateSession &&
+                                    entry.lease === lease && lease === privateLease && lease.isLive() && privateRuntime.owns(privateSess) &&
+                                    privateViews[entry.view] === privateSess && current(entry) === request && !entry.suppressed &&
+                                    entry.admission?.hasStarted() == true && entry.inspectionDocument === document &&
+                                    document.revision == observedRevision && document.address == observedAddress &&
+                                    privateNavigation[entry.context.tabId] === memory
+                            },
+                        )) publish(persist = false)
+                } else if (entry.session == null && owner === ordinaryController && request != null &&
+                    BrowserSameDocumentUpdate.accept(
+                        owner, request, entry.inspectionDocument,
+                        observedAddress, observedRevision,
+                        canGoBack = { entry.canGoBack }, canGoForward = { entry.canGoForward },
+                        viewUrl = { entry.currentUrl },
+                        stillCurrent = {
+                            entry.geckoSession === session && entry.owner === owner && owner === ordinaryController &&
+                                current(entry) === request && !entry.suppressed &&
+                                entry.admission?.hasStarted() == true
+                        },
+                    )) publish()
+            }
+
+            override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String>? {
+                if (session !== entry.geckoSession) return null
+                val checkUri = uri ?: entry.currentUrl
+                if (checkUri == null || entry.admission?.accepts(checkUri) != true) return null
+                if (entry.session != null && !prepareEntryNavigation(entry)) return null
+                current(entry)?.let { fail(it, mapGeckoLoadError(error), owner = entry.owner) }
+                return null
+            }
+        }
+
+        gs.progressDelegate = object : ProgressDelegate {
+            override fun onPageStart(session: GeckoSession, url: String) {
+                if (session !== entry.geckoSession || !entryLive(entry) || entry.suppressed) return
+                val address = BrowserInputPolicy.address(url) ?: return
+                if (entry.session != null && !prepareEntryNavigation(entry)) return
+                if (!entryLive(entry)) return
+                entry.currentUrl = url
+                evaluationOwner?.documentStarted(current(entry), entry.view)
+                invalidateDocumentAuthority(entry)
+                entry.jsDocument++; entry.presenceBudget = BrowserVideoPresenceBudget()
+                if (isSelected(entry)) videoPresenceController.update(null)
+                entry.jsDialogCount = 0; entry.jsDialogsBlocked = false
+                jsDialogs.cancel(entry.view)
+                if (!entryLive(entry)) return
+                if (isSelected(entry) && discoveryNavigation?.onStarted(address.value) == false) invalidateDiscoveryOrigin()
+                var request = current(entry)
+                val owner = entry.owner
+                val tab = owner.state.tabs.firstOrNull { it.context == entry.context } ?: return
+                if (request == null || tab.loadState == BrowserLoadState.READY) {
+                    request = owner.beginNavigation(entry.context.tabId, address, operation()); entry.request = request
+                    entry.historyPosition = null
+                    discoveryOrigins.invalidate(entry.context); entry.admission = NavigationAdmission(address.value)
+                }
+                if (entry.admission?.onStarted(address.value) != true) return
+                val acceptedStart = owner.acceptPageStarted(request, address, System.currentTimeMillis())
+                if (acceptedStart) {
+                    val cueScope = CueScope(entry.context.tabId, request.epoch, entry.inspectionDocument.revision, entry.session != null)
+                    entry.activeCueScope = cueScope
+                    entry.challengeScope = cueScope
+                    if (isSelected(entry)) challengeThirdPartyCookieHint = false
+                }
+                entry.historyRecorder?.started(
+                    request,
+                    owner.state.tabs.firstOrNull { it.context == entry.context }, owner.state.selectedTab?.context,
+                    entry.view, address.value, entry.admission,
+                    currentEntry = current(entry) === request && !entry.suppressed,
+                    acceptedStart = acceptedStart,
+                    active = entryLive(entry) && isSelected(entry) && foreground && browserSurfaceAllowed(),
+                )
+                if (isSelected(entry)) cancelFiles()
                 publish()
             }
-        }
-        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-            if (view !== entry.view || !entryLive(entry)) return
-            if (entry.inspectionDocument.address != null) evaluationOwner?.documentInvalidated(view)
-            if (entry.session != null && !prepareEntryNavigation(entry)) return
-            if (!entryLive(entry)) return
-            entry.captureDocumentIdentity = Any(); authenticationDocuments.invalidate(entry)
-            jsDialogs.cancel(view); entry.presenceNavigationRevision++
-            if (isSelected(entry)) bookmarkNavigationRevision++
-            val owner = entry.owner
-            val request = current(entry)
-            val session = entry.session
-            val lease = entry.lease
-            val document = entry.inspectionDocument
-            val memory = privateNavigation[entry.context.tabId]
-            val tab = owner.state.tabs.firstOrNull { it.context == entry.context }
-            entry.inspectionDocument.history(url, view.url, isReload,
-                current(entry) != null && !entry.suppressed && entry.admission?.hasStarted() == true,
-                tab?.loadState == BrowserLoadState.READY)
-            val observedAddress = entry.inspectionDocument.address
-            val observedRevision = entry.inspectionDocument.revision
-            mediaCueStore.clearTab(entry.context.tabId)
-            entry.activeCueScope = if (observedAddress != null && tab != null && request != null && !entry.suppressed) {
-                CueScope(entry.context.tabId, tab.epoch, observedRevision, entry.session != null)
-            } else null
-            entry.bookmarkAddress = url?.takeIf { actual ->
-                !isReload && current(entry) != null && tab?.loadState == BrowserLoadState.READY && view.url == actual &&
-                    BrowserInputPolicy.origin(actual) != null && BrowserInputPolicy.origin(actual) == BrowserInputPolicy.origin(tab.address?.value)
+
+            override fun onProgressChange(session: GeckoSession, progress: Int) {
+                if (session !== entry.geckoSession) return
+                current(entry)?.takeIf { entry.admission?.hasStarted() == true }?.let {
+                    if (entry.owner.acceptProgress(it, progress, System.currentTimeMillis())) publish(persist = false)
+                }
             }
-            if (isSelected(entry) && (isReload || discoveryNavigation?.onVisitedHistory(url ?: "") == false)) invalidateDiscoveryOrigin()
-            syncVideoPresence()
-            if (session != null && lease != null && request != null && memory != null && owner === privateController) {
-                if (BrowserSameDocumentUpdate.acceptPrivate(owner, request, document,
-                    observedAddress, observedRevision, memory, viewUrl = { view.url }, stillCurrent = {
-                        view === entry.view && entries[entry.context.tabId] === entry && entry.owner === owner &&
-                            owner === privateController && entry.session === session && session === privateSession &&
-                            entry.lease === lease && lease === privateLease && lease.isLive() && privateRuntime.owns(session) &&
-                            privateViews[view] === session && current(entry) === request && !entry.suppressed &&
-                            entry.admission?.hasStarted() == true && entry.inspectionDocument === document &&
-                            document.revision == observedRevision && document.address == observedAddress &&
-                            privateNavigation[entry.context.tabId] === memory
-                    })) publish(persist = false)
-            } else if (entry.session == null && owner === ordinaryController && request != null &&
-                BrowserSameDocumentUpdate.accept(owner, request, entry.inspectionDocument,
-                    observedAddress, observedRevision,
-                    canGoBack = { view.canGoBack() }, canGoForward = { view.canGoForward() },
-                    viewUrl = { view.url }, stillCurrent = {
-                        view === entry.view && entry.owner === owner && owner === ordinaryController &&
-                            current(entry) === request && !entry.suppressed &&
-                            entry.admission?.hasStarted() == true
-                    })) publish()
-        }
-        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-            if (view !== entry.view || !request.isForMainFrame || verifiedMainAddress(entry, request.url.toString()) == null ||
-                entry.admission?.accepts(request.url.toString()) != true) return
-            if (entry.session != null && !prepareEntryNavigation(entry)) return
-            current(entry)?.let { fail(it, when (error.errorCode) {
-                ERROR_TIMEOUT -> ErrorCode.NETWORK_TIMEOUT
-                ERROR_HOST_LOOKUP, ERROR_CONNECT -> ErrorCode.NETWORK_UNAVAILABLE
-                else -> ErrorCode.PAGE_LOAD_FAILED
-            }, owner = entry.owner) }
-        }
-        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-            if (view !== entry.view || !request.isForMainFrame || verifiedMainAddress(entry, request.url.toString()) == null ||
-                entry.admission?.accepts(request.url.toString()) != true) return
-            if (entry.session != null && !prepareEntryNavigation(entry)) return
-            current(entry)?.let { fail(it, ErrorCode.HTTP_FAILURE, response.statusCode.takeIf { n -> n in 100..599 }, owner = entry.owner) }
-        }
-        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
-            handler.cancel()
-            if (view !== entry.view || !entryLive(entry)) return
-            if (entry.session != null && !prepareEntryNavigation(entry)) return
-            current(entry)?.takeIf { entry.admission?.expects(error.url) == true }?.let { fail(it, ErrorCode.TLS_REJECTED, owner = entry.owner) }
-        }
-        override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String, realm: String) {
-            handler.cancel()
-            if (view === entry.view && entryLive(entry) && isSelected(entry))
-                notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_http_auth)
-        }
-        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-            if (view !== entry.view) return true
-            val belongs = authenticationEntry(entry.context) === entry
-            val privateSessionAffected = entry.session != null && entry.session === privateSession
-            // Protect before any release/replacement, including callbacks from a no-longer-visible View.
-            if (privateSessionAffected && !protectPrivateTransition()) blockPrivateExposure(retire = false)
-            if (belongs) {
-                invalidateDocumentAuthority(entry)
-                if (isSelected(entry)) { try { cancelFiles(); hideFullscreen() } catch (_: Exception) { } }
-                entry.historyRecorder?.cancel(); entries.remove(entry.context.tabId)
-                entry.owner.rendererGone(setOf(entry.context.tabId))
-                history.remove(entry.context.tabId); discoveryOrigins.invalidate(entry.context)
+
+            override fun onPageStop(session: GeckoSession, success: Boolean) {
+                if (!success || session !== entry.geckoSession || entry.suppressed) return
+                val request = current(entry) ?: return
+                val url = entry.currentUrl ?: return
+                val address = verifiedMainAddress(entry, url) ?: return
+                if (entry.admission?.accepts(address.value) != true) return
+                val owner = entry.owner
+                val tab = owner.state.tabs.firstOrNull { it.context == entry.context } ?: return
+                if (tab.loadState != BrowserLoadState.LOADING) return
+                val memory = if (entry.session != null) privateNavigation.getOrPut(entry.context.tabId) { PrivateNavigation() } else null
+                val position = entry.historyPosition?.takeIf { memory != null && it in memory.addresses.indices }
+                val canBack = memory?.let { if (position != null) position > 0 else it.index >= 0 } ?: entry.canGoBack
+                val canForward = memory?.let { position != null && position < it.addresses.lastIndex } ?: entry.canGoForward
+                val nowMillis = System.currentTimeMillis()
+                val acceptedFinish = owner.acceptPageFinished(request, address, canBack, canForward, nowMillis)
+                if (acceptedFinish) {
+                    memory?.committed(address.value, position)
+                    entry.historyRecorder?.finished(
+                        request,
+                        owner.state.tabs.firstOrNull { it.context == entry.context }, owner.state.selectedTab?.context,
+                        entry.view, entry.currentUrl, address.value, entry.admission, entry.currentTitle,
+                        currentEntry = current(entry) === request && !entry.suppressed, acceptedFinish = true,
+                        active = entryLive(entry) && isSelected(entry) && foreground && browserSurfaceAllowed(), nowMillis = nowMillis,
+                    )
+                    val preFinishRevision = entry.inspectionDocument.revision
+                    entry.inspectionDocument.finished(address.value, entry.currentUrl)
+                    val finishedRevision = entry.inspectionDocument.revision
+                    mediaCueStore.promoteRevision(entry.context.tabId, tab.epoch, preFinishRevision, finishedRevision)
+                    val cueScope = if (entry.inspectionDocument.address != null) {
+                        CueScope(entry.context.tabId, tab.epoch, finishedRevision, entry.session != null)
+                    } else null
+                    entry.activeCueScope = cueScope
+                    entry.challengeScope = cueScope ?: CueScope(entry.context.tabId, tab.epoch, finishedRevision, entry.session != null)
+                    if (entryLive(entry) && isSelected(entry) && entry.session == null && foreground)
+                        evaluationOwner?.documentFinished(request, entry.view, entry.inspectionDocument.revision)
+                    entry.bookmarkAddress = address.value; entry.presenceNavigationRevision++
+                    if (isSelected(entry)) { bookmarkNavigationRevision++; discoveryNavigation?.onFinished() }
+                    val isPrivate = entry.session != null
+                    val privSession = entry.session
+                    geckoOwner.bridge.queryCookies(address.value, isPrivate) { cookieHeader ->
+                        if (entryLive(entry) && entry.currentUrl == address.value) {
+                            if (privSession != null && privSession.isLive()) {
+                                privateRuntime.recordCookie(privSession, address.value, cookieHeader)
+                            } else if (privSession == null) {
+                                BrowserInputPolicy.origin(address.value)?.let { origin ->
+                                    if (cookieHeader.isNullOrBlank()) entry.originCookies.remove(origin)
+                                    else entry.originCookies[origin] = cookieHeader
+                                }
+                            }
+                        }
+                    }
+                    publish()
+                }
             }
-            val released = releaseView(view, rendererDead = true)
-            if (!released && entry.session != null) blockPrivateExposure(retire = false)
-            if (privateSessionAffected) exitPrivateSession()
-            if (belongs && !closed) {
-                errors.report(ErrorEnvelope(ErrorCode.RENDERER_GONE, ErrorModule.BROWSER, true, UserAction.RETRY))
-                if (!privacyBlocked) notice = BrowserNotice.Resource(if (entry.session != null) com.easysavevideo.app.R.string.br7_private_renderer_stopped else com.easysavevideo.app.R.string.br7_renderer_stopped)
-                viewRevision++; publish()
+
+            override fun onSessionStateChange(session: GeckoSession, sessionState: GeckoSession.SessionState) {
+                if (session === entry.geckoSession && entry.session == null && entryLive(entry)) {
+                    entry.lastSessionState = sessionState
+                }
             }
-            return true
+        }
+
+        gs.contentDelegate = object : ContentDelegate {
+            override fun onTitleChange(session: GeckoSession, title: String?) {
+                if (session !== entry.geckoSession) return
+                entry.currentTitle = title
+                current(entry)?.takeIf { entry.admission?.accepts(entry.currentUrl ?: "") == true }?.let {
+                    if (entry.owner.acceptTitle(it, title, System.currentTimeMillis())) publish(persist = false)
+                }
+            }
+
+            override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
+                if (session !== entry.geckoSession || !entryLive(entry)) return
+                if (fullScreen) {
+                    if (fullscreenOwner === entry && fullScreenView === entry.view) return
+                    if (!canAct() || !isSelected(entry) || !foreground || state.selectedTab?.loadState in setOf(BrowserLoadState.CANCELLED, BrowserLoadState.FAILED)) {
+                        runCatching { session.exitFullScreen() }; return
+                    }
+                    if ((entry.session != null && !prepareEntryNavigation(entry)) || !dismissTransientUi() || !entryLive(entry)) {
+                        runCatching { session.exitFullScreen() }; return
+                    }
+                    entry.captureDocumentIdentity = Any()
+                    fullScreenView = entry.view
+                    fullscreenOwner = entry
+                } else if (fullscreenOwner === entry) {
+                    clearFullscreenState(notifyGecko = false)
+                }
+            }
+
+            override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
+                if (session === entry.geckoSession && entryLive(entry) && isSelected(entry)) {
+                    notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_download_not_started)
+                }
+            }
+
+            override fun onCrash(session: GeckoSession) { handleRendererLoss(session) }
+            override fun onKill(session: GeckoSession) { handleRendererLoss(session) }
+
+            private fun handleRendererLoss(session: GeckoSession) {
+                if (session !== entry.geckoSession) return
+                val belongs = authenticationEntry(entry.context) === entry
+                val privateSessionAffected = entry.session != null && entry.session === privateSession
+                if (privateSessionAffected && !protectPrivateTransition()) blockPrivateExposure(retire = false)
+                if (belongs) {
+                    invalidateDocumentAuthority(entry)
+                    if (isSelected(entry)) { try { cancelFiles(); hideFullscreen() } catch (_: Exception) { } }
+                    entry.historyRecorder?.cancel(); entries.remove(entry.context.tabId)
+                    entry.owner.rendererGone(setOf(entry.context.tabId))
+                    history.remove(entry.context.tabId); discoveryOrigins.invalidate(entry.context)
+                }
+                val releasedOk = releaseView(entry.view, entry.geckoSession, rendererDead = true)
+                if (!releasedOk && entry.session != null) blockPrivateExposure(retire = false)
+                if (privateSessionAffected) exitPrivateSession()
+                if (belongs && !closed) {
+                    errors.report(ErrorEnvelope(ErrorCode.RENDERER_GONE, ErrorModule.BROWSER, true, UserAction.RETRY))
+                    if (!privacyBlocked) notice = BrowserNotice.Resource(
+                        if (entry.session != null) com.easysavevideo.app.R.string.br7_private_renderer_stopped
+                        else com.easysavevideo.app.R.string.br7_renderer_stopped,
+                    )
+                    viewRevision++; publish()
+                }
+            }
+        }
+
+        gs.promptDelegate = object : PromptDelegate {
+            override fun onAlertPrompt(session: GeckoSession, prompt: PromptDelegate.AlertPrompt): GeckoResult<PromptDelegate.PromptResponse> {
+                val result = GeckoResult<PromptDelegate.PromptResponse>()
+                showJsDialog(entry, session, prompt.message.orEmpty(), BrowserJsDialogKind.ALERT) { _, _ ->
+                    result.complete(prompt.dismiss())
+                }
+                return result
+            }
+
+            override fun onButtonPrompt(session: GeckoSession, prompt: PromptDelegate.ButtonPrompt): GeckoResult<PromptDelegate.PromptResponse> {
+                val result = GeckoResult<PromptDelegate.PromptResponse>()
+                showJsDialog(entry, session, prompt.message.orEmpty(), BrowserJsDialogKind.CONFIRM) { accepted, _ ->
+                    result.complete(
+                        prompt.confirm(
+                            if (accepted) PromptDelegate.ButtonPrompt.Type.POSITIVE
+                            else PromptDelegate.ButtonPrompt.Type.NEGATIVE,
+                        ),
+                    )
+                }
+                return result
+            }
+
+            override fun onTextPrompt(session: GeckoSession, prompt: PromptDelegate.TextPrompt): GeckoResult<PromptDelegate.PromptResponse> {
+                val result = GeckoResult<PromptDelegate.PromptResponse>()
+                showJsDialog(entry, session, prompt.message.orEmpty(), BrowserJsDialogKind.PROMPT, prompt.defaultValue.orEmpty()) { accepted, input ->
+                    result.complete(if (accepted) prompt.confirm(input.orEmpty()) else prompt.dismiss())
+                }
+                return result
+            }
+
+            override fun onBeforeUnloadPrompt(session: GeckoSession, prompt: PromptDelegate.BeforeUnloadPrompt): GeckoResult<PromptDelegate.PromptResponse> =
+                GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY))
+
+            override fun onAuthPrompt(session: GeckoSession, prompt: PromptDelegate.AuthPrompt): GeckoResult<PromptDelegate.PromptResponse> {
+                if (session === entry.geckoSession && entryLive(entry) && isSelected(entry)) {
+                    notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_http_auth)
+                }
+                return GeckoResult.fromValue(prompt.dismiss())
+            }
+
+            override fun onFilePrompt(session: GeckoSession, prompt: PromptDelegate.FilePrompt): GeckoResult<PromptDelegate.PromptResponse> {
+                val result = GeckoResult<PromptDelegate.PromptResponse>()
+                val tab = state.selectedTab
+                val origin = BrowserInputPolicy.origin(entry.currentUrl)
+                if (!canAct() || session !== entry.geckoSession || !entryLive(entry) || !isSelected(entry) || !foreground ||
+                    tab?.context != entry.context || tab.loadState in setOf(BrowserLoadState.CANCELLED, BrowserLoadState.FAILED) ||
+                    origin == null || entries[entry.context.tabId] !== entry ||
+                    prompt.type == PromptDelegate.FilePrompt.Type.FOLDER) {
+                    result.complete(prompt.dismiss()); return result
+                }
+                if ((entry.session != null && !prepareEntryNavigation(entry)) || !dismissTransientUi() || !entryLive(entry)) {
+                    result.complete(prompt.dismiss()); return result
+                }
+                entry.captureDocumentIdentity = Any()
+                val choice = FileChoice(
+                    entry.context, tab.epoch, origin,
+                    BrowserInputPolicy.safeAcceptTypes(prompt.mimeTypes?.mapNotNull { it }?.toTypedArray() ?: emptyArray<String>()),
+                    prompt.type == PromptDelegate.FilePrompt.Type.MULTIPLE,
+                ) { uris ->
+                    val response = when {
+                        uris.isNullOrEmpty() -> prompt.dismiss()
+                        prompt.type == PromptDelegate.FilePrompt.Type.MULTIPLE -> prompt.confirm(context, uris)
+                        else -> prompt.confirm(context, uris.first())
+                    }
+                    result.complete(response)
+                }
+                fileChoice = choice; onChooseFiles(choice)
+                return result
+            }
+        }
+
+        gs.permissionDelegate = object : PermissionDelegate {
+            override fun onAndroidPermissionsRequest(session: GeckoSession, permissions: Array<out String>?, callback: PermissionDelegate.Callback) {
+                callback.reject()
+            }
+
+            override fun onMediaPermissionRequest(
+                session: GeckoSession, uri: String,
+                video: Array<out PermissionDelegate.MediaSource>?, audio: Array<out PermissionDelegate.MediaSource>?,
+                callback: PermissionDelegate.MediaCallback,
+            ) {
+                callback.reject()
+                if (foreground && browserSurfaceAllowed() && isSelected(entry) && current(entry) != null) {
+                    notice = BrowserNotice.PermissionDenied(
+                        BrowserPermissionKind.CAMERA_OR_MICROPHONE,
+                        if (entry.session == null) BrowserInputPolicy.origin(uri) else null,
+                    )
+                }
+            }
+
+            override fun onContentPermissionRequest(
+                session: GeckoSession,
+                perm: PermissionDelegate.ContentPermission,
+            ): GeckoResult<Int> {
+                val decision = when (perm.permission) {
+                    PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE -> PermissionDelegate.ContentPermission.VALUE_ALLOW
+                    PermissionDelegate.PERMISSION_STORAGE_ACCESS ->
+                        if (settings.acceptThirdPartyCookies) PermissionDelegate.ContentPermission.VALUE_ALLOW
+                        else PermissionDelegate.ContentPermission.VALUE_DENY
+                    PermissionDelegate.PERMISSION_GEOLOCATION -> {
+                        if (foreground && browserSurfaceAllowed() && isSelected(entry) && current(entry) != null) {
+                            notice = BrowserNotice.PermissionDenied(
+                                BrowserPermissionKind.LOCATION,
+                                if (entry.session == null) BrowserInputPolicy.origin(perm.uri) else null,
+                            )
+                        }
+                        PermissionDelegate.ContentPermission.VALUE_DENY
+                    }
+                    else -> PermissionDelegate.ContentPermission.VALUE_DENY
+                }
+                return GeckoResult.fromValue(decision)
+            }
+        }
+
+        gs.scrollDelegate = object : ScrollDelegate {
+            override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
+                if (session === entry.geckoSession && entryLive(entry) && isSelected(entry)) {
+                    notifyVideoPresenceInteraction()
+                }
+            }
+        }
+
+        gs.mediaSessionDelegate = object : MediaSession.Delegate {
+            override fun onActivated(session: GeckoSession, mediaSession: MediaSession) {
+                if (session !== entry.geckoSession || !entryLive(entry)) return
+                entry.activeMediaSession = mediaSession
+                if (entry.session != null) {
+                    privateRuntime.attachMediaSession(entry.view, mediaSession)
+                    resumeSelectedPrivateAudio()
+                }
+            }
+
+            override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) {
+                if (session !== entry.geckoSession) return
+                if (entry.activeMediaSession === mediaSession) entry.activeMediaSession = null
+                if (entry.session != null) privateRuntime.attachMediaSession(entry.view, null)
+            }
         }
     }
-    private fun chrome(entry: Entry) = object : WebChromeClient() {
-        override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean = true
-        override fun onProgressChanged(view: WebView, newProgress: Int) {
-            current(entry)?.takeIf { view === entry.view && entry.admission?.hasStarted() == true }?.let { if (entry.owner.acceptProgress(it, newProgress, System.currentTimeMillis())) publish(persist = false) }
-        }
-        override fun onReceivedTitle(view: WebView, title: String?) {
-            current(entry)?.takeIf { view === entry.view && entry.admission?.accepts(view.url ?: "") == true }?.let { if (entry.owner.acceptTitle(it, view.title, System.currentTimeMillis())) publish(persist = false) }
-        }
-        override fun onPermissionRequest(request: PermissionRequest) {
-            request.deny()
-            if (foreground && browserSurfaceAllowed() && isSelected(entry) && current(entry) != null)
-                notice = BrowserNotice.PermissionDenied(BrowserPermissionKind.CAMERA_OR_MICROPHONE,
-                    if (entry.session == null) BrowserInputPolicy.origin(request.origin.toString()) else null)
-        }
-        override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
-            callback.invoke(origin, false, false)
-            if (foreground && browserSurfaceAllowed() && isSelected(entry) && current(entry) != null)
-                notice = BrowserNotice.PermissionDenied(BrowserPermissionKind.LOCATION,
-                    if (entry.session == null) BrowserInputPolicy.origin(origin) else null)
-        }
-        override fun onShowFileChooser(webView: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
-            val tab = state.selectedTab
-            val origin = BrowserInputPolicy.origin(webView.url)
-            if (!canAct() || webView !== entry.view || !entryLive(entry) || !isSelected(entry) || !foreground || tab?.context != entry.context || tab.loadState in setOf(BrowserLoadState.CANCELLED, BrowserLoadState.FAILED) || origin == null || entries[entry.context.tabId] !== entry) {
-                callback.onReceiveValue(null); return true
-            }
-            if (entry.session != null && !prepareEntryNavigation(entry) || !dismissTransientUi() || !entryLive(entry)) {
-                callback.onReceiveValue(null); return true
-            }
-            entry.captureDocumentIdentity = Any()
-            val choice = FileChoice(entry.context, tab.epoch, origin,
-                BrowserInputPolicy.safeAcceptTypes(params.acceptTypes), params.mode == FileChooserParams.MODE_OPEN_MULTIPLE, callback)
-            fileChoice = choice; onChooseFiles(choice); return true
-        }
-        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-            if (!canAct() || !entryLive(entry) || !isSelected(entry) || !foreground || state.selectedTab?.context != entry.context ||
-                state.selectedTab?.loadState in setOf(BrowserLoadState.CANCELLED, BrowserLoadState.FAILED) || fullScreenView != null) {
-                callback.onCustomViewHidden(); return
-            }
-            if (entry.session != null && !prepareEntryNavigation(entry) || !dismissTransientUi() || !entryLive(entry)) {
-                callback.onCustomViewHidden(); return
-            }
-            entry.captureDocumentIdentity = Any()
-            fullScreenView = view; fullscreenCallback = callback; fullscreenOwner = entry
-        }
-        override fun onHideCustomView() { if (fullscreenOwner === entry) hideFullscreen() }
-        override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean =
-            showJsDialog(entry, view, url, message, BrowserJsDialogKind.ALERT, result = result)
-        override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean =
-            showJsDialog(entry, view, url, message, BrowserJsDialogKind.CONFIRM, result = result)
-        override fun onJsPrompt(view: WebView, url: String, message: String, defaultValue: String, result: JsPromptResult): Boolean =
-            showJsDialog(entry, view, url, message, BrowserJsDialogKind.PROMPT, defaultValue, result)
-        override fun onJsBeforeUnload(view: WebView, url: String, message: String, result: JsResult): Boolean {
-            result.cancel(); return true
-        }
-    }
+
     override fun close() {
         evaluationOwner?.invalidate()
         requireMain(); if (closed || closing) return
-        closing = true // Fence immediately, even if Activity disposal reenters an integration hook.
+        closing = true
+        cancelTransientMediaProbes()
         revokePrivatePresentationInput()
         if (transitioning || checkingPrivateAudio || retiringPrivate) handler.post { completeClose() }
         else completeClose()
     }
+
     private fun completeClose() {
         if (closed) return
         if (transitioning || checkingPrivateAudio || retiringPrivate) { handler.post { completeClose() }; return }
+        cancelTransientMediaProbes()
         cancelPrivateOpening(); exitPrivateSession()
-        closed = true; authenticationDocuments.clear(); mediaCueStore.clearAll()
+        closed = true; cancelTransientMediaProbes(); authenticationDocuments.clear(); mediaCueStore.clearAll()
         try { jsDialogs.cancel() } catch (_: Exception) { }
         videoPresenceController.close(); handler.removeCallbacks(timeout)
         try { cancelFiles() } catch (_: Exception) { }
         try { hideFullscreen() } catch (_: Exception) { }
         discoveryOrigins.close(); discoveryOrigin = null; discoveryNavigation = null
-        val views = entries.values.toList(); entries.clear()
-        views.forEach { entry -> entry.historyRecorder?.cancel(); releaseView(entry.view) }
-        history.clear(); privateNavigation.clear(); state = BrowserSessionState()
+        val liveEntries = entries.values.toList(); entries.clear(); entriesByGeckoSession.clear()
+        liveEntries.forEach { entry -> entry.historyRecorder?.cancel(); releaseView(entry.view, entry.geckoSession) }
+        history.clear(); privateNavigation.clear(); challengeThirdPartyCookieHint = false; state = BrowserSessionState()
     }
 }
 
 /** Guarded-path cleanup only. Native callbacks may finish or replace the request synchronously. */
-internal fun settleOrdinaryAddressRequest(owner: BrowserSessionController, request: BrowserRequest,
-    stopCurrentEntry: () -> Unit): Boolean {
+internal fun settleOrdinaryAddressRequest(
+    owner: BrowserSessionController, request: BrowserRequest,
+    stopCurrentEntry: () -> Unit,
+): Boolean {
     fun ownLoading() = owner.isCurrent(request) && owner.state.tabs.any {
         it.context == request.context && it.loadState == BrowserLoadState.LOADING
     }
@@ -1788,4 +2425,70 @@ internal fun settleOrdinaryAddressRequest(owner: BrowserSessionController, reque
     try { stopCurrentEntry() } catch (_: Exception) { /* Still settle only this logical request. */ }
     if (!ownLoading()) return false
     return owner.cancelNavigation(request.context.tabId) != null
+}
+
+internal fun mapGeckoLoadError(error: WebRequestError?): ErrorCode = when {
+    error == null -> ErrorCode.PAGE_LOAD_FAILED
+    error.category == WebRequestError.ERROR_CATEGORY_SECURITY ||
+        error.code == WebRequestError.ERROR_SECURITY_SSL ||
+        error.code == WebRequestError.ERROR_SECURITY_BAD_CERT ||
+        error.code == WebRequestError.ERROR_BAD_HSTS_CERT -> ErrorCode.TLS_REJECTED
+    error.code == WebRequestError.ERROR_NET_TIMEOUT -> ErrorCode.NETWORK_TIMEOUT
+    error.code in setOf(
+        WebRequestError.ERROR_UNKNOWN_HOST,
+        WebRequestError.ERROR_CONNECTION_REFUSED,
+        WebRequestError.ERROR_OFFLINE,
+        WebRequestError.ERROR_NET_RESET,
+        WebRequestError.ERROR_NET_INTERRUPT,
+    ) -> ErrorCode.NETWORK_UNAVAILABLE
+    else -> ErrorCode.PAGE_LOAD_FAILED
+}
+
+internal fun isAllowedSubframeUrl(rawUrl: String?): Boolean {
+    if (rawUrl.isNullOrBlank()) return false
+    val trimmed = rawUrl.trim()
+    if (trimmed.length !in 1..8192 || trimmed.any { it < ' ' || it == '\u007f' } || '\\' in trimmed) return false
+    if (BrowserInputPolicy.address(trimmed) != null) return true
+    return trimmed.equals("about:blank", ignoreCase = true) ||
+        trimmed.equals("about:srcdoc", ignoreCase = true) ||
+        trimmed.startsWith("blob:https://", ignoreCase = true) ||
+        trimmed.startsWith("blob:http://", ignoreCase = true)
+}
+
+/** Subresource challenge domain matching for suggesting user-controlled third-party cookies. */
+internal fun isThirdPartyChallengeSubresource(url: String?, isMainFrame: Boolean): Boolean {
+    if (isMainFrame || url.isNullOrBlank() || url.length > 8192) return false
+    val uri = runCatching { URI(url) }.getOrNull()
+        ?: runCatching { URI(url.substringBefore('?').substringBefore('#')) }.getOrNull()
+        ?: return false
+    val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
+    if (scheme != "https" && scheme != "http") return false
+    if (uri.rawUserInfo != null) return false
+    val rawHost = uri.host?.lowercase(Locale.ROOT)?.trimEnd('.') ?: return false
+    if (rawHost.isBlank()) return false
+    val host = if (rawHost.contains(':')) rawHost else IDN.toASCII(rawHost)
+    val path = (uri.path ?: uri.rawPath).orEmpty().lowercase(Locale.ROOT)
+    return when {
+        host == "challenges.cloudflare.com" || host.endsWith(".challenges.cloudflare.com") -> true
+        host == "hcaptcha.com" || host.endsWith(".hcaptcha.com") -> true
+        host == "www.recaptcha.net" -> true
+        host == "www.google.com" && (path == "/recaptcha" || path.startsWith("/recaptcha/")) -> true
+        else -> false
+    }
+}
+
+/** Interactive challenge pages (403/503 with cf-mitigated: challenge) need browser rendering rather than fatal HTTP error replacement. */
+internal fun isInteractiveChallengeHttpError(
+    statusCode: Int,
+    mimeType: String?,
+    headers: Map<String, String>?,
+): Boolean {
+    if (statusCode != 403 && statusCode != 503) return false
+    if (!mimeType.isNullOrBlank() &&
+        !mimeType.equals("text/html", ignoreCase = true) &&
+        !mimeType.equals("application/xhtml+xml", ignoreCase = true)) return false
+    return headers?.entries?.any { (name, value) ->
+        name.equals("cf-mitigated", ignoreCase = true) &&
+            value.split(',').any { it.trim().equals("challenge", ignoreCase = true) }
+    } == true
 }

@@ -103,24 +103,20 @@ class BrowserPermissionNoticeContractTest {
     }
     @Test fun mediaCallbackStillDeniesExactlyOnceBeforePublishingDisplayData() {
         val callback = source("browser/SystemBrowserHost.kt").substringAfter(
-            "override fun onPermissionRequest(request: PermissionRequest) {").substringBefore("\n        }").trimIndent()
-        assertEquals("""
-            request.deny()
-            if (foreground && browserSurfaceAllowed() && isSelected(entry) && current(entry) != null)
-                notice = BrowserNotice.PermissionDenied(BrowserPermissionKind.CAMERA_OR_MICROPHONE,
-                    if (entry.session == null) BrowserInputPolicy.origin(request.origin.toString()) else null)
-        """.trimIndent(), callback)
+            "override fun onMediaPermissionRequest(").substringBefore("override fun onContentPermissionRequest(")
+        assertTrue(callback.contains("callback.reject()"))
+        assertTrue(callback.contains("BrowserPermissionKind.CAMERA_OR_MICROPHONE"))
+        assertTrue(callback.contains("if (entry.session == null) BrowserInputPolicy.origin(uri) else null"))
+        assertTrue(callback.indexOf("callback.reject()") < callback.indexOf("notice = BrowserNotice.PermissionDenied"))
     }
     @Test fun locationCallbackStillDeniesExactlyOnceWithoutRememberingTheDecision() {
         val callback = source("browser/SystemBrowserHost.kt").substringAfter(
-            "override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {")
-            .substringBefore("\n        }").trimIndent()
-        assertEquals("""
-            callback.invoke(origin, false, false)
-            if (foreground && browserSurfaceAllowed() && isSelected(entry) && current(entry) != null)
-                notice = BrowserNotice.PermissionDenied(BrowserPermissionKind.LOCATION,
-                    if (entry.session == null) BrowserInputPolicy.origin(origin) else null)
-        """.trimIndent(), callback)
+            "override fun onContentPermissionRequest(").substringBefore("gs.scrollDelegate")
+        assertTrue(callback.contains("PermissionDelegate.PERMISSION_GEOLOCATION"))
+        assertTrue(callback.contains("BrowserPermissionKind.LOCATION"))
+        assertTrue(callback.contains("if (entry.session == null) BrowserInputPolicy.origin(perm.uri) else null"))
+        assertTrue(callback.contains("PermissionDelegate.ContentPermission.VALUE_DENY"))
+        assertFalse(callback.contains("remember"))
     }
     @Test fun oneNoticeStateAndExistingDismissalRemainSharedByAllKinds() {
         val host = source("browser/SystemBrowserHost.kt")

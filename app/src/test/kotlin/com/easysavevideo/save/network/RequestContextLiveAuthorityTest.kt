@@ -106,4 +106,69 @@ class RequestContextLiveAuthorityTest {
         refs.forEach(store::revoke)
         store.put(url)
     }
+
+    @Test fun navigationHeadersSanitizedAttachedPerFirstHopAndClearedOnRevokeOrClear() {
+        var now = 1_000L
+        val store = RequestContextLeaseStore(EpochClock { now })
+        val variant = URI("https://cdn.example.invalid/hls/720p.m3u8")
+        val ref = store.put(
+            url = url,
+            cookie = "sid=secret",
+            authorization = "Bearer topsecret",
+            userAgent = "ua-test",
+            ttlMillis = 5_000,
+            referer = "https://iframe.example.invalid/embed/player?v=1",
+            origin = "https://iframe.example.invalid",
+        )
+        val hop0Selected = store.headers(ref, URI(url.value), URI(url.value), firstHop = true)
+        assertEquals("sid=secret", hop0Selected["Cookie"])
+        assertEquals("Bearer topsecret", hop0Selected["Authorization"])
+        assertEquals("https://iframe.example.invalid/embed/player?v=1", hop0Selected["Referer"])
+        assertEquals("https://iframe.example.invalid", hop0Selected["Origin"])
+
+        val redirectSelected = store.headers(ref, URI(url.value), URI(url.value), firstHop = false)
+        assertTrue(redirectSelected.isEmpty())
+
+        val navHop0 = store.navigationHeaders(ref, variant, firstHop = true)
+        assertEquals(
+            mapOf("Referer" to "https://iframe.example.invalid/embed/player?v=1", "Origin" to "https://iframe.example.invalid"),
+            navHop0,
+        )
+        assertFalse(navHop0.containsKey("Cookie"))
+        assertFalse(navHop0.containsKey("Authorization"))
+        assertTrue(store.navigationHeaders(ref, variant, firstHop = false).isEmpty())
+
+        // Invalid/private/CRLF/oversized referer and path-containing origin fail closed at lease admission.
+        for (bad in listOf(
+            "http://insecure.example.invalid/p",
+            "https://127.0.0.1/local",
+            "https://a.example.invalid/\r\nX: y",
+            "https://a.example.invalid/" + "x".repeat(2049),
+        )) {
+            assertEquals(
+                SaveError.INVALID_REQUEST,
+                assertThrows(SaveFailure::class.java) { store.put(url, referer = bad) }.code,
+            )
+        }
+        assertEquals(
+            SaveError.INVALID_REQUEST,
+            assertThrows(SaveFailure::class.java) { store.put(url, origin = "https://a.example.invalid/path") }.code,
+        )
+        assertEquals(
+            SaveError.INVALID_REQUEST,
+            assertThrows(SaveFailure::class.java) { store.put(url, origin = "https://10.0.0.1") }.code,
+        )
+
+        now = 10_000L
+        assertTrue(store.navigationHeaders(ref, variant, firstHop = true).isEmpty())
+
+        val liveRef = store.put(url, referer = "https://iframe.example.invalid/e", origin = "https://iframe.example.invalid")
+        assertFalse(store.navigationHeaders(liveRef, variant, true).isEmpty())
+        store.revoke(liveRef)
+        assertTrue(store.navigationHeaders(liveRef, variant, true).isEmpty())
+
+        val clearRef = store.put(url, referer = "https://iframe.example.invalid/e")
+        store.clear()
+        assertTrue(store.navigationHeaders(clearRef, variant, true).isEmpty())
+    }
 }

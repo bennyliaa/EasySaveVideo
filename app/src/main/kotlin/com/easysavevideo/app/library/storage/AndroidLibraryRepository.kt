@@ -56,7 +56,12 @@ internal class AndroidLibraryRepository(
         val hasMore = rows.size > query.pageSize
         val nextOffset = offset.toLong() + minOf(rows.size, query.pageSize)
         if (nextOffset > Int.MAX_VALUE) throw LibraryFailure(LibraryError.INVALID_QUERY)
-        LibraryPage(rows.take(query.pageSize), version,
+        val pageRows = rows.take(query.pageSize)
+        val incompleteIds = incompleteItemIds(db, pageRows)
+        val annotated = if (incompleteIds.isEmpty()) pageRows else pageRows.map {
+            if (it.itemId in incompleteIds) it.copy(isIncomplete = true) else it
+        }
+        LibraryPage(annotated, version,
             if (hasMore) LibraryCursor(version, query.queryKey(), nextOffset.toInt()) else null)
     }
 
@@ -442,6 +447,7 @@ internal class AndroidLibraryRepository(
                 if (operation.kind == "VAULT_MOVE") require(db.update("library_vault_move", ContentValues().apply {
                     put("phase", "DELETED")
                 }, "operation_id=? AND phase='DELETE_PENDING'", arrayOf(operationId)) == 1)
+                db.delete("library_item_incomplete", "item_id=?", arrayOf(itemId))
                 LibrarySchema.bumpVersion(db)
             }
             return DeleteAttempt.COMPLETE
@@ -478,12 +484,24 @@ internal class AndroidLibraryRepository(
             boundGeneration = if (c.isNull(15)) null else c.getLong(15),
         )
         readItem(c)
-    }
+    }?.let { item -> if (isItemIncomplete(item.itemId)) item.copy(isIncomplete = true) else item }
     private fun readItem(c: Cursor): MediaItem = MediaItem(c.getString(0), c.getLong(1), c.getLong(2),
         if (c.isNull(3)) null else c.getString(3), if (c.isNull(4)) "Deleted item" else c.getString(4),
         if (c.isNull(5)) 0 else c.getLong(5), if (c.isNull(6)) MediaDateKind.IMPORTED else MediaDateKind.valueOf(c.getString(6)),
         if (c.isNull(7)) 0 else c.getLong(7), if (c.isNull(8)) null else c.getLong(8),
         if (c.isNull(9)) null else c.getInt(9), if (c.isNull(10)) null else c.getInt(10), MediaLifecycle.valueOf(c.getString(11)))
+    private fun isItemIncomplete(itemId: String): Boolean = database().rawQuery(
+        "SELECT 1 FROM library_item_incomplete WHERE item_id=? LIMIT 1",
+        arrayOf(itemId),
+    ).use { it.moveToFirst() }
+    private fun incompleteItemIds(db: SQLiteDatabase, items: List<MediaItem>): Set<String> {
+        if (items.isEmpty()) return emptySet()
+        val placeholders = items.joinToString(",") { "?" }
+        val args = items.map { it.itemId }.toTypedArray()
+        return db.rawQuery("SELECT item_id FROM library_item_incomplete WHERE item_id IN ($placeholders)", args).use { c ->
+            buildSet { while (c.moveToNext()) add(c.getString(0)) }
+        }
+    }
     private fun readFolder(id: String): LibraryFolder? = database().rawQuery("$FOLDER_SELECT WHERE f.folder_id=?", arrayOf(id)).use { c ->
         if (c.moveToFirst()) readFolder(c) else null
     }

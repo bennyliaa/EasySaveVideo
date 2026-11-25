@@ -279,7 +279,7 @@ internal class PrivateRecordingBridge(
     fun refreshPresentation() {
         requireMain(); owner?.let(::publish) ?: publishContinuous(runtime.continuousRecordingSnapshot)
     }
-    fun allowsVisibleAudio(view: android.webkit.WebView): Boolean =
+    fun allowsVisibleAudio(view: android.view.View): Boolean =
         runtime.continuousRecordingAuthorization != null && browser.selectedView() === view
 
     private fun publishContinuous(snapshot: ContinuousRecordingSnapshot?) {

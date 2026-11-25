@@ -713,6 +713,55 @@ class SystemHttpsHlsFetcherTest {
         assertFalse(failure.toString().contains("secret"))
     }
 
+    @Test fun hlsSendsRefererAndOriginAcrossVariantAndSegmentWithoutForwardingCookiesAndStripsOnRedirect() {
+        val leases = RequestContextLeaseStore()
+        val ref = leases.put(
+            url = url,
+            cookie = "sid=secret",
+            authorization = "Bearer topsecret",
+            userAgent = "ua-fixture",
+            referer = "https://iframe.example.invalid/embed/player",
+            origin = "https://iframe.example.invalid",
+        )
+        val masterResp = playlist()
+        val variantManifestUrl = SourceUrl("https://cdn2.example.invalid/hls/720p.m3u8?token=v")
+        val variantResp = playlist()
+        val segRedirectResp = Response(
+            status = 302,
+            headers = mapOf("Location" to "https://cdn3.example.invalid/chunks/one.ts"),
+        )
+        val segFinalResp = ts(size = 188)
+
+        val fetcher = SystemHttpsHlsFetcher(
+            requestContexts = leases,
+            connections = Factory(masterResp, variantResp, segRedirectResp, segFinalResp),
+        )
+        val selected = resource(ref)
+        val opContext = context()
+        val saveLimits = limits()
+
+        fetcher.fetchManifest(selected, url, opContext, saveLimits, 1024 * 1024, Progress())
+        assertEquals("sid=secret", masterResp.requestHeaders["Cookie"])
+        assertEquals("Bearer topsecret", masterResp.requestHeaders["Authorization"])
+        assertEquals("https://iframe.example.invalid/embed/player", masterResp.requestHeaders["Referer"])
+        assertEquals("https://iframe.example.invalid", masterResp.requestHeaders["Origin"])
+
+        fetcher.fetchManifest(selected, variantManifestUrl, opContext, saveLimits, 1024 * 1024, Progress())
+        assertNull(variantResp.requestHeaders["Cookie"])
+        assertNull(variantResp.requestHeaders["Authorization"])
+        assertNull(variantResp.requestHeaders["User-Agent"])
+        assertEquals("https://iframe.example.invalid/embed/player", variantResp.requestHeaders["Referer"])
+        assertEquals("https://iframe.example.invalid", variantResp.requestHeaders["Origin"])
+
+        fetcher.fetchSegment(selected, segment, Sink(), opContext, saveLimits, 1024 * 1024, Progress())
+        assertNull(segRedirectResp.requestHeaders["Cookie"])
+        assertNull(segRedirectResp.requestHeaders["Authorization"])
+        assertEquals("https://iframe.example.invalid/embed/player", segRedirectResp.requestHeaders["Referer"])
+        assertEquals("https://iframe.example.invalid", segRedirectResp.requestHeaders["Origin"])
+        assertNull(segFinalResp.requestHeaders["Referer"])
+        assertNull(segFinalResp.requestHeaders["Origin"])
+    }
+
     private fun headers(size: Long, mime: String) = mapOf("Content-Length" to "$size", "Content-Type" to mime)
     private fun hex(value: ByteArray) = value.joinToString("") { "%02x".format(it) }
     private fun fails(code: SaveError, action: () -> Any?): SaveFailure {

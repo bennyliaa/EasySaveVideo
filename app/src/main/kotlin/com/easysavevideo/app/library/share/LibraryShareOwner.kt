@@ -38,7 +38,7 @@ import java.nio.ByteBuffer
  * proves release. Recipients may retain already delivered bytes independently and indefinitely.
  */
 internal class LibraryShareOwner private constructor(private val context: Context, private val initialization:InitializationProbe) {
-    private class Copy(val source: MediaReadRef, val operationId: String, val token: String, val bytes: Long, val expires: Long) {
+    private class Copy(val source: MediaReadRef, val operationId: String, val token: String, val bytes: Long, val expires: Long, val displayFileName: String = "Shared video.mp4") {
         var ready = false
         var revoked = false
         var staging = true
@@ -77,12 +77,13 @@ internal class LibraryShareOwner private constructor(private val context: Contex
         // not snapshot disk FDs; none is adopted as a new capability by this process.
         recoverPreviousProcess()
     }
-    fun prepare(storage: AndroidSaveStorage, ref: MediaReadRef, operationId: String, cancelled: () -> Boolean = { false }, title: String): Intent =
-        chooser(listOf(prepareUri(storage, ref, operationId, cancelled)), title)
+    fun prepare(storage: AndroidSaveStorage, ref: MediaReadRef, operationId: String, cancelled: () -> Boolean = { false }, title: String, fileName: String = "Shared video.mp4"): Intent =
+        chooser(listOf(prepareUri(storage, ref, operationId, cancelled, fileName)), title)
 
     /** Capabilities stay in the runtime's worker/launch closure, never in UI state or saved state. */
-    internal fun prepareUri(storage: AndroidSaveStorage, ref: MediaReadRef, operationId: String, cancelled: () -> Boolean): Uri {
+    internal fun prepareUri(storage: AndroidSaveStorage, ref: MediaReadRef, operationId: String, cancelled: () -> Boolean, fileName: String = "Shared video.mp4"): Uri {
         require(SharePolicy.validToken(operationId))
+        val safeFileName = com.easysavevideo.app.save.SaveTitleSanitizer.sanitizeExportFileName(fileName, "Shared video.mp4")
         val source = storage.openLibraryMedia(ref)
         var inputReleased = false
         var copy: Copy? = null
@@ -95,7 +96,7 @@ internal class LibraryShareOwner private constructor(private val context: Contex
                 if (proxyIssuances >= SharePolicy.MAX_PROXY_ISSUANCES) throw ShareFailure(ShareError.PROCESS_CAPACITY)
                 if (source.sizeBytes > SharePolicy.MAX_COPY_BYTES) throw ShareFailure(ShareError.SOURCE_TOO_LARGE)
                 if (!SharePolicy.admit(copies.size, copies.values.sumOf { it.bytes }, source.sizeBytes)) throw ShareFailure(ShareError.COPY_CAPACITY)
-                Copy(ref, operationId, UUID.randomUUID().toString(), source.sizeBytes, SystemClock.elapsedRealtime() + SharePolicy.TTL_MILLIS).also { copies[it.token] = it }
+                Copy(ref, operationId, UUID.randomUUID().toString(), source.sizeBytes, SystemClock.elapsedRealtime() + SharePolicy.TTL_MILLIS, safeFileName).also { copies[it.token] = it }
             }
             val selected = copy
             // Durable source/destination intent precedes creating any copy bytes.
@@ -226,6 +227,11 @@ internal class LibraryShareOwner private constructor(private val context: Contex
         expireLocked()
         val copy = resolve(uri) ?: return@synchronized null
         if (!copy.ready || copy.revoked) null else copy.bytes
+    }
+    fun displayName(uri: Uri): String? = synchronized(lock) {
+        expireLocked()
+        val copy = resolve(uri) ?: return@synchronized null
+        if (!copy.ready || copy.revoked) null else copy.displayFileName
     }
     fun open(uri: Uri): ParcelFileDescriptor = ShareProxyAdmission.open(lock, reserve = {
         expireLocked()

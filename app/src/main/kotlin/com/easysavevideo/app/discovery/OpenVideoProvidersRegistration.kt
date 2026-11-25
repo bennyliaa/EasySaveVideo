@@ -11,19 +11,18 @@ import com.easysavevideo.discovery.VideoSearchProvider
 import com.easysavevideo.discovery.VideoSearchResult
 import com.easysavevideo.discovery.thumbnail.DiscoveryThumbnailBinding
 import com.easysavevideo.discovery.thumbnail.DiscoveryThumbnailCapability
-import com.easysavevideo.providers.archive.ArchiveOrgVideoSearchProvider
-import com.easysavevideo.providers.peertube.PeerTubeVideoSearchProvider
+import com.easysavevideo.providers.general.BingVideoSearchProvider
 import java.net.URI
 import java.util.Locale
 
 enum class OpenSourceCopy(val resource: Int, val fallback: String) {
-    PEERTUBE_SAFE_SEARCH(
-        R.string.open_source_peertube_safe_search,
-        "%1\$s: native safe-search filtering supported; when enabled, adult-flagged items are excluded.",
+    BING_VIDEO_LABEL(
+        R.string.open_source_bing_video_label,
+        "General Web Video Search",
     ),
-    ARCHIVE_SAFE_SEARCH(
-        R.string.open_source_archive_safe_search,
-        "%1\$s: native safe-search filtering supported; when enabled, adult subjects are excluded from the query.",
+    BING_VIDEO_SAFE_SEARCH(
+        R.string.open_source_bing_safe_search,
+        "%1\$s: native safe-search filtering supported; when enabled, adult-flagged items are excluded.",
     ),
     CAPABILITY_DURATION(
         R.string.open_source_capability_duration,
@@ -44,55 +43,34 @@ fun interface OpenSourceCopyText {
 }
 
 /**
- * Registers zero-configuration open public video metadata sources (PeerTube/SepiaSearch and
- * Internet Archive) with SharedPreferences toggles and anonymous public thumbnail capability wiring.
- * Offline/disabled leaves Browser and SaveEngine 100% usable.
+ * Registers zero-configuration general public web video search (Bing Videos) with a
+ * SharedPreferences toggle and anonymous public thumbnail capability wiring.
+ * Site-specific open repositories (Wikimedia Commons, PeerTube, Internet Archive) are excluded.
  */
 object OpenVideoProvidersRegistration {
     const val PREFS_NAME = "discovery_sources"
-    const val KEY_PEERTUBE_ENABLED = "peertube_enabled"
-    const val KEY_ARCHIVE_ENABLED = "archive_enabled"
-    const val KEY_PEERTUBE_BASE_URL = "peertube_base_url"
-    const val PEERTUBE_LABEL = "PeerTube"
+    const val KEY_BING_VIDEO_ENABLED = "bing_video_enabled"
+    const val KEY_BING_BASE_URL = "bing_video_base_url"
 
     private val lock = Any()
-    private var cachedPeerTube: Pair<String, PeerTubeVideoSearchProvider>? = null
-    private val cachedArchive: ArchiveOrgVideoSearchProvider by lazy { ArchiveOrgVideoSearchProvider() }
+    private var cachedBing: Pair<String, BingVideoSearchProvider>? = null
 
-    fun isPeerTubeEnabled(context: Context): Boolean = readBoolean(context, KEY_PEERTUBE_ENABLED, true)
+    fun isBingVideoEnabled(context: Context): Boolean = readBoolean(context, KEY_BING_VIDEO_ENABLED, true)
 
-    fun setPeerTubeEnabled(context: Context, enabled: Boolean): Boolean =
-        writeBoolean(context, KEY_PEERTUBE_ENABLED, enabled)
+    fun setBingVideoEnabled(context: Context, enabled: Boolean): Boolean =
+        writeBoolean(context, KEY_BING_VIDEO_ENABLED, enabled)
 
-    fun isArchiveEnabled(context: Context): Boolean = readBoolean(context, KEY_ARCHIVE_ENABLED, true)
-
-    fun setArchiveEnabled(context: Context, enabled: Boolean): Boolean =
-        writeBoolean(context, KEY_ARCHIVE_ENABLED, enabled)
-
-    fun peerTubeBaseUrl(context: Context): String {
+    fun bingBaseUrl(context: Context): String {
         val stored = try {
             context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_PEERTUBE_BASE_URL, null)
+                .getString(KEY_BING_BASE_URL, null)
         } catch (_: Exception) {
             null
         }
-        return stored?.let(::validatePeerTubeBaseUrl) ?: PeerTubeVideoSearchProvider.DEFAULT_BASE_URL
+        return stored?.let(::validatePublicBaseUrl) ?: BingVideoSearchProvider.DEFAULT_BASE_URL
     }
 
-    fun setPeerTubeBaseUrl(context: Context, baseUrl: String?): Boolean {
-        val editor = try {
-            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-        } catch (_: Exception) {
-            return false
-        }
-        if (baseUrl.isNullOrBlank()) {
-            return editor.remove(KEY_PEERTUBE_BASE_URL).commit()
-        }
-        val validated = validatePeerTubeBaseUrl(baseUrl) ?: return false
-        return editor.putString(KEY_PEERTUBE_BASE_URL, validated).commit()
-    }
-
-    fun validatePeerTubeBaseUrl(raw: String): String? {
+    fun validatePublicBaseUrl(raw: String): String? {
         val trimmed = raw.trim().trimEnd('/')
         if (trimmed.length !in 1..2048 || !GenericThumbnailPolicy.isWellFormedUnicode(trimmed)) return null
         if (trimmed.any { it.isWhitespace() || it.isISOControl() || it == '\\' }) return null
@@ -107,23 +85,18 @@ object OpenVideoProvidersRegistration {
     fun providers(context: Context): List<VideoSearchProvider> {
         val app = context.applicationContext
         return providersForConfig(
-            peertubeEnabled = isPeerTubeEnabled(app),
-            archiveEnabled = isArchiveEnabled(app),
-            peertubeBaseUrl = peerTubeBaseUrl(app),
+            bingVideoEnabled = isBingVideoEnabled(app),
+            bingBaseUrl = bingBaseUrl(app),
         )
     }
 
     internal fun providersForConfig(
-        peertubeEnabled: Boolean = true,
-        archiveEnabled: Boolean = true,
-        peertubeBaseUrl: String = PeerTubeVideoSearchProvider.DEFAULT_BASE_URL,
+        bingVideoEnabled: Boolean = true,
+        bingBaseUrl: String = BingVideoSearchProvider.DEFAULT_BASE_URL,
     ): List<VideoSearchProvider> = buildList {
-        if (peertubeEnabled) {
-            val safeBaseUrl = validatePeerTubeBaseUrl(peertubeBaseUrl) ?: PeerTubeVideoSearchProvider.DEFAULT_BASE_URL
-            runCatching { peerTubeProvider(safeBaseUrl) }.getOrNull()?.let(::add)
-        }
-        if (archiveEnabled) {
-            runCatching { cachedArchive }.getOrNull()?.let(::add)
+        if (bingVideoEnabled) {
+            val safeBaseUrl = validatePublicBaseUrl(bingBaseUrl) ?: BingVideoSearchProvider.DEFAULT_BASE_URL
+            runCatching { bingProvider(safeBaseUrl) }.getOrNull()?.let(::add)
         }
     }
 
@@ -151,13 +124,13 @@ object OpenVideoProvidersRegistration {
         }
     }
 
-    private fun peerTubeProvider(baseUrl: String): PeerTubeVideoSearchProvider = synchronized(lock) {
-        val existing = cachedPeerTube
+    private fun bingProvider(baseUrl: String): BingVideoSearchProvider = synchronized(lock) {
+        val existing = cachedBing
         if (existing != null && existing.first == baseUrl) {
             existing.second
         } else {
-            PeerTubeVideoSearchProvider(baseUrl).also { created ->
-                cachedPeerTube = baseUrl to created
+            BingVideoSearchProvider(baseUrl).also { created ->
+                cachedBing = baseUrl to created
             }
         }
     }

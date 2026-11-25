@@ -4,8 +4,7 @@ import com.easysavevideo.commons.CommonsIdentity
 import com.easysavevideo.discovery.ProviderDescriptor
 import com.easysavevideo.discovery.SearchFilters
 import com.easysavevideo.discovery.SearchProfile
-import com.easysavevideo.providers.archive.ArchiveOrgVideoSearchProvider
-import com.easysavevideo.providers.peertube.PeerTubeVideoSearchProvider
+import com.easysavevideo.providers.general.BingVideoSearchProvider
 
 /** In-memory editor only. Applied profiles are still persisted by the existing checkpoint codec. */
 data class DiscoveryFilterDraft(
@@ -38,7 +37,8 @@ object DiscoveryFilterPresentationPolicy {
 
     /** A descriptor ID is not generally a result namespace. Only these existing bridges prove it. */
     fun admittedSources(descriptors: List<ProviderDescriptor>, demo: Boolean, text: FilterCopyText = FilterCopyText.CHINESE,
-        declarativeChoices: List<DiscoverySourceChoice> = DeclarativeProviderRegistration.sourceChoices(descriptors)): List<DiscoverySourceChoice> {
+        declarativeChoices: List<DiscoverySourceChoice> = DeclarativeProviderRegistration.sourceChoices(descriptors),
+        openText: OpenSourceCopyText = OpenSourceCopyText.DEFAULT): List<DiscoverySourceChoice> {
         val declarativeById = declarativeChoices.associateBy { it.namespace }
         return descriptors.mapNotNull { descriptor ->
             val searxngOrdinal = SearxngConfigurationPolicy.ordinal(descriptor.id)
@@ -47,10 +47,8 @@ object DiscoveryFilterPresentationPolicy {
                     DiscoverySourceChoice(CommonsIdentity.PROVIDER_ID, CommonsIdentity.SOURCE)
                 !demo && searxngOrdinal != null ->
                     DiscoverySourceChoice(descriptor.id, text.get(FilterCopy.C0, searxngOrdinal.toString()))
-                !demo && descriptor.id == PeerTubeVideoSearchProvider.PROVIDER_ID ->
-                    DiscoverySourceChoice(PeerTubeVideoSearchProvider.PROVIDER_ID, OpenVideoProvidersRegistration.PEERTUBE_LABEL)
-                !demo && descriptor.id == ArchiveOrgVideoSearchProvider.PROVIDER_ID ->
-                    DiscoverySourceChoice(ArchiveOrgVideoSearchProvider.PROVIDER_ID, ArchiveOrgVideoSearchProvider.SOURCE_NAME)
+                !demo && descriptor.id == BingVideoSearchProvider.PROVIDER_ID ->
+                    DiscoverySourceChoice(BingVideoSearchProvider.PROVIDER_ID, openText.get(OpenSourceCopy.BING_VIDEO_LABEL))
                 !demo && descriptor.version != "unavailable" && descriptor.id in declarativeById ->
                     declarativeById[descriptor.id]
                 demo && descriptor.id == DEMO_NAMESPACE ->
@@ -184,13 +182,8 @@ object DiscoveryFilterPresentationPolicy {
             text.get(FilterCopy.C18),
             text.get(FilterCopy.C19),
         )
-        choice.namespace == PeerTubeVideoSearchProvider.PROVIDER_ID -> listOf(
-            openText.get(OpenSourceCopy.PEERTUBE_SAFE_SEARCH, choice.label),
-            openText.get(OpenSourceCopy.CAPABILITY_DURATION),
-            openText.get(OpenSourceCopy.CAPABILITY_METADATA),
-        )
-        choice.namespace == ArchiveOrgVideoSearchProvider.PROVIDER_ID -> listOf(
-            openText.get(OpenSourceCopy.ARCHIVE_SAFE_SEARCH, choice.label),
+        choice.namespace == BingVideoSearchProvider.PROVIDER_ID -> listOf(
+            openText.get(OpenSourceCopy.BING_VIDEO_SAFE_SEARCH, choice.label),
             openText.get(OpenSourceCopy.CAPABILITY_DURATION),
             openText.get(OpenSourceCopy.CAPABILITY_METADATA),
         )

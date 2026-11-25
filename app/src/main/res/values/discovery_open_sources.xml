@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="discovery_web_search_fallback">Search on web in browser</string>
-    <string name="open_source_peertube_safe_search">%1$s: native safe-search filtering supported; when enabled, adult-flagged items are excluded.</string>
-    <string name="open_source_archive_safe_search">%1$s: native safe-search filtering supported; when enabled, adult subjects are excluded from the query.</string>
+    <string name="open_source_bing_video_label">General Web Video Search</string>
+    <string name="open_source_bing_safe_search">%1$s: native safe-search filtering supported; when enabled, adult-flagged items are excluded.</string>
     <string name="open_source_capability_duration">Duration is source-reported and may be unknown. Duration limits and the unknown-duration switch filter locally without rewriting the query.</string>
     <string name="open_source_capability_metadata">Titles, authors, publication dates, and thumbnails are source-reported metadata. Open each page to check playback and permissions.</string>
 </resources>

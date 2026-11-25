@@ -54,21 +54,24 @@ class DiscoveryNavigationSourceContractTest {
     @Test fun primaryContentUsesOneLabeledFoundationClickWithButtonSemantics() {
         val screen = source("ui/DiscoveryScreen.kt")
         val card = card()
-        assertTrue(screen.contains("import androidx.compose.foundation.clickable"))
+        assertTrue(screen.contains("import androidx.compose.foundation.combinedClickable"))
         assertTrue(screen.contains("import androidx.compose.ui.semantics.Role"))
-        assertEquals(1, Regex("\\.clickable\\(").findAll(card).count())
+        assertEquals(1, Regex("\\.combinedClickable\\(").findAll(card).count())
+        assertEquals(0, Regex("\\.clickable\\(").findAll(card).count())
         assertTrue(card.contains("val openLabel = stringResource(R.string.flow_discoveryscreen_16)"))
-        assertTrue(card.contains("Column(Modifier.fillMaxWidth().clickable(enabled = openEnabled, onClickLabel = openLabel,"))
-        assertTrue(card.contains("role = Role.Button, onClick = openCard)"))
-        // Foundation clickable owns keyboard/focus/action semantics; no custom touch-only handler.
+        assertTrue(card.contains("Column(Modifier.fillMaxWidth().combinedClickable(enabled = openEnabled, onClickLabel = openLabel,"))
+        assertTrue(card.contains("role = Role.Button, onClick = openCard,"))
+        assertTrue(card.contains("onLongClick = { requestBlacklistConfirmResult(result) }),"))
+        // Foundation combinedClickable owns keyboard/focus/action semantics; no custom touch-only handler.
         for (forbidden in listOf("pointerInput", "detectTapGestures", "onKeyEvent", "clearAndSetSemantics", "focusable("))
             assertFalse(forbidden, card.contains(forbidden))
     }
     @Test fun primaryRegionContainsOnlyThumbnailAndMainMetadataWithSecondaryActionsOutside() {
         val card = card()
-        val beforePrimary = card.substringBefore("Column(Modifier.fillMaxWidth().clickable")
+        val beforePrimary = card.substringBefore("Column(Modifier.fillMaxWidth().combinedClickable")
         assertFalse(beforePrimary.contains(".clickable("))
-        val primary = card.substringAfter("role = Role.Button, onClick = openCard), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {")
+        assertFalse(beforePrimary.contains(".combinedClickable("))
+        val primary = card.substringAfter("onLongClick = { requestBlacklistConfirmResult(result) }), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {")
             .substringBefore("if (paneLayout.split || columns < 2)")
         for (required in listOf("EsvThemeIcon(", "EsvText(result.title", "EsvText(result.sourceName",
             "result.provenance.any", "EsvText(result.durationMs")) assertTrue(required, primary.contains(required))

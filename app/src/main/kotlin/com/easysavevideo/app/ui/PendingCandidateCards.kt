@@ -1,8 +1,10 @@
 package com.easysavevideo.app.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -23,6 +25,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,11 +38,14 @@ import com.easysavevideo.discovery.SourceAdmissionStatus
 internal val LocalPendingCandidateFooter = staticCompositionLocalOf<@Composable () -> Unit> { {} }
 
 /** Visual placeholder cards without any network fetch: no image, page, media, or metadata request occurs here. */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun PendingCandidateCards(candidates: List<PendingVideoCandidate>, columns: Int,
     admission: Map<String, SourceAdmissionStatus> = emptyMap(),
     onEvaluate: ((PendingVideoCandidate) -> Unit)? = null,
-    onVerify: (PendingVideoCandidate) -> Unit, onOpen: (PendingVideoCandidate) -> Unit) {
+    onVerify: (PendingVideoCandidate) -> Unit,
+    onLongClick: ((PendingVideoCandidate) -> Unit)? = null,
+    onOpen: (PendingVideoCandidate) -> Unit) {
     val v = LocalEsvVisuals.current
     val footer = LocalPendingCandidateFooter.current
     val descLineSp = if (v.captionTextStyle.lineHeight.isSp) v.captionTextStyle.lineHeight.value else 16f
@@ -57,6 +63,7 @@ fun PendingCandidateCards(candidates: List<PendingVideoCandidate>, columns: Int,
             ) {
                 EsvText(stringResource(R.string.discovery_pending_notice_candidates), style = v.captionTextStyle, color = v.colors.error)
                 EsvText(stringResource(R.string.discovery_pending_notice_scope), style = v.captionTextStyle, color = v.colors.muted)
+                EsvText(stringResource(R.string.discovery_pending_cues_scope_summary), style = v.captionTextStyle, color = v.colors.muted)
             }
         }
         items(candidates, key = { "pending-${it.candidateId}" }) { candidate ->
@@ -65,11 +72,19 @@ fun PendingCandidateCards(candidates: List<PendingVideoCandidate>, columns: Int,
             val skyBrush = Brush.verticalGradient(listOf(v.colors.surface, v.colors.accent.copy(alpha = 0.16f)))
             val waveBack = v.colors.accent.copy(alpha = 0.08f)
             val waveFront = v.colors.accent.copy(alpha = 0.14f)
+            val longClickLabel = stringResource(R.string.discovery_blacklist_long_press_label)
             Column(
                 Modifier.fillMaxWidth()
                     .clip(cardShape)
                     .border(v.borderWidth, esvCardBorderColor(), cardShape)
-                    .background(v.colors.surface, cardShape),
+                    .background(v.colors.surface, cardShape)
+                    .combinedClickable(
+                        onClick = { onOpen(candidate) },
+                        onLongClick = onLongClick?.let { handler -> { handler(candidate) } },
+                        onClickLabel = stringResource(R.string.discovery_pending_open),
+                        onLongClickLabel = if (onLongClick != null) longClickLabel else null,
+                        role = Role.Button,
+                    ),
             ) {
                 // Static 16:9 coastal placeholder backed exclusively by SkinKit tokens (zero network requests).
                 Box(
@@ -155,6 +170,54 @@ fun PendingCandidateCards(candidates: List<PendingVideoCandidate>, columns: Int,
                                 stringResource(discoveryVerificationOutcomeLabel(summary.outcome)),
                                 stringResource(discoveryVerificationEvidenceLabel(summary.evidence))), style = microStyle, color = v.colors.muted, maxLines = 2)
                         }
+                        candidate.reason?.let { reason ->
+                            EsvText(
+                                stringResource(pendingCandidateReasonLabel(reason)),
+                                style = microStyle,
+                                color = if (pendingCandidateReasonIsWarning(reason)) v.colors.error else v.colors.muted,
+                            )
+                        }
+                        val cue = candidate.cue
+                        val durationParts = if (cue.hasDurationHint) {
+                            pendingReportedDurationParts(candidate.sourceReported?.reportedDurationMs)
+                        } else {
+                            null
+                        }
+                        if (cue.keywordMatched || cue.hasVideoUrlHint || cue.hasDurationHint || cue.hasThumbnailHint) {
+                            FlowRow(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+                                verticalArrangement = Arrangement.spacedBy(1.dp),
+                            ) {
+                                EsvText(stringResource(R.string.discovery_pending_cues_header), style = microStyle, color = v.colors.muted)
+                                if (cue.keywordMatched) {
+                                    EsvText(stringResource(R.string.discovery_pending_cue_keyword_matched), style = microStyle, color = v.colors.accent)
+                                }
+                                if (cue.hasVideoUrlHint) {
+                                    EsvText(stringResource(R.string.discovery_pending_cue_video_url), style = microStyle, color = v.colors.muted)
+                                }
+                                if (cue.hasDurationHint) {
+                                    val durationText = when {
+                                        durationParts == null -> stringResource(R.string.discovery_pending_cue_duration)
+                                        durationParts.first > 0L -> stringResource(
+                                            R.string.discovery_pending_cue_duration_hms,
+                                            durationParts.first,
+                                            durationParts.second,
+                                            durationParts.third,
+                                        )
+                                        else -> stringResource(
+                                            R.string.discovery_pending_cue_duration_ms,
+                                            durationParts.second,
+                                            durationParts.third,
+                                        )
+                                    }
+                                    EsvText(durationText, style = microStyle, color = v.colors.muted)
+                                }
+                                if (cue.hasThumbnailHint) {
+                                    EsvText(stringResource(R.string.discovery_pending_cue_thumbnail), style = microStyle, color = v.colors.muted)
+                                }
+                            }
+                        }
                     }
                     Row(
                         Modifier.fillMaxWidth(),
@@ -188,7 +251,6 @@ fun PendingCandidateCards(candidates: List<PendingVideoCandidate>, columns: Int,
                             }
                         }
                     }
-                    EsvButton(stringResource(R.string.discovery_pending_open), onClick = { onOpen(candidate) }, modifier = Modifier.fillMaxWidth())
                 }
             }
         }

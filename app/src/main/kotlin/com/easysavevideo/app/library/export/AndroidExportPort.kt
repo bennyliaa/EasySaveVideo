@@ -15,8 +15,10 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.system.Os
 import android.system.OsConstants
+import com.easysavevideo.app.save.SaveTitleSanitizer
 import com.easysavevideo.app.save.storage.AndroidSaveStorage
 import com.easysavevideo.app.library.destination.AndroidFolderGrantRegistry
+import com.easysavevideo.library.MediaReadRef
 import com.easysavevideo.library.export.*
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -99,17 +101,26 @@ internal class AndroidExportPort(
                 // never recreated or reopened for writing by replay, even if an earlier call failed.
                 require(target.uri == null)
                 val tree = folders.requireTree(folder) // Revalidate actual persisted permission before every create.
+                var effectiveTarget = target
+                if (effectiveTarget.fileName == null) {
+                    val chosen = resolveExportFileName(record.request.source, effectiveTarget.nonce)
+                    journal.setFileName(effectiveTarget.operationId, chosen)
+                    effectiveTarget = requireNotNull(journal.target(effectiveTarget.operationId))
+                }
                 // Exact returned identity must be durable before any bytes are written. If bind
                 // fails, recovery reports Unknown; it never searches a name, guesses or recreates.
-                val create={DocumentsContract.createDocument(resolver,folders.parent(tree),"video/mp4",fileName(target)) ?: throw IOException("EXPORT_CREATE_UNCERTAIN")}
+                val create = {
+                    DocumentsContract.createDocument(resolver, folders.parent(tree), "video/mp4", fileName(effectiveTarget))
+                        ?: throw IOException("EXPORT_CREATE_UNCERTAIN")
+                }
                 val validate:(Uri)->Unit = {folders.requireChild(folder,it)}
-                val bind:(Uri)->Unit = {journal.bind(target.operationId,target.grantId,it.toString(),AndroidFolderGrantRegistry.READ_WRITE)}
+                val bind:(Uri)->Unit = {journal.bind(effectiveTarget.operationId,effectiveTarget.grantId,it.toString(),AndroidFolderGrantRegistry.READ_WRITE)}
                 if(storage.directoryExportBatches.folderForOperation(record.operationId)!=null) {
                     createFreshFolderChild(existingChildIds(tree),create,validate,{DocumentsContract.getDocumentId(it)},bind)
                 } else {
                     val child=create();validate(child);bind(child)
                 }
-                requireSaf(requireNotNull(journal.target(target.operationId)))
+                requireSaf(requireNotNull(journal.target(effectiveTarget.operationId)))
             }
             return output
         }
@@ -128,17 +139,32 @@ internal class AndroidExportPort(
             MediaLookup.Unknown -> throw IOException("EXPORT_OWNERSHIP_UNCERTAIN")
             MediaLookup.Absent -> Unit
         }
+        var effectiveTarget = target
+        if (effectiveTarget.fileName == null) {
+            val chosen = resolveMediaStoreFileName(record.request.source, effectiveTarget.nonce)
+            journal.setFileName(effectiveTarget.operationId, chosen)
+            effectiveTarget = requireNotNull(journal.target(effectiveTarget.operationId))
+            when (val second = media(effectiveTarget)) {
+                is MediaLookup.Owned -> {
+                    require(second.pending)
+                    journal.bind(effectiveTarget.operationId, effectiveTarget.grantId, second.uri.toString(), 0)
+                    return output
+                }
+                MediaLookup.Unknown -> throw IOException("EXPORT_OWNERSHIP_UNCERTAIN")
+                MediaLookup.Absent -> Unit
+            }
+        }
         val uri = resolver.insert(collection, ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, fileName(target))
+            put(MediaStore.Video.Media.DISPLAY_NAME, fileName(effectiveTarget))
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
             put(MediaStore.Video.Media.RELATIVE_PATH, relativePath)
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }) ?: throw IOException("EXPORT_CREATE_UNCERTAIN")
         require(validMediaUri(uri))
-        // Durable identity before any write. If this fails, exact nonce + package reconciliation
+        // Durable identity before any write. If this fails, exact filename + package reconciliation
         // resolves the insert/record crash gap; it never guesses from an absent in-memory URI.
-        journal.bind(target.operationId, target.grantId, uri.toString(), 0)
-        require(media(requireNotNull(journal.target(target.operationId))).let { it is MediaLookup.Owned && it.pending })
+        journal.bind(effectiveTarget.operationId, effectiveTarget.grantId, uri.toString(), 0)
+        require(media(requireNotNull(journal.target(effectiveTarget.operationId))).let { it is MediaLookup.Owned && it.pending })
         return output
     }
     override fun openWrite(record: ExportRecord, output: ExportOutput): ExportWrite {
@@ -283,7 +309,47 @@ internal class AndroidExportPort(
             } ?: MediaLookup.Unknown
         } catch (_: Exception) { MediaLookup.Unknown }
     }
-    private fun fileName(target: AndroidExportJournal.Target) = "ESV-${target.nonce}.mp4"
+    private fun fileName(target: AndroidExportJournal.Target) = target.fileName?.takeIf { it.isNotBlank() } ?: "ESV-${target.nonce}.mp4"
+
+    private fun resolveExportFileName(source: MediaReadRef, nonce: String): String {
+        val item = try { storage.library.item(source.itemId) } catch (_: Exception) { null }
+        val fallback = "ESV-$nonce.mp4"
+        return SaveTitleSanitizer.sanitizeExportFileName(item?.displayName, fallback)
+    }
+
+    private fun resolveMediaStoreFileName(source: MediaReadRef, nonce: String): String {
+        val fallback = "ESV-$nonce.mp4"
+        val item = try { storage.library.item(source.itemId) } catch (_: Exception) { null }
+        val cleanBase = SaveTitleSanitizer.sanitizeDisplayTitle(item?.displayName) ?: return fallback
+        val baseName = SaveTitleSanitizer.sanitizeExportFileName(cleanBase, fallback)
+        if (!mediaStoreNameExists(baseName)) return baseName
+        for (suffix in 2..20) {
+            val numbered = SaveTitleSanitizer.numberedTitle(cleanBase, " ($suffix)", maxBytes = 116)
+            val candidate = if (numbered != null) "$numbered.mp4" else null
+            if (candidate != null && !mediaStoreNameExists(candidate)) return candidate
+        }
+        val tagged = SaveTitleSanitizer.numberedTitle(cleanBase, "-${nonce.take(8)}", maxBytes = 116)
+        return if (tagged != null) "$tagged.mp4" else fallback
+    }
+
+    private fun mediaStoreNameExists(displayName: String): Boolean = try {
+        resolver.query(
+            collection,
+            arrayOf(MediaStore.Video.Media._ID),
+            Bundle().apply {
+                putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+                putInt(ContentResolver.QUERY_ARG_LIMIT, 1)
+                putString(
+                    ContentResolver.QUERY_ARG_SQL_SELECTION,
+                    "${MediaStore.Video.Media.DISPLAY_NAME}=? AND ${MediaStore.Video.Media.RELATIVE_PATH}=?",
+                )
+                putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(displayName, relativePath))
+            },
+            null,
+        )?.use { it.moveToFirst() } ?: false
+    } catch (_: Exception) {
+        false
+    }
     private fun validMediaUri(uri: Uri): Boolean = try {
         uri.scheme == "content" && uri.authority == MediaStore.AUTHORITY && uri.query == null && uri.fragment == null &&
             ContentUris.parseId(uri) > 0 && ContentUris.withAppendedId(collection, ContentUris.parseId(uri)) == uri

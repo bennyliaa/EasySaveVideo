@@ -26,8 +26,8 @@ dependencyResolutionManagement {
             }
         }
         maven { url = uri("vendor/maven") }; maven {
-            url = uri("vendor/webkit-maven")
-            content { includeVersion("androidx.webkit", "webkit", "1.17.1") }
+            url = uri("https://maven.mozilla.org/maven2/")
+            content { includeGroup("org.mozilla.geckoview") }
         }; maven {
             url = uri("vendor/tink-maven")
             content {

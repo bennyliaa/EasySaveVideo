@@ -13,7 +13,7 @@ class PrivateBrowserLifecycleContractTest {
             override fun ready() = true
             override fun canEnterPrivateMode() = true
             override fun protectForPresentationTransition(): Boolean { protections++; return allowed }
-            override fun allowVisibleAudio(view: android.webkit.WebView) = false
+            override fun allowVisibleAudio(view: android.view.View) = false
         }
         assertTrue(integration.protectForLifecycle(PrivateBrowserLifecycleTransition.PAUSE))
         allowed = false

@@ -81,7 +81,7 @@ class PrivateNetworkRuntimeWiringContractTest {
             "entry.issueLease(claim, refreshed)", "command(mediaWork = true", "coordinator.resume(taskId, operation, claim, lease)")
         assertFalse(resumed.contains("PageSaveSelection(")); assertFalse(resumed.contains("expiresAtMillis ="))
         val ordinary = runtime.substringAfter("private fun leaseFor(").substringBefore("fun canSave(")
-        ordered(ordinary, "if (browser.isPrivateMode) throw", "CookieManager.getInstance()")
+        ordered(ordinary, "if (browser.isPrivateMode) throw", "browser.ordinarySameOriginCookie(url.value)")
         val lease = registry.substringAfter("fun issueLease(").substringBefore("fun attachPreparation(")
         for (part in listOf("claims[claim] !== this", "?.lease !== session", "context.resumeAuthority !== resumeAuthority",
             "RequestContextLiveAuthority { session.isLive() && seed.isLive() }")) assertTrue(part, lease.contains(part))

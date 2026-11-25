@@ -1,9 +1,10 @@
 package com.easysavevideo.app.save
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,6 +23,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.easysavevideo.app.R
@@ -76,25 +79,58 @@ internal fun TaskVisualThumbnail(method: TaskMethod, failed: Boolean, modifier: 
     }
 }
 
-/** PPT 12 list card: method, repository state and progress. Tapping opens the details; it never acts on the task. */
+/** PPT 12 list card: method, repository state and progress. Tapping opens the details or toggles selection. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun TaskListCard(record: SaveRecord, selected: Boolean, onSelect: () -> Unit) {
+internal fun TaskListCard(
+    record: SaveRecord,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    fileName: String? = null,
+    multiSelect: Boolean = false,
+    checked: Boolean = false,
+    onLongSelect: (() -> Unit)? = null,
+) {
     val v = LocalEsvVisuals.current
     val label = stringResource(R.string.task_v3_open)
+    val longLabel = stringResource(R.string.task_v3_long_press_delete)
     val failed = record.task.state == TaskState.FAILED
+    val highlighted = if (multiSelect) checked else selected
     Row(Modifier.fillMaxWidth()
-        .border(v.borderWidth, if (selected) v.colors.accent else v.colors.border.copy(alpha = 0.18f), RoundedCornerShape(v.cardCorner))
+        .border(if (highlighted) 2.dp else v.borderWidth, if (highlighted) v.colors.accent else v.colors.border.copy(alpha = 0.18f), RoundedCornerShape(v.cardCorner))
         .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
-        .clickable(onClickLabel = label, role = Role.Button, onClick = onSelect)
-        .semantics { this.selected = selected }
+        .combinedClickable(
+            onClickLabel = label,
+            onLongClickLabel = if (multiSelect) null else longLabel,
+            role = if (multiSelect) Role.Checkbox else Role.Button,
+            onClick = onSelect,
+            onLongClick = if (multiSelect) null else onLongSelect,
+        )
+        .semantics {
+            if (multiSelect) toggleableState = ToggleableState(checked) else this.selected = selected
+        }
         .padding(horizontal = v.spacingCompact, vertical = v.spacingCompact),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+        if (multiSelect) {
+            Box(
+                Modifier.size(22.dp)
+                    .background(if (checked) v.colors.accent else v.colors.surface, CircleShape)
+                    .border(v.borderWidth.coerceAtLeast(1.dp), if (checked) v.colors.accent else v.colors.border, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (checked) Icon(EsvGlyphs.check, null, Modifier.size(14.dp), tint = v.colors.onAccent)
+            }
+        }
         TaskVisualThumbnail(record.request.method, failed, Modifier.size(width = 64.dp, height = 52.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
-                EsvText(stringResource(taskMethodTextResource(record.request.method)),
-                    style = esvCompactBodyStyle().copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f), maxLines = 1)
+                EsvText(
+                    text = fileName ?: stringResource(taskMethodTextResource(record.request.method)),
+                    style = esvCompactBodyStyle().copy(fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                )
                 val badgeBg = when (record.task.state) {
                     TaskState.FAILED -> v.colors.error.copy(alpha = 0.10f)
                     TaskState.SUCCEEDED -> v.colors.accent.copy(alpha = 0.12f)
@@ -111,9 +147,18 @@ internal fun TaskListCard(record: SaveRecord, selected: Boolean, onSelect: () ->
                 ) {
                     EsvText(stringResource(taskStateTextResource(record)), style = esvChipStyle(), maxLines = 1, color = badgeFg)
                 }
-                Icon(EsvGlyphs.more, contentDescription = null, modifier = Modifier.size(16.dp), tint = v.colors.muted)
+                if (!multiSelect) Icon(EsvGlyphs.more, contentDescription = null, modifier = Modifier.size(16.dp), tint = v.colors.muted)
             }
-            EsvText(stringResource(R.string.flow_task_id, record.task.taskId.take(8)), style = v.captionTextStyle, color = v.colors.muted)
+            if (fileName != null) {
+                EsvText(
+                    "${stringResource(taskMethodTextResource(record.request.method))} · ${stringResource(R.string.flow_task_id, record.task.taskId.take(8))}",
+                    style = v.captionTextStyle,
+                    color = v.colors.muted,
+                    maxLines = 1,
+                )
+            } else {
+                EsvText(stringResource(R.string.flow_task_id, record.task.taskId.take(8)), style = v.captionTextStyle, color = v.colors.muted)
+            }
             // Finished cards repeat only the repository's verification evidence; nothing is estimated.
             if (record.task.state == TaskState.SUCCEEDED) record.verification?.let { evidence ->
                 EsvText(stringResource(R.string.save_display_verified, saveSizeText(evidence.sizeBytes), saveResolutionText(evidence.width, evidence.height),

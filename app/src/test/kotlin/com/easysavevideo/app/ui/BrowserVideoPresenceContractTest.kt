@@ -27,10 +27,10 @@ class BrowserVideoPresenceContractTest {
         val evaluate = host.substringAfter("evaluate = { target, reply ->").substringBefore("changed =")
         assertEquals(2, Regex("syncVideoPresence\\(\\)").findAll(evaluate).count())
         assertEquals(2, Regex("target == videoPresenceTarget\\(\\)").findAll(evaluate).count())
-        assertTrue(evaluate.contains("evaluateJavascript(BrowserVideoPresenceScript.SCRIPT)"))
+        assertTrue(evaluate.contains("geckoOwner.bridge.checkVideoPresence(entry.geckoSession)"))
         val gate = host.substringAfter("private fun videoPresenceTarget()").substringBefore("private fun syncVideoPresence")
         listOf("!canAct()", "!foreground", "!videoPresenceUiVisible", "!browserSurfaceAllowed()", "!settings.javaScriptEnabled", "BrowserLoadState.READY",
-            "entry.suppressed", "current(entry) == null", "entry.bookmarkAddress != entry.view.url", "tab.epoch",
+            "entry.suppressed", "current(entry) == null", "entry.bookmarkAddress != entry.currentUrl", "tab.epoch",
             "interactionRevision", "entry.presenceNavigationRevision").forEach { assertTrue(it, gate.contains(it)) }
     }
     @Test fun appNavigationAndScreenDisposalRetireAutomaticWork() {
@@ -60,7 +60,7 @@ class BrowserVideoPresenceContractTest {
         assertTrue(close.contains("jsDialogs.cancel()"))
         assertTrue(close.contains("videoPresenceController.close()"))
         assertTrue(host.contains("entry.jsDocument++; entry.presenceBudget = BrowserVideoPresenceBudget()"))
-        assertTrue(host.substringAfter("override fun doUpdateVisitedHistory").substringBefore("override fun onReceivedError").contains("syncVideoPresence()"))
+        assertTrue(host.substringAfter("override fun onLocationChange(").substringBefore("override fun onLoadError(").contains("syncVideoPresence()"))
         assertTrue(host.substringAfter("fun applySettings").substringBefore("fun clearCookies").contains("syncVideoPresence()"))
         assertTrue(host.substringAfter("private fun publish").substringBefore("private fun requireMain").contains("syncVideoPresence()"))
     }
@@ -86,8 +86,8 @@ class BrowserVideoPresenceContractTest {
         val host = source("browser/SystemBrowserHost.kt")
         val gate = host.substringAfter("private fun videoPresenceTarget()").substringBefore("private fun syncVideoPresence")
         assertTrue(gate.contains("entry.presenceNavigationRevision")); assertFalse(gate.contains("bookmarkNavigationRevision"))
-        assertTrue(host.substringAfter("override fun onPageFinished").substringBefore("override fun doUpdateVisitedHistory").contains("entry.presenceNavigationRevision++"))
-        assertTrue(host.substringAfter("override fun doUpdateVisitedHistory").substringBefore("override fun onReceivedError").contains("entry.presenceNavigationRevision++"))
+        assertTrue(host.substringAfter("override fun onPageStop(").substringBefore("override fun onSessionStateChange(").contains("entry.presenceNavigationRevision++"))
+        assertTrue(host.substringAfter("override fun onLocationChange(").substringBefore("override fun onLoadError(").contains("entry.presenceNavigationRevision++"))
     }
     @Test fun lightweightScriptDoesNotReuseFullDetectorOrAccessMediaProperties() {
         val script = source("browser/BrowserVideoPresenceScript.kt").substringAfter("val SCRIPT =")

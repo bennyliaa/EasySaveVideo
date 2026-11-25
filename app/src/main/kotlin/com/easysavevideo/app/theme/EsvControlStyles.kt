@@ -255,7 +255,7 @@ fun EsvDestructiveButton(
     }
 }
 
-/** Capsule-style segmented tab switcher backed by SkinKit tokens and 48dp tab targets. */
+/** Capsule-style segmented tab switcher backed by SkinKit tokens and 48dp tab targets (or compact header mode). */
 @Composable
 fun EsvSegmentedTabs(
     labels: List<String>,
@@ -263,6 +263,7 @@ fun EsvSegmentedTabs(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    compact: Boolean = false,
 ) {
     val v = LocalEsvVisuals.current
     val outerShape = RoundedCornerShape(v.buttonCorner)
@@ -270,7 +271,7 @@ fun EsvSegmentedTabs(
     Box(modifier.fillMaxWidth()) {
         Box(
             Modifier.matchParentSize()
-                .padding(vertical = v.spacingExtraSmall)
+                .padding(vertical = if (compact) 2.dp else v.spacingExtraSmall)
                 .background(v.colors.elevated, outerShape)
         )
         Row(
@@ -296,7 +297,7 @@ fun EsvSegmentedTabs(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .sizeIn(minWidth = 48.dp, minHeight = if (compact) 36.dp else 48.dp)
                         .selectable(
                             selected = selected,
                             enabled = enabled,
@@ -308,11 +309,11 @@ fun EsvSegmentedTabs(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 6.dp, horizontal = 2.dp)
-                            .heightIn(min = 36.dp)
+                            .padding(vertical = if (compact) 3.dp else 6.dp, horizontal = 2.dp)
+                            .heightIn(min = if (compact) 30.dp else 36.dp)
                             .clip(innerShape)
                             .then(bgModifier)
-                            .padding(horizontal = v.spacingSmall, vertical = 6.dp),
+                            .padding(horizontal = v.spacingSmall, vertical = if (compact) 3.dp else 6.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(

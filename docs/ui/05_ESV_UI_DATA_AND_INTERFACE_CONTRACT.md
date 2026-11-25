@@ -6,7 +6,7 @@
 
 下面名称和Kotlin片段是本次UI层设计提案，不是对已存在类/SDK API的声明，也不是可直接复制编译的完整源文件。Coder先映射现有领域类型，只补缺失的UI接缝；不重复定义Core已存在的ID、状态机和命令。
 
-UI DTO不携带Activity、Context、WebView、Uri、Cookie、系统授权令牌、密钥或SDK资源句柄。平台类型停留在平台Adapter。UI模型不进入Core公共接口，平台无关Core行为仍按原规格。
+UI DTO不携带Activity、Context、GeckoView、GeckoSession、Uri、Cookie、系统授权令牌、密钥或SDK资源句柄。平台类型停留在平台Adapter。UI模型不进入Core公共接口，平台无关Core行为仍按原规格。
 
 ## 2. 标识与作用域
 

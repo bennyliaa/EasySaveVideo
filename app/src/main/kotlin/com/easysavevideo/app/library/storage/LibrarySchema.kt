@@ -2,6 +2,7 @@ package com.easysavevideo.app.library.storage
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
+import com.easysavevideo.app.save.SaveTitleSanitizer
 import com.easysavevideo.app.save.storage.SaveRecordCodec
 import com.easysavevideo.library.LibraryNames
 import com.easysavevideo.save.MediaCommitReceipt
@@ -114,7 +115,8 @@ internal object LibrarySchema {
             arrayOf(receipt.mediaId)).use { !it.moveToFirst() })
         require(atMillis >= 0 && UUID.fromString(receipt.mediaId).toString() == receipt.mediaId)
         val representationId = UUID.nameUUIDFromBytes(("ordinary-file-v1:" + receipt.mediaId).toByteArray(Charsets.UTF_8)).toString()
-        val name = publicationName(db, receipt.mediaId)
+        val preferredTitle = readTaskTitle(db, record.task.taskId)
+        val name = publicationName(db, receipt.mediaId, preferredTitle)
         db.insertOrThrow("library_item", null, ContentValues().apply {
             put("item_id", receipt.mediaId); put("origin_commit_id", record.commitId); put("revision", 1L)
             put("lifecycle", "READY"); put("privacy_class", "ORDINARY"); putNull("folder_id")
@@ -131,19 +133,117 @@ internal object LibrarySchema {
         bumpVersion(db)
     }
 
-    private fun publicationName(db: SQLiteDatabase, mediaId: String): String {
+    /** Publishes a playable partial portion salvaged from an ordinary failed download, marking it incomplete. */
+    fun publishPartialFailed(
+        db: SQLiteDatabase,
+        record: SaveRecord,
+        mediaId: String,
+        sizeBytes: Long,
+        sha256: String,
+        durationMillis: Long,
+        width: Int?,
+        height: Int?,
+        atMillis: Long,
+    ): Boolean {
+        if (record.request.isPrivateNetwork || sizeBytes <= 0L || durationMillis <= 0L || atMillis < 0L) return false
+        if (UUID.fromString(mediaId).toString() != mediaId) return false
+        if (!sha256.matches(Regex("[a-f0-9]{64}"))) return false
+        val alreadyExists = db.rawQuery(
+            "SELECT 1 FROM library_item WHERE origin_commit_id=? LIMIT 1",
+            arrayOf(record.commitId),
+        ).use { it.moveToFirst() }
+        if (alreadyExists) return false
+        val hasVaultMove = db.rawQuery(
+            "SELECT 1 FROM library_vault_move WHERE item_id=? AND phase<>'CANCELLED' LIMIT 1",
+            arrayOf(mediaId),
+        ).use { it.moveToFirst() }
+        if (hasVaultMove) return false
+
+        val representationId = UUID.nameUUIDFromBytes(("ordinary-file-v1:" + mediaId).toByteArray(Charsets.UTF_8)).toString()
+        val preferredTitle = readTaskTitle(db, record.task.taskId)
+        val name = publicationName(db, mediaId, preferredTitle)
+        val safeW = width?.takeIf { it > 0 && height != null && height > 0 }
+        val safeH = if (safeW != null) height else null
+        db.insertOrThrow("library_item", null, ContentValues().apply {
+            put("item_id", mediaId)
+            put("origin_commit_id", record.commitId)
+            put("revision", 1L)
+            put("lifecycle", "READY")
+            put("privacy_class", "ORDINARY")
+            putNull("folder_id")
+            put("representation_id", representationId)
+            put("generation", 1L)
+            put("display_name", name)
+            put("name_key", LibraryNames.key(name))
+            put("created_at", atMillis)
+            put("date_kind", "SAVED")
+            put("duration_millis", durationMillis)
+            if (safeW != null && safeH != null) {
+                put("width", safeW)
+                put("height", safeH)
+            } else {
+                putNull("width")
+                putNull("height")
+            }
+        })
+        db.insertOrThrow("media_representation", null, ContentValues().apply {
+            put("representation_id", representationId)
+            put("item_id", mediaId)
+            put("generation", 1L)
+            put("kind", "ORDINARY_FILE_V1")
+            put("opaque_locator", mediaId)
+            put("state", "READY")
+            put("size_bytes", sizeBytes)
+            put("sha256", sha256)
+        })
+        db.insertOrThrow("library_item_incomplete", null, ContentValues().apply {
+            put("item_id", mediaId)
+            put("failed_task_id", record.task.taskId)
+            put("created_at", atMillis)
+        })
+        bumpVersion(db)
+        return true
+    }
+
+    private fun readTaskTitle(db: SQLiteDatabase, taskId: String): String? {
+        val hasTable = db.rawQuery(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='save_task_metadata' LIMIT 1",
+            null,
+        ).use { it.moveToFirst() }
+        if (!hasTable) return null
+        return db.rawQuery(
+            "SELECT display_title FROM save_task_metadata WHERE task_id=? LIMIT 1",
+            arrayOf(taskId),
+        ).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    }
+
+    private fun publicationName(db: SQLiteDatabase, mediaId: String, preferredTitle: String? = null): String {
+        val base = SaveTitleSanitizer.sanitizeDisplayTitle(preferredTitle)
+        if (base != null) {
+            if (!isRootNameOccupied(db, LibraryNames.key(base))) return base
+            for (suffix in 2..99) {
+                val numbered = SaveTitleSanitizer.numberedTitle(base, " ($suffix)") ?: continue
+                if (!isRootNameOccupied(db, LibraryNames.key(numbered))) return numbered
+            }
+            val tagged = SaveTitleSanitizer.numberedTitle(base, " ${mediaId.take(8)}")
+            if (tagged != null && !isRootNameOccupied(db, LibraryNames.key(tagged))) return tagged
+        }
         // Display names share the logical sibling namespace with folders. A user may have used
         // this generated-looking name already; choose another bounded local name, never a path.
         repeat(32) { attempt ->
             val name = if (attempt == 0) "Video $mediaId" else "Video ${UUID.randomUUID()}"
             val key = LibraryNames.key(name)
-            val occupied = db.rawQuery("""SELECT 1 FROM library_folder WHERE parent_id IS NULL AND name_key=?
-                UNION ALL SELECT 1 FROM library_item WHERE folder_id IS NULL AND name_key=? AND lifecycle='READY' LIMIT 1""",
-                arrayOf(key, key)).use { it.moveToFirst() }
-            if (!occupied) return name
+            if (!isRootNameOccupied(db, key)) return name
         }
         throw IllegalArgumentException("LIBRARY_NAME_UNAVAILABLE")
     }
+
+    private fun isRootNameOccupied(db: SQLiteDatabase, key: String): Boolean =
+        db.rawQuery(
+            """SELECT 1 FROM library_folder WHERE parent_id IS NULL AND name_key=?
+            UNION ALL SELECT 1 FROM library_item WHERE folder_id IS NULL AND name_key=? AND lifecycle='READY' LIMIT 1""",
+            arrayOf(key, key),
+        ).use { it.moveToFirst() }
 
     fun bumpVersion(db: SQLiteDatabase) { db.execSQL("UPDATE library_state SET revision=revision+1 WHERE singleton=1") }
 }

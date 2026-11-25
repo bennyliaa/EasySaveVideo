@@ -14,7 +14,7 @@
 | 工程策略 | 新建干净 EasySaveVideo；选择性迁移已审计 Yue/Captord 模块；不直接 Fork 改名 |
 | Android 标识 | package / applicationId / namespace 均为 `com.easysavevideo.app` |
 | 最低系统 | `minSdk = 30`，Android 11；历史 31/35 已作废 |
-| 语言/UI | Kotlin、Jetpack Compose；Browser 使用 Android System WebView |
+| 语言/UI | Kotlin、Jetpack Compose；Android Browser 使用 Mozilla GeckoView 153（`arm64-v8a`，MPL-2.0），彻底移除 `android.webkit` 与 `androidx.webkit` |
 | SDK/工具链 | M0 选择稳定、兼容、可复现的 compileSdk/targetSdk、AGP、Gradle、Kotlin、JDK；记录精确版本 |
 | 首要环境 | Pixel 7 / API35；API30 兼容环境必测；录制、音频、编码至少真机验证 |
 | 媒体基础 | 优先官方 Media3 及系统媒体 API；具体版本和能力由 M0 固定 |
@@ -23,7 +23,7 @@
 | 依赖 | 固定版本、禁止未经说明动态版本、记录来源/校验/传递依赖；最小必要依赖 |
 | Git | 分阶段稳定提交，保留来源、NOTICE 和修改记录；禁止破坏已有历史 |
 
-Core 的领域接口不接受 Activity、Context、WebView、Uri、BillingClient、StoreKit、NewPipe 对象。平台内部可使用这些类型，但在适配边界转换为自有 ID、能力、结果和错误。Android 与 iOS 共用行为规格及测试向量，不强制共享代码。
+Core 的领域接口不接受 Activity、Context、GeckoView、GeckoSession、Uri、BillingClient、StoreKit、NewPipe 对象。平台内部可使用这些类型，但在适配边界转换为自有 ID、能力、结果和错误。Android 与 iOS 共用行为规格及测试向量，不强制共享代码。
 
 ## 2. 规范性实现清单
 
@@ -57,7 +57,7 @@ Core 的领域接口不接受 Activity、Context、WebView、Uri、BillingClient
 - 为每个 Provider 维护独立失败计数和 cooldown；单来源失效不能取消全部兄弟任务。
 - 解析字段限制长度、数量、嵌套深度、响应体大小；未知必要 schema 拒绝，可选新字段可忽略。
 - thumbnail 按可视区域按需加载；取消前台预取时同时取消缩略图队列；不预下载视频本体。
-- 非视频或无法确认的视频候选应按 Provider contract 标注/过滤，不用隐藏 WebView 持续播放来验证所有候选。
+- 非视频或无法确认的视频候选应按 Provider contract 标注/过滤，不用隐藏 GeckoSession 持续播放来验证所有候选。
 - HTTP Redirect 每跳重新校验目标，Provider 网络权限受域名声明约束；默认禁止访问本机、私有地址和云实例元数据地址，测试环境例外必须显式配置且不进入 Release。
 - Provider 返回的 URL、HTML、文本不具有 App 命令权限；不得据此调用 Shell、任意文件路径或商店接口。
 - TLS 校验不得关闭。搜索来源会接收用户搜索请求，应在隐私说明中说明 Local-first 不等于网络来源看不到请求。
@@ -107,13 +107,13 @@ Provider 版本变化不能暗中扩展域名/能力。新权限范围须通过�
 
 | 关注点 | 实现要求 |
 |---|---|
-| WebView | 主线程生命周期正确；销毁时解除回调、释放资源，防止 Activity 泄漏 |
-| Renderer crash | 移除失效 WebView、重建受影响标签；共享 renderer 时识别所有受影响标签 |
-| 标签 | 限制活跃 WebView 数量；保存导航状态与媒体任务分离 |
+| GeckoView / GeckoSession | 使用 `BACKEND_TEXTURE_VIEW`，主线程生命周期正确；销毁时注销 WebExtension 委托、解绑 View/Session 并 `close()`，防止 Activity 泄漏 |
+| Content process crash / kill | 监听 `onCrash` / `onKill`：移除失效 View/Session、重建受影响普通标签；私有会话受影响时立即退出无痕并清理上下文 |
+| 标签 | 限制活跃 `GeckoView` / `GeckoSession` 数量（`maxActiveWebViews`）；保存导航 `SessionState` 与媒体任务分离 |
 | 权限 | 摄像头/麦克风/位置/下载/外部跳转按来源与用户选择管理，不默认全授予 |
-| JavaScript bridge | 不向任意页面暴露高权限对象；桥接最小化、校验来源和消息 schema |
-| Session | Cookie/Token 不记日志；只把需要的最小上下文交给对应保存任务 |
-| 无痕 | 退出销毁 Session 与临时发现记录；不写普通浏览/Seen数据库 |
+| WebExtension bridge | 仅内置受信任扩展 `esv-gecko-bridge@easysavevideo.local`（`esvNetBridge`/`esvPageBridge`），零 `addJavascriptInterface`、零页面运行期 `fetch`/`XHR` Hook，校验来源、top-level sender 与消息 schema |
+| Session | Cookie/Token 不记日志；通过 `firefox-default` / `firefox-private` 分仓读取并剥离控制字符，仅将最小必要上下文交给对应保存任务，禁止依赖 `android.webkit.CookieManager` |
+| 无痕 | 使用 `usePrivateMode(true)` 与独立 `contextId(session.name.value)`；退出时调用 `StorageController.clearDataForSessionContext`、撤销输入连接、静音 `MediaSession` 并销毁临时发现记录，不写普通浏览/Seen 数据库 |
 | Detector | 轻量媒体存在提示；完整扫描仅用户请求；多资源必须让用户确认 |
 | SiteAdapter | 可替换、局部失效；不把站点特判堆在 Browser 主体 |
 
@@ -275,7 +275,7 @@ Keystore 可用于保护关键密钥及限制使用条件，不能被当作“�
 | 必要技术ERROR | 允许最小字段 | module、errorCode、appVersion、API级别、匿名技术配置 |
 | 网络错误 | 只记类型/状态码 | TIMEOUT / HTTP_5XX；不记URL/headers/body |
 | Provider解析 | 只记受信Provider ID、包版本、安全错误码 | SCHEMA_INVALID；不记结果内容或关键词 |
-| WebView/编码异常 | 允许清洗后的类/函数定位 | 不包含网页标题、媒体文件名和完整异常message |
+| GeckoView/编码异常 | 允许清洗后的类/函数定位 | 不包含网页标题、媒体文件名和完整异常message |
 | 普通业务过程 | 禁止 | 点击、翻页、搜索、播放、保存流水 |
 | 内容/凭证 | 严禁 | URL、关键词、历史、Cookie、Token、PIN、密码、密钥、私密媒体 |
 | 第三方SDK日志 | 默认关闭/拦截清洗 | HTTP interceptor、crash breadcrumb不能绕开统一Logger |
@@ -312,7 +312,7 @@ RUNNING
 
 取消必须贯穿 HTTP、解析、文件IO、编码和回调；不能只把 UI 的loading隐藏。同步不可中断调用需资源隔离，不能依靠协程 cancel 假装已停止。任务终态转换CAS/事务保护，迟到 success 不能覆盖 cancelled。
 
-数据库、缓存、Provider、下载、录制、编码各有隔离边界。原生崩溃无法保证留在协程内，应在 M0 评估平台回调恢复或独立进程；恢复失败提供安全模式。地址栏是产品最低降级目标，但系统 WebView 不可用时必须如实说明，不宣称可以修复操作系统。
+数据库、缓存、Provider、下载、录制、编码各有隔离边界。原生崩溃无法保证留在协程内，GeckoView 通过隔离内容/GPU 进程与 `onCrash`/`onKill` 回调触发恢复或安全模式；地址栏是产品最低降级目标，但内置 `GeckoRuntime` 不可用时必须如实说明，不宣称可以修复底层运行时故障。
 
 ## 12. 开源与商店商业架构审计（TR-16）
 
@@ -340,4 +340,4 @@ SearXNG 不复制进 APK，作为可选服务/API 边界研究；NewPipeExtracto
 
 ## 14. 技术完成证据
 
-每个实现项应提交：PR/TR-ID、代码commit、依赖版本、设备/API/WebView版本、样本ID、正常/异常结果、资源释放结果、支持/不支持范围、后续限制。不能用“理论支持”“README写支持”“模拟器跑过”替代需要的真机或许可证证据。
+每个实现项应提交：PR/TR-ID、代码commit、依赖版本、设备/API/GeckoView版本、样本ID、正常/异常结果、资源释放结果、支持/不支持范围、后续限制。不能用“理论支持”“README写支持”“模拟器跑过”替代需要的真机或许可证证据。

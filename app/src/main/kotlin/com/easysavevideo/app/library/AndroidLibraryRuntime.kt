@@ -420,7 +420,12 @@ class AndroidLibraryRuntime internal constructor(
         if (!available() || state.busy) return
         if (state.deletion != confirmation || !confirmation.matches(state.selected)) { staleSelection(); return }
         val operationId = UUID.randomUUID().toString()
-        mutate(text.get(RuntimeMessageCopy.LIBRARY_DELETED)) {
+        val isMedia = confirmation.target is LibrarySelection.Media
+        mutate(
+            successText = if (isMedia) null else text.get(RuntimeMessageCopy.LIBRARY_DELETED),
+            processingNotice = if (isMedia) null else text.get(RuntimeMessageCopy.LIBRARY_PROCESSING),
+            suppressPendingNotice = isMedia,
+        ) {
             when (val target = confirmation.target) {
                 is LibrarySelection.Media -> {
                     val outcome = repository.requestDelete(ConfirmedDeleteRequest(target.item.readRef(), operationId, confirmed = true))
@@ -547,9 +552,6 @@ class AndroidLibraryRuntime internal constructor(
                         notice = when {
                             result.deleteUnknown -> text.get(RuntimeMessageCopy.LIBRARY_DELETE_UNVERIFIABLE)
                             (result.deleteReport?.failed ?: 0) > 0 -> text.get(RuntimeMessageCopy.LIBRARY_DELETE_FAILED_PENDING)
-                            (pending.isNotEmpty() && result.pending.isEmpty()) ||
-                                (state.pendingDeleteCount > 0 && result.deleteReport?.pending == 0 && result.pending.isEmpty()) -> text.get(RuntimeMessageCopy.LIBRARY_DELETE_DONE)
-                            (result.deleteReport?.pending ?: 0) > 0 -> text.get(RuntimeMessageCopy.LIBRARY_DELETE_WAITING)
                             else -> state.notice
                         })
                     pickerPageReturn?.let { lease ->
@@ -577,10 +579,15 @@ class AndroidLibraryRuntime internal constructor(
         }
     }
 
-    private fun mutate(successText: String, operation: () -> MutationResult) {
+    private fun mutate(
+        successText: String?,
+        processingNotice: String? = text.get(RuntimeMessageCopy.LIBRARY_PROCESSING),
+        suppressPendingNotice: Boolean = false,
+        operation: () -> MutationResult,
+    ) {
         invalidateRead()
         cancelDeletePoll()
-        state = state.copy(busy = true, loading = false, editor = null, deletion = null, selected = null, notice = text.get(RuntimeMessageCopy.LIBRARY_PROCESSING))
+        state = state.copy(busy = true, loading = false, editor = null, deletion = null, selected = null, notice = processingNotice)
         val job = Runnable {
             // Once accepted on the UI thread, a mutation finishes/reconciles its durable intent even
             // after backgrounding. It cannot be duplicated by a second tap or a recreated dialog.
@@ -594,7 +601,7 @@ class AndroidLibraryRuntime internal constructor(
                     state = state.copy(busy = false, move = null,
                         pendingDeletes = if (pending == null) state.pendingDeletes else state.pendingDeletes + pending,
                         pendingDeleteCount = if (pending == null) state.pendingDeleteCount else state.pendingDeleteCount + 1,
-                        notice = if (pending == null) successText else text.get(RuntimeMessageCopy.LIBRARY_DELETE_PENDING_CLEANUP))
+                        notice = if (pending == null) successText else if (suppressPendingNotice) null else text.get(RuntimeMessageCopy.LIBRARY_DELETE_PENDING_CLEANUP))
                 }, onFailure = { throwable ->
                     state = state.copy(busy = false, move = null, notice = text.get(libraryErrorCopy((throwable as LibraryFailure).code)))
                 })

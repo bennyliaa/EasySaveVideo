@@ -145,6 +145,165 @@ class DocumentMediaCueStoreTest {
         assertTrue(store.cues("tab-1", 3L, 1L).isEmpty())
     }
 
+    @Test fun classifiesSemanticAndHeaderHintsWhileFilteringSegmentsAndAssets() {
+        val store = DocumentMediaCueStore { 5_000L }
+
+        val hlsSemantic = store.record("tab-s", 1L, 1L, "https://cdn.example.invalid/manifest?format=hls&token=abc")
+        val mp4Semantic = store.record("tab-s", 1L, 1L, "https://cdn.example.invalid/videoplayback?mime=video/mp4&id=42")
+        val hlsPathSemantic = store.record("tab-s", 1L, 1L, "https://cdn.example.invalid/hls/stream/track")
+        val matrixParamConfirmed = store.record("tab-s", 1L, 1L, "https://cdn.example.invalid/play/master.m3u8;jsessionid=1?sig=9")
+        val rangeHint = store.record(
+            tabId = "tab-s",
+            epoch = 1L,
+            documentRevision = 1L,
+            url = "https://cdn.example.invalid/blob/chunked_media",
+            requestHeaders = mapOf("Range" to "bytes=0-1023", "Accept" to "*/*"),
+            isMainFrame = false,
+        )
+
+        assertEquals(CueConfidence.SEMANTIC_HINT, hlsSemantic?.confidence)
+        assertEquals(TaskMethod.STREAM, hlsSemantic?.method)
+        assertEquals(CueConfidence.SEMANTIC_HINT, mp4Semantic?.confidence)
+        assertEquals(TaskMethod.DIRECT, mp4Semantic?.method)
+        assertEquals("video/mp4", mp4Semantic?.mimeHint)
+        assertEquals(CueConfidence.SEMANTIC_HINT, hlsPathSemantic?.confidence)
+        assertEquals(TaskMethod.STREAM, hlsPathSemantic?.method)
+        assertEquals(CueConfidence.CONFIRMED_EXT, matrixParamConfirmed?.confidence)
+        assertTrue(matrixParamConfirmed?.masterHint == true)
+        assertEquals(CueConfidence.HEADER_HINT, rangeHint?.confidence)
+        assertEquals(TaskMethod.DIRECT, rangeHint?.method)
+
+        val rejectedUrls = listOf(
+            "https://cdn.example.invalid/seg_001.ts",
+            "https://cdn.example.invalid/seg_001.m4s?token=1",
+            "https://cdn.example.invalid/init.m4f",
+            "https://cdn.example.invalid/audio.aac",
+            "https://cdn.example.invalid/subtitles.vtt",
+            "https://cdn.example.invalid/subtitles.srt",
+            "https://cdn.example.invalid/enc.key",
+            "https://cdn.example.invalid/poster.png",
+            "https://cdn.example.invalid/player.js",
+            "https://cdn.example.invalid/style.css",
+            "https://cdn.example.invalid/font.woff2",
+            "https://cdn.example.invalid/manifest.mpd",
+            "http://cdn.example.invalid/insecure.mp4",
+            "https://127.0.0.1/local.mp4",
+        )
+        for (url in rejectedUrls) {
+            assertNull("Expected $url to be rejected", store.record("tab-s", 1L, 1L, url))
+        }
+        assertNull(
+            store.record(
+                "tab-s",
+                1L,
+                1L,
+                "https://cdn.example.invalid/watch?format=hls",
+                requestHeaders = mapOf("Accept" to "text/html,application/xhtml+xml"),
+                isMainFrame = true,
+            ),
+        )
+        assertNull(
+            store.record(
+                "tab-s",
+                1L,
+                1L,
+                "https://cdn.example.invalid/document/page",
+                requestHeaders = mapOf("Range" to "bytes=0-4095", "Accept" to "text/html"),
+                isMainFrame = false,
+            ),
+        )
+    }
+
+    @Test fun sanitizesRefererOriginIgnoresSecretsAndUpgradesDuplicateCues() {
+        val store = DocumentMediaCueStore { 9_000L }
+        val url = "https://cdn.example.invalid/stream/play?id=77"
+
+        val initial = store.record(
+            tabId = "tab-r",
+            epoch = 1L,
+            documentRevision = 1L,
+            url = url,
+            requestHeaders = mapOf(
+                "Range" to "bytes=0-1023",
+                "Accept" to "*/*",
+                "Cookie" to "sid=supersecret",
+                "Authorization" to "Bearer secret-token",
+                "Referer" to "https://iframe.example.invalid/embed/player?v=1",
+                "Origin" to "https://iframe.example.invalid",
+            ),
+            isMainFrame = false,
+        )
+        assertNotNull(initial)
+        assertEquals(CueConfidence.HEADER_HINT, initial!!.confidence)
+        assertEquals("https://iframe.example.invalid/embed/player?v=1", initial.referer)
+        assertEquals("https://iframe.example.invalid", initial.origin)
+        assertEquals("ObservedMediaCue([redacted])", initial.toString())
+
+        val upgraded = store.record(
+            tabId = "tab-r",
+            epoch = 1L,
+            documentRevision = 1L,
+            url = "https://cdn.example.invalid/media/clip.mp4",
+            requestHeaders = mapOf(
+                "Referer" to "http://insecure.example.invalid/page",
+                "Origin" to "https://valid.example.invalid/unexpected/path",
+            ),
+            isMainFrame = false,
+        )
+        assertNull(upgraded!!.referer)
+        assertNull(upgraded.origin)
+
+        assertNull(DocumentMediaCueStore.sanitizePublicHttpsReferer("https://10.0.0.1/internal"))
+        assertNull(DocumentMediaCueStore.sanitizePublicHttpsReferer("https://a.example.invalid/\r\nX-Inject: 1"))
+        assertNull(DocumentMediaCueStore.sanitizePublicHttpsReferer("https://a.example.invalid/" + "x".repeat(2050)))
+
+        store.record(
+            tabId = "tab-r",
+            epoch = 1L,
+            documentRevision = 1L,
+            url = url,
+            requestHeaders = mapOf("Accept" to "application/vnd.apple.mpegurl"),
+            isMainFrame = false,
+        )
+        val stored = store.cues("tab-r", 1L, 1L).first { it.url == url }
+        assertEquals(TaskMethod.STREAM, stored.method)
+        assertEquals(CueConfidence.HEADER_HINT, stored.confidence)
+        assertEquals("https://iframe.example.invalid/embed/player?v=1", stored.referer)
+
+        assertNull(store.record("tab-r", 1L, 1L, "$url#frag"))
+    }
+
+    @Test fun highConfidenceMediaEvictsOldestHeaderHintWhenCueCapacityReached() {
+        var now = 100L
+        val store = DocumentMediaCueStore { now++ }
+        for (i in 0 until 32) {
+            assertNotNull(
+                store.record(
+                    "tab-cap",
+                    1L,
+                    1L,
+                    "https://cdn.example.invalid/chunk/$i",
+                    requestHeaders = mapOf("Range" to "bytes=0-1023", "Accept" to "*/*"),
+                ),
+            )
+        }
+        assertNull(
+            store.record(
+                "tab-cap",
+                1L,
+                1L,
+                "https://cdn.example.invalid/chunk/32",
+                requestHeaders = mapOf("Range" to "bytes=0-1023", "Accept" to "*/*"),
+            ),
+        )
+        val master = store.record("tab-cap", 1L, 1L, "https://cdn.example.invalid/hls/master.m3u8")
+        assertNotNull(master)
+        val cues = store.cues("tab-cap", 1L, 1L)
+        assertEquals(32, cues.size)
+        assertFalse(cues.any { it.url == "https://cdn.example.invalid/chunk/0" })
+        assertTrue(cues.any { it.url == "https://cdn.example.invalid/hls/master.m3u8" })
+    }
+
     @Test fun concurrentWritesFromBackgroundThreadsRemainBoundedAndConsistent() {
         val store = DocumentMediaCueStore { 1L }
         val pool = Executors.newFixedThreadPool(4)

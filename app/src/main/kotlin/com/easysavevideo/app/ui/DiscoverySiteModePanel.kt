@@ -1,0 +1,402 @@
+package com.easysavevideo.app.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.easysavevideo.app.R
+import com.easysavevideo.app.discovery.DiscoveryPresentationPolicy
+import com.easysavevideo.app.discovery.Mode2ContentFilter
+import com.easysavevideo.app.discovery.Mode2SiteState
+import com.easysavevideo.app.discovery.Mode2StatusKind
+import com.easysavevideo.app.discovery.SiteVideoItem
+import com.easysavevideo.app.theme.EsvDestructiveButton
+import com.easysavevideo.app.theme.EsvSegmentedTabs
+import com.easysavevideo.app.theme.EsvText
+import com.easysavevideo.app.theme.LocalEsvVisuals
+import com.easysavevideo.app.theme.esvCardBorderColor
+import com.easysavevideo.app.theme.esvChipStyle
+import com.easysavevideo.app.theme.esvCompactBodyStyle
+import com.easysavevideo.app.theme.esvDurationPillFg
+
+/**
+ * Pure UI panel for Mode 2 (site-scoped video discovery and friend-link streaming cards).
+ * Performs no direct network or persistence I/O; renders snapshots from [Mode2SiteState].
+ */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@Composable
+internal fun DiscoverySiteModePanel(
+    state: Mode2SiteState,
+    columns: Int,
+    enabled: Boolean,
+    onToggleFriendLinks: (Boolean) -> Unit,
+    onSelectContentFilter: (Mode2ContentFilter) -> Unit,
+    onStopScan: () -> Unit,
+    onClearResults: () -> Unit,
+    onOpenItem: (SiteVideoItem) -> Unit,
+    onLongClickItem: (SiteVideoItem) -> Unit,
+    thumbnailFor: (SiteVideoItem) -> ImageBitmap? = { null },
+    modifier: Modifier = Modifier,
+) {
+    val v = LocalEsvVisuals.current
+    val presentationCopy = discoveryPresentationCopy()
+    val statusText = mode2StatusMessage(state)
+    val isErrorStatus = state.statusMessageKey in MODE2_ERROR_STATUSES
+    val openLabel = stringResource(R.string.flow_discoveryscreen_16)
+    val blacklistLabel = stringResource(R.string.discovery_blacklist_long_press_label)
+    val filterDescription = stringResource(R.string.discovery_site_mode_filter_label)
+    val visibleItems = state.visibleItems
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(columns),
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = v.spacingSmall),
+        horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
+        verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
+    ) {
+        item(key = "mode2-controls", span = { GridItemSpan(maxLineSpan) }) {
+            val panelShape = RoundedCornerShape(v.cardCorner)
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(v.colors.surface, panelShape)
+                    .border(v.borderWidth, esvCardBorderColor(), panelShape)
+                    .padding(horizontal = v.spacingCompact, vertical = v.spacingSmall),
+                verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+            ) {
+                DiscoveryOptionsSwitchRow(
+                    title = stringResource(R.string.discovery_site_mode_friend_links_title),
+                    subtitle = stringResource(R.string.discovery_site_mode_friend_links_desc),
+                    icon = EsvGlyphs.link,
+                    checked = state.crawlFriendLinks,
+                    enabled = enabled,
+                    onCheckedChange = onToggleFriendLinks,
+                )
+                EsvSegmentedTabs(
+                    labels = listOf(
+                        stringResource(R.string.discovery_site_mode_tab_direct, state.directSiteCount),
+                        stringResource(R.string.discovery_site_mode_tab_friend_links, state.friendLinkCount),
+                    ),
+                    selectedIndex = if (state.contentFilter == Mode2ContentFilter.FRIEND_LINKS) 1 else 0,
+                    onSelect = { index ->
+                        onSelectContentFilter(
+                            if (index == 1) Mode2ContentFilter.FRIEND_LINKS else Mode2ContentFilter.DIRECT_SITE,
+                        )
+                    },
+                    enabled = enabled,
+                    compact = true,
+                    modifier = Modifier.semantics { contentDescription = filterDescription },
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
+                ) {
+                    EsvText(
+                        stringResource(R.string.discovery_site_mode_hidden_sources_count, state.hiddenSiteCount),
+                        style = v.captionTextStyle,
+                        color = v.colors.muted,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (state.searching) {
+                        EsvDestructiveButton(
+                            stringResource(R.string.discovery_site_mode_stop),
+                            onClick = onStopScan,
+                            enabled = enabled,
+                        )
+                    } else if (state.items.isNotEmpty()) {
+                        TextButton(
+                            onClick = onClearResults,
+                            enabled = enabled,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.discovery_site_mode_clear_results),
+                                style = esvChipStyle(),
+                                color = v.colors.accent,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                if (state.searching || statusText != null || state.pagesScanned > 0) {
+                    DiscoveryOptionsNoticeBanner(error = isErrorStatus) {
+                        if (statusText != null) {
+                            EsvText(
+                                statusText,
+                                style = v.captionTextStyle,
+                                color = if (isErrorStatus) v.colors.error else v.colors.text,
+                            )
+                        }
+                        if (state.searching && state.activeSiteHost != null) {
+                            EsvText(
+                                stringResource(
+                                    R.string.discovery_site_mode_progress,
+                                    state.activeSiteHost,
+                                    state.pagesScanned,
+                                    state.pageBudget,
+                                ),
+                                style = v.captionTextStyle,
+                                color = v.colors.muted,
+                            )
+                        } else if (state.pagesScanned > 0) {
+                            EsvText(
+                                stringResource(
+                                    R.string.discovery_site_mode_idle_progress,
+                                    state.pagesScanned,
+                                    state.pageBudget,
+                                ),
+                                style = v.captionTextStyle,
+                                color = v.colors.muted,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (visibleItems.isEmpty() && !state.searching) {
+            item(key = "mode2-empty", span = { GridItemSpan(maxLineSpan) }) {
+                val emptyShape = RoundedCornerShape(v.cardCorner)
+                Column(
+                    Modifier.fillMaxWidth()
+                        .background(v.colors.surface, emptyShape)
+                        .border(v.borderWidth, esvCardBorderColor(), emptyShape)
+                        .padding(v.spacingMedium),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
+                ) {
+                    DiscoveryEmptyGraphic()
+                    DiscoveryCenteredText(
+                        stringResource(R.string.discovery_site_mode_empty_title),
+                        v.sectionTextStyle,
+                        v.colors.text,
+                    )
+                    DiscoveryCenteredText(
+                        stringResource(
+                            when {
+                                state.items.isEmpty() -> R.string.discovery_site_mode_empty_hint
+                                state.contentFilter == Mode2ContentFilter.FRIEND_LINKS -> R.string.discovery_site_mode_filter_empty_friend
+                                else -> R.string.discovery_site_mode_filter_empty_direct
+                            },
+                        ),
+                        v.captionTextStyle,
+                        v.colors.muted,
+                    )
+                }
+            }
+        }
+
+        items(visibleItems, key = { it.id }) { item ->
+            val cardShape = RoundedCornerShape(v.cardCorner)
+            val topShape = RoundedCornerShape(topStart = v.cardCorner, topEnd = v.cardCorner)
+            val skyBrush = Brush.verticalGradient(listOf(v.colors.surface, v.colors.accent.copy(alpha = 0.14f)))
+            val waveBack = v.colors.accent.copy(alpha = 0.08f)
+            val waveFront = v.colors.accent.copy(alpha = 0.14f)
+            Column(
+                Modifier.fillMaxWidth()
+                    .clip(cardShape)
+                    .border(v.borderWidth, esvCardBorderColor(selected = item.keywordMatched), cardShape)
+                    .background(v.colors.surface, cardShape)
+                    .combinedClickable(
+                        enabled = enabled,
+                        onClickLabel = openLabel,
+                        onLongClickLabel = blacklistLabel,
+                        role = Role.Button,
+                        onClick = { onOpenItem(item) },
+                        onLongClick = { onLongClickItem(item) },
+                    ),
+            ) {
+                Box(
+                    Modifier.fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(topShape)
+                        .background(skyBrush, topShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val thumbnail = thumbnailFor(item)
+                    if (thumbnail != null) {
+                        Image(
+                            bitmap = thumbnail,
+                            contentDescription = stringResource(R.string.discovery_thumbnail_image),
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                        )
+                    } else {
+                        Canvas(Modifier.matchParentSize()) {
+                            val w = size.width
+                            val h = size.height
+                            val back = Path().apply {
+                                moveTo(0f, h * 0.56f)
+                                cubicTo(w * 0.30f, h * 0.38f, w * 0.64f, h * 0.72f, w, h * 0.48f)
+                                lineTo(w, h)
+                                lineTo(0f, h)
+                                close()
+                            }
+                            drawPath(back, color = waveBack)
+                            val front = Path().apply {
+                                moveTo(0f, h * 0.74f)
+                                cubicTo(w * 0.35f, h * 0.86f, w * 0.70f, h * 0.62f, w, h * 0.72f)
+                                lineTo(w, h)
+                                lineTo(0f, h)
+                                close()
+                            }
+                            drawPath(front, color = waveFront)
+                        }
+                        Box(
+                            Modifier.size(34.dp).background(v.colors.surface.copy(alpha = 0.84f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                if (item.verified) EsvGlyphs.play else EsvGlyphs.link,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = v.colors.accent,
+                            )
+                        }
+                    }
+                    Box(
+                        Modifier.align(Alignment.TopStart)
+                            .padding(6.dp)
+                            .background(v.colors.surface.copy(alpha = 0.92f), RoundedCornerShape(v.sheetCorner))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        EsvText(
+                            stringResource(
+                                if (item.verified) R.string.discovery_site_mode_badge_verified
+                                else R.string.discovery_site_mode_badge_sniff_required,
+                            ),
+                            style = v.captionTextStyle,
+                            color = if (item.verified) v.colors.text else v.colors.muted,
+                            maxLines = 1,
+                        )
+                    }
+                    DiscoveryDurationBadge(Modifier.align(Alignment.BottomEnd)) {
+                        EsvText(
+                            item.durationMs?.let { DiscoveryPresentationPolicy.durationText(it, presentationCopy) }
+                                ?: stringResource(R.string.flow_duration_unknown),
+                            style = v.captionTextStyle,
+                            color = esvDurationPillFg(),
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = v.spacingSmall, vertical = v.spacingSmall),
+                    verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+                ) {
+                    EsvText(item.host, style = v.captionTextStyle, color = v.colors.muted, maxLines = 1)
+                    EsvText(
+                        item.title ?: stringResource(R.string.flow_title_unknown),
+                        style = esvCompactBodyStyle().copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 2,
+                    )
+                    item.description?.takeIf { it.isNotBlank() }?.let { desc ->
+                        EsvText(desc.take(180), style = v.captionTextStyle, color = v.colors.muted, maxLines = 2)
+                    }
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+                        verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+                    ) {
+                        DiscoveryOptionsBadge(
+                            text = if (item.fromFriendLink) {
+                                stringResource(R.string.discovery_site_mode_badge_friend_link, item.originHost)
+                            } else {
+                                stringResource(R.string.discovery_site_mode_badge_direct_site)
+                            },
+                            highlighted = item.fromFriendLink,
+                        )
+                        if (item.keywordMatched) {
+                            DiscoveryOptionsBadge(
+                                text = stringResource(R.string.discovery_site_mode_badge_keyword_hit),
+                                highlighted = true,
+                            )
+                        }
+                    }
+                    EsvText(
+                        stringResource(R.string.discovery_site_mode_card_open_hint),
+                        style = v.captionTextStyle,
+                        color = v.colors.muted,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val MODE2_ERROR_STATUSES = setOf(
+    Mode2StatusKind.INVALID_URL,
+    Mode2StatusKind.INVALID_KEYWORD,
+    Mode2StatusKind.SITE_BLACKLISTED,
+    Mode2StatusKind.ROBOTS_DENIED,
+    Mode2StatusKind.CHALLENGE_BLOCKED,
+    Mode2StatusKind.FAILED,
+)
+
+@Composable
+private fun mode2StatusMessage(state: Mode2SiteState): String? = when (state.statusMessageKey) {
+    null, Mode2StatusKind.IDLE -> null
+    Mode2StatusKind.CRAWLING_SITE -> stringResource(R.string.discovery_site_mode_status_scanning)
+    Mode2StatusKind.SEARCHING_SITE -> stringResource(R.string.discovery_site_mode_status_keyword_searching, state.activeKeyword)
+    Mode2StatusKind.COMPLETED -> stringResource(R.string.discovery_site_mode_status_done, state.items.size)
+    Mode2StatusKind.NO_MATCHES -> stringResource(R.string.discovery_site_mode_status_no_matches, state.activeKeyword)
+    Mode2StatusKind.NO_HIDDEN_SITES -> stringResource(R.string.discovery_site_mode_status_no_sites)
+    Mode2StatusKind.INVALID_URL -> stringResource(R.string.discovery_site_mode_status_invalid_url)
+    Mode2StatusKind.INVALID_KEYWORD -> stringResource(R.string.discovery_site_mode_status_invalid_keyword)
+    Mode2StatusKind.SITE_BLACKLISTED -> stringResource(
+        R.string.discovery_site_mode_status_blacklisted,
+        state.errorHost ?: state.activeSiteHost.orEmpty(),
+    )
+    Mode2StatusKind.ROBOTS_DENIED -> stringResource(
+        R.string.discovery_site_mode_status_robots_denied,
+        state.errorHost ?: state.activeSiteHost.orEmpty(),
+    )
+    Mode2StatusKind.CHALLENGE_BLOCKED -> stringResource(
+        R.string.discovery_site_mode_status_challenge,
+        state.errorHost ?: state.activeSiteHost.orEmpty(),
+    )
+    Mode2StatusKind.STOPPED -> stringResource(R.string.discovery_site_mode_status_stopped)
+    Mode2StatusKind.FAILED -> stringResource(
+        R.string.discovery_site_mode_status_network_error,
+        state.errorHost ?: state.activeSiteHost.orEmpty(),
+    )
+}

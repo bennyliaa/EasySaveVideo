@@ -3,6 +3,7 @@ package com.easysavevideo.app.ui.shell
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.EnterTransition
@@ -79,36 +80,44 @@ fun EsvAppShell(controller: NavHostController, initial: EsvDestination,
         }, bottomBar = {
             if (chromeVisible && !layout.rail) Column(Modifier.fillMaxWidth()) {
                 HorizontalDivider(thickness = 1.dp, color = visuals.colors.border.copy(alpha = 0.18f))
-                NavigationBar(
-                    modifier = Modifier.heightIn(max = layout.bottomMaxHeightDp.dp).verticalScroll(bottomScroll),
-                    containerColor = visuals.colors.surface,
-                    tonalElevation = 0.dp) {
-                    val barColors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = visuals.colors.onAccent,
-                        selectedTextColor = visuals.colors.accent,
-                        indicatorColor = visuals.colors.surface.copy(alpha = 0f),
-                        unselectedIconColor = visuals.colors.muted,
-                        unselectedTextColor = visuals.colors.muted,
-                    )
-                    EsvDestination.roots.forEach { root ->
-                        val label = stringResource(labels.getValue(root))
-                        val active = destination !in listOf(EsvDestination.SETTINGS, EsvDestination.SOURCES) && destination.root == root
-                        NavigationBarItem(selected = destination !in listOf(EsvDestination.SETTINGS, EsvDestination.SOURCES) && destination.root == root,
-                            onClick = { onNavigate(root) }, enabled = navigationEnabled,
-                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                            alwaysShowLabel = true,
-                            colors = barColors,
-                            icon = {
-                                Box(
-                                    Modifier.size(32.dp).then(
-                                        if (active) Modifier.background(visuals.colors.accent, CircleShape) else Modifier
-                                    ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(icons.getValue(root), contentDescription = null, modifier = Modifier.size(20.dp))
-                                }
-                            },
-                            label = { EsvNavigationLabel(label) })
+                Surface(
+                    color = visuals.colors.surface,
+                    tonalElevation = 0.dp,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .windowInsetsPadding(NavigationBarDefaults.windowInsets)
+                            .heightIn(max = layout.bottomMaxHeightDp.dp).verticalScroll(bottomScroll)
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        EsvDestination.roots.forEach { root ->
+                            val label = stringResource(labels.getValue(root))
+                            val active = destination !in listOf(EsvDestination.SETTINGS, EsvDestination.SOURCES) && destination.root == root
+                            CompactBottomBarItem(
+                                selected = destination !in listOf(EsvDestination.SETTINGS, EsvDestination.SOURCES) && destination.root == root,
+                                onClick = { onNavigate(root) }, enabled = navigationEnabled,
+                                modifier = Modifier.weight(1f).sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                                alwaysShowLabel = true,
+                                selectedIconColor = visuals.colors.onAccent,
+                                selectedTextColor = visuals.colors.accent,
+                                unselectedIconColor = visuals.colors.muted,
+                                unselectedTextColor = visuals.colors.muted,
+                                icon = {
+                                    Box(
+                                        Modifier.size(24.dp).then(
+                                            if (active) Modifier.background(visuals.colors.accent, CircleShape) else Modifier
+                                        ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(icons.getValue(root), contentDescription = null, modifier = Modifier.size(16.dp))
+                                    }
+                                },
+                                label = { EsvNavigationLabel(label) },
+                            )
+                        }
                     }
                 }
             }
@@ -177,6 +186,43 @@ internal val PAGE_HOSTED_SETTINGS = setOf(
     EsvDestination.SOURCES,
 )
 
+@Composable
+private fun CompactBottomBarItem(
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    alwaysShowLabel: Boolean = true,
+    selectedIconColor: androidx.compose.ui.graphics.Color,
+    selectedTextColor: androidx.compose.ui.graphics.Color,
+    unselectedIconColor: androidx.compose.ui.graphics.Color,
+    unselectedTextColor: androidx.compose.ui.graphics.Color,
+    icon: @Composable () -> Unit,
+    label: @Composable () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .selectable(
+                selected = selected,
+                onClick = onClick,
+                enabled = enabled,
+                role = androidx.compose.ui.semantics.Role.Tab,
+            )
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
+    ) {
+        CompositionLocalProvider(LocalContentColor provides if (selected) selectedIconColor else unselectedIconColor) {
+            icon()
+        }
+        if (alwaysShowLabel || selected) {
+            CompositionLocalProvider(LocalContentColor provides if (selected) selectedTextColor else unselectedTextColor) {
+                label()
+            }
+        }
+    }
+}
+
 /**
  * V7 B3: at 2x font a four-item bar split "Discover" mid-word. Labels still wrap and are never truncated; above 1.5x
  * their effective scale is capped at 1.5x (still enlarged) so whole words fit; TalkBack reads the full label.
@@ -184,7 +230,7 @@ internal val PAGE_HOSTED_SETTINGS = setOf(
 @Composable
 internal fun EsvNavigationLabel(label: String) {
     val fontScale = LocalDensity.current.fontScale
-    val style = androidx.compose.material3.MaterialTheme.typography.labelMedium
+    val style = androidx.compose.material3.MaterialTheme.typography.labelSmall
     val capped = if (fontScale > NAVIGATION_LABEL_MAX_SCALE && style.fontSize.isSp)
         style.copy(fontSize = style.fontSize * (NAVIGATION_LABEL_MAX_SCALE / fontScale),
             lineHeight = if (style.lineHeight.isSp) style.lineHeight * (NAVIGATION_LABEL_MAX_SCALE / fontScale) else style.lineHeight) else style

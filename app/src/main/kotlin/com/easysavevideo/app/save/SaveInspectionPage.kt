@@ -6,6 +6,7 @@ import com.easysavevideo.core.model.BrowserContextRef
 internal class SaveInspectionPage(
     val context: BrowserContextRef, val epoch: Long, val ready: Boolean,
     val pageUrl: String?, val viewUrl: String?, val viewIdentity: Any?, val revision: Long, val documentRevision: Long = 0,
+    val title: String? = null,
 ) {
     fun isUsable() = ready && viewIdentity != null && pageUrl != null && pageUrl == viewUrl
     fun matches(current: SaveInspectionPage?, foreground: Boolean): Boolean = foreground && isUsable() &&

@@ -13,7 +13,7 @@ internal class AndroidExportJournal(
     private val closed: () -> Boolean,
     private val requireSourceAdmission: (com.easysavevideo.library.MediaReadRef) -> Unit = {},
 ) : ExportJournal {
-    data class Target(val operationId: String, val kind: ExportKind, val grantId: String, val nonce: String, val uri: String?, val flags: Int) {
+    data class Target(val operationId: String, val kind: ExportKind, val grantId: String, val nonce: String, val uri: String?, val flags: Int, val fileName: String? = null) {
         override fun toString() = "ExportTarget(kind=$kind, [redacted])"
     }
     override fun create(request: ExportRequest): ExportRecord = guard { transaction { db ->
@@ -87,10 +87,31 @@ internal class AndroidExportJournal(
     } }
     fun target(operationId: String): Target? = guard {
         LibraryIds.requireValid(operationId)
-        database().rawQuery("""SELECT kind,grant_id,nonce,uri,grant_flags FROM library_export_target WHERE operation_id=?
-            AND length(kind)<=16 AND length(grant_id) BETWEEN 1 AND 128 AND length(nonce)=36 AND (uri IS NULL OR length(CAST(uri AS BLOB))<=8192)""", arrayOf(operationId)).use {
-            if (!it.moveToFirst()) null else Target(operationId, ExportKind.valueOf(it.getString(0)), it.getString(1), it.getString(2), if (it.isNull(3)) null else it.getString(3), it.getInt(4))
+        database().rawQuery("""SELECT kind,grant_id,nonce,uri,grant_flags,file_name FROM library_export_target WHERE operation_id=?
+            AND length(kind)<=16 AND length(grant_id) BETWEEN 1 AND 128 AND length(nonce)=36 AND (uri IS NULL OR length(CAST(uri AS BLOB))<=8192)
+            AND (file_name IS NULL OR length(CAST(file_name AS BLOB)) BETWEEN 1 AND 512)""", arrayOf(operationId)).use {
+            if (!it.moveToFirst()) null else Target(
+                operationId,
+                ExportKind.valueOf(it.getString(0)),
+                it.getString(1),
+                it.getString(2),
+                if (it.isNull(3)) null else it.getString(3),
+                it.getInt(4),
+                if (it.isNull(5)) null else it.getString(5),
+            )
         }
+    }
+    fun setFileName(operationId: String, fileName: String) = guard {
+        LibraryIds.requireValid(operationId)
+        require(fileName.toByteArray(Charsets.UTF_8).size in 1..512)
+        val target = target(operationId) ?: throw ExportFailure(ExportError.INVALID_STATE)
+        if (target.uri != null || target.fileName != null) return@guard
+        database().update(
+            "library_export_target",
+            ContentValues().apply { put("file_name", fileName) },
+            "operation_id=? AND uri IS NULL AND file_name IS NULL",
+            arrayOf(operationId),
+        )
     }
     /** Atomic adoption of the exact document created by this operation's outstanding picker. */
     fun bindSafOutput(request: ExportRequest, uri: String, flags: Int): Target = guard { transaction {

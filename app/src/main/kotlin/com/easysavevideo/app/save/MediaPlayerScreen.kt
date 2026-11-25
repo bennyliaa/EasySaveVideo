@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.SurfaceTexture
 import android.media.AudioManager
+import android.os.Build
 import android.view.Surface
 import android.view.TextureView
 import android.view.WindowInsets
@@ -72,6 +73,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -105,6 +107,9 @@ import com.easysavevideo.app.theme.esvChipStyle
 import com.easysavevideo.app.theme.esvCompactBodyStyle
 import com.easysavevideo.app.theme.esvSubheadingStyle
 import com.easysavevideo.app.ui.EsvGlyphs
+import com.easysavevideo.app.ui.FullscreenVerticalZone
+import com.easysavevideo.app.ui.VideoZoomTransform
+import com.easysavevideo.app.ui.VideoZoomTransformState
 import com.easysavevideo.app.ui.shell.EsvWindowLocale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -113,6 +118,7 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 private const val HUD_AUTO_HIDE_MS = 3_500L
@@ -192,7 +198,7 @@ private fun rememberCinemaPalette(v: EsvComposeVisuals): CinemaPlayerPalette {
     }
 }
 
-private enum class TransientFeedbackKind { REWIND, FORWARD, SPEED_BOOST, BRIGHTNESS, VOLUME, ASPECT, MUTED, UNMUTED, LOCKED }
+private enum class TransientFeedbackKind { REWIND, FORWARD, SPEED_BOOST, BRIGHTNESS, VOLUME, ASPECT, MUTED, UNMUTED, LOCKED, ZOOM }
 
 private data class TransientFeedbackState(
     val id: Long,
@@ -268,6 +274,15 @@ internal fun CinemaVideoPlayerScreen(
             } else {
                 window.insetsController?.show(WindowInsets.Type.systemBars())
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode = if (landscapeFullscreen) {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    } else {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                    }
+                }
+            }
             if (activePlayingForKeepScreenOn) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             } else {
@@ -289,8 +304,11 @@ internal fun CinemaVideoPlayerScreen(
                 val lp = window.attributes
                 if (lp.screenBrightness >= 0f) {
                     lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                    window.attributes = lp
                 }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                }
+                window.attributes = lp
             }
         }
     }
@@ -414,6 +432,11 @@ private fun CinemaPlaybackStage(
     var selectedSpeed by remember(identity) { mutableFloatStateOf(1.0f) }
     var speedBoostActive by remember(identity) { mutableStateOf(false) }
     var showRemainingTime by remember { mutableStateOf(false) }
+    var zoomState by remember(identity) { mutableStateOf(VideoZoomTransformState()) }
+
+    LaunchedEffect(landscapeFullscreen, aspectMode) {
+        zoomState = VideoZoomTransformState()
+    }
 
     var hudVisible by remember(identity) { mutableStateOf(true) }
     var scrubOverrideMillis by remember(identity) { mutableStateOf<Long?>(null) }
@@ -582,7 +605,14 @@ private fun CinemaPlaybackStage(
                         }
                     }
                 },
-                modifier = Modifier.size(frameW, frameH),
+                modifier = Modifier
+                    .size(frameW, frameH)
+                    .graphicsLayer {
+                        scaleX = zoomState.scale
+                        scaleY = zoomState.scale
+                        translationX = zoomState.translationX
+                        translationY = zoomState.translationY
+                    },
             )
         }
 
@@ -591,6 +621,9 @@ private fun CinemaPlaybackStage(
             identity = identity,
             locked = screenLocked,
             canControl = interactiveReady,
+            zoomState = zoomState,
+            stageWidthPx = containerWPx,
+            stageHeightPx = containerHPx,
             isPlaying = { playback == PreviewPlayback.PLAYING },
             getDurationMillis = { safeDuration },
             getCurrentMillis = { positionMillis },
@@ -613,6 +646,13 @@ private fun CinemaPlaybackStage(
                 dragSeekMillis = null
                 positionMillis = target
                 session.seekTo(target, exact = true)
+            },
+            onZoomChange = { next, showBadge ->
+                stopSpeedBoost()
+                zoomState = next
+                if (showBadge) {
+                    pushFeedback(TransientFeedbackKind.ZOOM, next.scale)
+                }
             },
             onBrightnessChanged = { fraction -> pushFeedback(TransientFeedbackKind.BRIGHTNESS, fraction) },
             onVolumeChanged = { fraction -> pushFeedback(TransientFeedbackKind.VOLUME, fraction) },
@@ -786,6 +826,23 @@ private fun CinemaPlaybackStage(
                         ),
                     verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
                 ) {
+                    if (zoomState.isZoomed) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            StripPillButton(
+                                text = stringResource(R.string.player_zoom_reset) + " (${zoomState.formattedMultiplier()})",
+                                active = true,
+                                enabled = true,
+                                palette = palette,
+                                onClick = {
+                                    zoomState = VideoZoomTransformState()
+                                    pushFeedback(TransientFeedbackKind.ZOOM, 1f)
+                                },
+                            )
+                        }
+                    }
                     if (releaseUnconfirmed) {
                         Row(
                             Modifier
@@ -900,6 +957,9 @@ private fun StageGestureLayer(
     identity: Any,
     locked: Boolean,
     canControl: Boolean,
+    zoomState: VideoZoomTransformState,
+    stageWidthPx: Float,
+    stageHeightPx: Float,
     isPlaying: () -> Boolean,
     getDurationMillis: () -> Long,
     getCurrentMillis: () -> Long,
@@ -911,6 +971,7 @@ private fun StageGestureLayer(
     onStopBoost: () -> Unit,
     onHorizontalDragPreview: (Long) -> Unit,
     onHorizontalDragCommit: (Long) -> Unit,
+    onZoomChange: (VideoZoomTransformState, showBadge: Boolean) -> Unit,
     onBrightnessChanged: (Float) -> Unit,
     onVolumeChanged: (Float) -> Unit,
 ) {
@@ -918,6 +979,9 @@ private fun StageGestureLayer(
     val viewConfig = LocalViewConfiguration.current
     val currentLocked by rememberUpdatedState(locked)
     val currentCanControl by rememberUpdatedState(canControl)
+    val currentZoomState by rememberUpdatedState(zoomState)
+    val currentStageW by rememberUpdatedState(stageWidthPx)
+    val currentStageH by rememberUpdatedState(stageHeightPx)
     val currentIsPlaying by rememberUpdatedState(isPlaying)
     val currentDuration by rememberUpdatedState(getDurationMillis)
     val currentPosition by rememberUpdatedState(getCurrentMillis)
@@ -967,21 +1031,60 @@ private fun StageGestureLayer(
                     val durationMs = currentDuration()
                     var startBrightness = currentWindowBrightness(activity)
                     var startVolume = currentStreamVolumeFraction(audioManager)
-                    val isRightHalf = down.position.x >= size.width * 0.5f
+                    var verticalZone = VideoZoomTransform.verticalGestureZone(
+                        down.position.x,
+                        size.width.toFloat(),
+                        currentZoomState.isZoomed,
+                    )
+                    var prevPinchDist = 0f
+                    var prevCentroid = Offset.Zero
 
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Main)
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) {
                             if (mode == GestureDragAxis.HORIZONTAL) {
                                 onHorizontalDragCommit(seekLatestMs)
                             }
                             break
                         }
-                        if (event.changes.count { it.pressed } > 1) {
-                            if (mode == GestureDragAxis.HORIZONTAL) onHorizontalDragCommit(seekLatestMs)
-                            break
+
+                        if (pressed.size >= 2) {
+                            if (mode == GestureDragAxis.HORIZONTAL) {
+                                onHorizontalDragCommit(seekLatestMs)
+                            }
+                            val p0 = pressed[0].position
+                            val p1 = pressed[1].position
+                            val centroid = Offset((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f)
+                            val dist = hypot((p1.x - p0.x).toDouble(), (p1.y - p0.y).toDouble()).toFloat()
+                            if (mode != GestureDragAxis.PINCH) {
+                                mode = GestureDragAxis.PINCH
+                                prevPinchDist = dist
+                                prevCentroid = centroid
+                            } else {
+                                val factor = if (prevPinchDist > 12f && dist > 12f) dist / prevPinchDist else 1f
+                                val nextZoom = VideoZoomTransform.applyPinchAndPan(
+                                    current = currentZoomState,
+                                    zoomFactor = factor,
+                                    panX = centroid.x - prevCentroid.x,
+                                    panY = centroid.y - prevCentroid.y,
+                                    viewportWidth = currentStageW.coerceAtLeast(size.width.toFloat()),
+                                    viewportHeight = currentStageH.coerceAtLeast(size.height.toFloat()),
+                                )
+                                prevPinchDist = dist
+                                prevCentroid = centroid
+                                onZoomChange(nextZoom, true)
+                            }
+                            pressed.forEach { it.consume() }
+                            continue
                         }
+
+                        if (mode == GestureDragAxis.PINCH) {
+                            // Wait until the remaining finger lifts after a two-finger pinch.
+                            continue
+                        }
+
+                        val change = pressed.firstOrNull { it.id == down.id } ?: break
                         val delta = change.positionChange()
                         if (delta == Offset.Zero) continue
                         totalDx += delta.x
@@ -989,10 +1092,19 @@ private fun StageGestureLayer(
 
                         if (mode == GestureDragAxis.UNDECIDED) {
                             if (abs(totalDx) > touchSlop || abs(totalDy) > touchSlop) {
-                                mode = if (abs(totalDx) > abs(totalDy) * 1.15f) {
-                                    if (durationMs > 0L) GestureDragAxis.HORIZONTAL else GestureDragAxis.IGNORED
-                                } else {
-                                    GestureDragAxis.VERTICAL
+                                val zoomed = currentZoomState.isZoomed
+                                verticalZone = VideoZoomTransform.verticalGestureZone(
+                                    down.position.x,
+                                    size.width.toFloat(),
+                                    zoomed,
+                                )
+                                mode = when {
+                                    zoomed && verticalZone != FullscreenVerticalZone.NONE &&
+                                        VideoZoomTransform.isVerticalSwipe(totalDx, totalDy, touchSlop) -> GestureDragAxis.VERTICAL
+                                    zoomed -> GestureDragAxis.PAN
+                                    abs(totalDx) > abs(totalDy) * 1.15f ->
+                                        if (durationMs > 0L) GestureDragAxis.HORIZONTAL else GestureDragAxis.IGNORED
+                                    else -> GestureDragAxis.VERTICAL
                                 }
                                 seekStartMs = currentPosition()
                                 startBrightness = currentWindowBrightness(activity)
@@ -1013,21 +1125,33 @@ private fun StageGestureLayer(
                             }
                             GestureDragAxis.VERTICAL -> {
                                 change.consume()
+                                val isRight = verticalZone == FullscreenVerticalZone.RIGHT_VOLUME
                                 val level = PreviewSeekPolicy.computeVerticalGestureLevel(
-                                    if (isRightHalf) startVolume else startBrightness,
+                                    if (isRight) startVolume else startBrightness,
                                     totalDy,
                                     size.height.toFloat().coerceAtLeast(1f),
                                 )
-                                if (isRightHalf) {
+                                if (isRight) {
                                     applyStreamVolumeFraction(audioManager, level)
                                     onVolumeChanged(level)
-                                } else {
+                                } else if (verticalZone == FullscreenVerticalZone.LEFT_BRIGHTNESS) {
                                     applyWindowBrightness(activity, level)
                                     onBrightnessChanged(level)
                                 }
                             }
-                            GestureDragAxis.IGNORED -> Unit
-                            GestureDragAxis.UNDECIDED -> Unit
+                            GestureDragAxis.PAN -> {
+                                change.consume()
+                                val nextZoom = VideoZoomTransform.applyPinchAndPan(
+                                    current = currentZoomState,
+                                    zoomFactor = 1f,
+                                    panX = delta.x,
+                                    panY = delta.y,
+                                    viewportWidth = currentStageW.coerceAtLeast(size.width.toFloat()),
+                                    viewportHeight = currentStageH.coerceAtLeast(size.height.toFloat()),
+                                )
+                                onZoomChange(nextZoom, false)
+                            }
+                            GestureDragAxis.PINCH, GestureDragAxis.IGNORED, GestureDragAxis.UNDECIDED -> Unit
                         }
                     }
                 }
@@ -1035,7 +1159,7 @@ private fun StageGestureLayer(
     )
 }
 
-private enum class GestureDragAxis { UNDECIDED, HORIZONTAL, VERTICAL, IGNORED }
+private enum class GestureDragAxis { UNDECIDED, HORIZONTAL, VERTICAL, PAN, PINCH, IGNORED }
 
 @Composable
 private fun CinemaTopBar(
@@ -1682,6 +1806,10 @@ private fun CinemaTransientFeedbackOverlay(
         }
         TransientFeedbackKind.LOCKED -> {
             CinemaFeedbackBadge(EsvGlyphs.lock, stringResource(R.string.player_locked_hint), palette, modifier)
+        }
+        TransientFeedbackKind.ZOOM -> {
+            val scaleText = VideoZoomTransformState(scale = feedback.value).formattedMultiplier()
+            CinemaFeedbackBadge(EsvGlyphs.aspectFit, stringResource(R.string.player_zoom_badge, scaleText), palette, modifier)
         }
     }
 }

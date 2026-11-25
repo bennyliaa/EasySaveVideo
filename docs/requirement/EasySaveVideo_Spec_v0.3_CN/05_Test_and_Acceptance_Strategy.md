@@ -34,14 +34,14 @@ Specification测试向量
 |---|---|---|
 | Android API | API30、API35；发布时受支持最新稳定API另增 | 保住最低版本与新行为兼容 |
 | 设备 | Pixel 7/API35基线，API30环境，至少另一厂商真机 | 编码器/权限/后台差异 |
-| WebView | 记录精确版本，至少两组实际支持版本 | renderer/媒体行为差异 |
+| GeckoView | 记录精确 GeckoView 版本与内置 `esv-gecko-bridge` 状态，兼测低版本系统机型的现代网页与验证兼容性 | 内容进程/媒体/WebExtension 行为 |
 | 屏幕 | 竖屏、横屏、小屏、大屏/平板布局 | 网格、选区、Insets、旋转 |
 | 网络 | Wi-Fi、移动网络、断网、慢网、重连、限流 | 有界重试与续传 |
 | 存储 | 充足、接近满、写入中满、外部目录权限撤销 | 文件提交与恢复 |
 | 权益 | 免费、Save Pro、Tools、Provider Plus、总包、过期、未知 | 统一Gate与免费Vault |
 | 构建 | Debug/Internal/Release、零Provider构建 | 不带测试解锁、不漏日志 |
 
-每次报告记录：app commit、Specification版本、SDK/工具链、设备/API、WebView、依赖版本、网络配置、样本ID和时间。涉及用户数据的截图/文件不得自动上传；验收使用合成非敏感样本。
+每次报告记录：app commit、Specification版本、SDK/工具链、设备/API、GeckoView 版本、依赖版本、网络配置、样本ID和时间。涉及用户数据的截图/文件不得自动上传；验收使用合成非敏感样本。
 
 ## 3. 测试媒体与 Provider 样本目录
 
@@ -191,7 +191,7 @@ Specification测试向量
 | FI-03 | Provider错误JSON/缺字段/超大体 | 拒绝该响应，来源局部失败 | 无内存膨胀、无原正文日志 |
 | FI-04 | Provider重复cursor/全重复页 | 请求预算耗尽后cooldown | 无无限循环；当前卡片不重复 |
 | FI-05 | Provider429/限流 | 遵守有界Retry-After，不请求风暴 | 其他源仍可用 |
-| FI-06 | WebView renderer crash | 重建受影响标签/renderer组 | 已独立保存任务不被误取消 |
+| FI-06 | GeckoView content process crash / kill | 重建受影响普通标签或安全退出无痕会话 | 已独立保存任务不被误取消 |
 | FI-07 | 下载/编码写入时磁盘满 | 安全失败/等待释放空间，不盲目降级 | 旧文件有效；临时项可辨认 |
 | FI-08 | 目录URI/媒体权限变化 | 重新授权提示、保留内部产物 | 不写未授权路径、不删除原件 |
 | FI-09 | 数据库损坏/迁移中断 | 隔离问题库，恢复或安全模式 | 不重建空库覆盖Vault和长期历史 |
@@ -316,7 +316,7 @@ Specification测试向量
 Test ID / PR-ID / TR-ID：
 Specification / App commit：
 Build type / 依赖版本：
-设备 / Android API / WebView：
+设备 / Android API / GeckoView：
 样本ID / 网络 / 存储 / 权益：
 前置条件：
 操作与故障注入位置：

@@ -27,6 +27,8 @@
     <string name="lib5_page">Page %1$d · up to %2$d videos per page</string>
     <string name="lib5_pending_delete">%1$d confirmed deletions are still waiting for cleanup; not finished yet.</string>
     <string name="lib5_media_meta">MP4 · %1$s · %2$s</string>
+    <string name="lib5_incomplete_download">Incomplete download</string>
+    <string name="lib5_incomplete_download_detail">Download failed midway; the downloaded portion has been kept and can be played.</string>
     <string name="lib5_thumbnails_load">Load thumbnails</string>
     <string name="lib5_thumbnails_stop">Stop thumbnails</string>
     <string name="lib5_selected">%1$d selected</string>

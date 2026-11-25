@@ -46,10 +46,12 @@ class PrivacySettingsContractTest {
     @Test fun nativeCacheEntryReusesExactOperationWithoutClearingOtherData() {
         val s=read("src/main/kotlin/com/easysavevideo/app/browser/SystemBrowserHost.kt")
         val cache=s.substringAfter("internal fun clearCacheWithResult()").substringBefore("fun persistCurrentSession")
-        assertTrue(cache.contains("requireMain()"));assertTrue(cache.contains("requestBrowserCacheClear {"))
-        assertTrue(cache.contains("existing.clearCache(true)"));assertTrue(cache.contains("temporary.clearCache(true)"))
-        assertTrue(cache.contains("finally { releaseView(temporary) }"))
-        for(bad in listOf("removeAllCookies", "clearHistory", "deleteAllData", "loadUrl", "evaluateJavascript", "SharedPreferences")) assertFalse(cache.contains(bad))
+        assertTrue(cache.contains("requireMain()"));assertTrue(cache.contains("requestBrowserCacheClear { geckoOwner.clearCaches() }"))
+        val runtime=read("src/main/kotlin/com/easysavevideo/app/browser/gecko/GeckoRuntimeOwner.kt")
+        val clear=runtime.substringAfter("fun clearCaches()").substringBefore("fun clearPrivateContextData")
+        assertTrue(clear.contains("StorageController.ClearFlags.ALL_CACHES"))
+        for(bad in listOf("COOKIES", "SITE_DATA", "HISTORY", "removeAllCookies", "clearHistory", "deleteAllData", "loadUri", "SharedPreferences")) assertFalse(clear.contains(bad))
+        for(bad in listOf("removeAllCookies", "clearHistory", "deleteAllData", "loadUri", "SharedPreferences")) assertFalse(cache.contains(bad))
         assertTrue(s.contains("fun clearCache() { clearCacheWithResult() }"))
     }
     @Test fun detailsExposeNoHistoryPayloadAndNoUnconfirmedCleanup() {

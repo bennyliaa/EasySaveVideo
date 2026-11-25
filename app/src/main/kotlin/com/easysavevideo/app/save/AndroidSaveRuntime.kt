@@ -15,7 +15,6 @@ import com.easysavevideo.recording.*
 import java.io.FileInputStream
 import android.os.Handler
 import android.os.Looper
-import android.webkit.CookieManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +63,8 @@ class AndroidSaveRuntime private constructor(context: Context) {
     private val detector = PageSaveDetector()
     private val networkPolicy = SaveWifiNetworkPolicy(AndroidSaveNetworkBackend(application))
     private val controls = executor("esv-save-control", 16)
+    private val probeExecutor = executor("esv-cue-probe", 4)
+    private val mediaCueVerifier = MediaCueVerifier()
     private val worker = ThreadPoolExecutor(2, 2, 0, TimeUnit.MILLISECONDS,
         ArrayBlockingQueue<Runnable>(1), { job -> Thread(job, "esv-save-transfer").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
     private val clock = EpochClock(System::currentTimeMillis)
@@ -203,6 +204,8 @@ class AndroidSaveRuntime private constructor(context: Context) {
     private var streamDiscoveryOrigin: DiscoverySaveOriginHandle? = null
     private val authenticationOrigins = AuthenticationTaskOrigins()
     private var streamAuthenticationOrigin: AuthenticationOriginCapture? = null
+    private var streamCandidateTitle: String? = null
+    private val pendingHideTaskIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     var discoverySaveOutcomes by mutableStateOf<Map<String, DiscoveryOriginSaveOutcome>>(emptyMap()); private set
     // Empty unless a future explicit test controller arms an exact destination admission.
     private val evaluationSaveLinks = SaveEvaluationTaskLinks()
@@ -248,6 +251,8 @@ class AndroidSaveRuntime private constructor(context: Context) {
     private var preparationExecution: SaveExecutionAdmission.Claim? = null
     private var preparationWorker: SaveExecutionAdmission.Claim? = null
     private var preparationGeneration = 0L
+    private var inspectionGeneration = 0L
+    @Volatile private var activeProbeCancellation: CancellationSource? = null
     var hlsPreparation by activityStateOf<HlsPreparation?>(null); private set
     var preparingStream by activityStateOf(false); private set
     private val activityTracker = MediaTaskActivityTracker()
@@ -313,6 +318,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
     var records by mutableStateOf<List<SaveRecord>>(emptyList()); private set
     var activeTaskCount by mutableStateOf(0); private set
     var mediaDispositions by mutableStateOf<Map<String, MediaLifecycle>>(emptyMap()); private set
+    var taskDisplayNames by mutableStateOf<Map<String, String>>(emptyMap()); private set
     internal var notice by mutableStateOf<SaveRuntimeNotice?>(null); private set
     var draining by activityStateOf(false); private set
     var networkDraining by activityStateOf(false); private set
@@ -353,6 +359,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
         command(mediaWork = true, onRejected = initializationActivity::preparationFailed) {
             try {
                 storage = AndroidSaveStorage(application) { stage -> failureDiagnostics.stage = SaveRuntimeFailureDiagnostics.Stage.valueOf(stage.name) }
+                storage.partialFailedSalvager = PartialFailedVideoSalvager::salvagePlayableMp4
                 val staging = object : NetworkStagingAccess {
                     override fun length(artifact: StagingArtifact) = storage.stagingLength(artifact)
                     override fun availableBytes(artifact: StagingArtifact) = storage.availableBytes(artifact)
@@ -447,8 +454,9 @@ class AndroidSaveRuntime private constructor(context: Context) {
             authenticationOrigins.clear(); streamAuthenticationOrigin = null
             destinations?.cancelSelection()
             val ownedPreparation = hlsPreparation
-            discoverySaveLinks.discard(streamDiscoveryOrigin); streamDiscoveryOrigin = null
+            discoverySaveLinks.discard(streamDiscoveryOrigin); streamDiscoveryOrigin = null; streamCandidateTitle = null
             detector.cancel(); scanning = false; selection = null
+            inspectionGeneration++; activeProbeCancellation?.cancel(); activeProbeCancellation = null
             preparationGeneration++; preparationCancellation?.cancel()
             // Keep activity owned until idle prepared state has actually been discarded.
             if (::stream.isInitialized) ownedPreparation?.let(stream::discard)
@@ -545,7 +553,15 @@ class AndroidSaveRuntime private constructor(context: Context) {
         requireMain()
         showFailureBrowserReminder = false
         if (!ready || !foreground || !allowed()) { notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.SAVE_UNAVAILABLE); return }
-        if (scanning) return
+        if (scanning) {
+            if (activeProbeCancellation?.isCancelled == true) {
+                activeProbeCancellation = null
+                inspectionGeneration++
+                scanning = false
+            } else {
+                return
+            }
+        }
         streamAlternative?.revoke(); streamAlternative = null; streamAlternativeGeneration = null
         val expectedAlternativeInspection = alternativeNeedsSource
         alternativePrepared = false; alternativeNeedsSource = false; selectionAlternativeExpected = false
@@ -554,8 +570,8 @@ class AndroidSaveRuntime private constructor(context: Context) {
             alternativeFeedback = SaveAlternativeFeedback.UNAVAILABLE; return
         }
         val captured = inspectionPage(browser)
-        val view = browser.selectedView()
-        if (captured == null || !captured.isUsable() || view == null) {
+        val source = if (captured != null && captured.isUsable()) browser.pageSaveInspectionSource(captured) else null
+        if (captured == null || !captured.isUsable() || source == null) {
             notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.OPEN_LOADED_PAGE); return
         }
         val pageUrl = captured.pageUrl ?: return
@@ -563,10 +579,16 @@ class AndroidSaveRuntime private constructor(context: Context) {
         val cues = browser.observedMediaCues(captured.context, captured.epoch, captured.documentRevision)
         fun isCurrent(): Boolean = captured.matches(inspectionPage(browser), foreground)
         scanning = true; selection = null; notice = null
-        detector.inspectFromUserClick(view, captured.context, captured.epoch, pageUrl, ::isCurrent, cues) { result ->
+        val inspectionToken = ++inspectionGeneration
+        activeProbeCancellation?.cancel(); activeProbeCancellation = null
+        fun deliverDetection(delivered: PageSaveDetection) {
             scanning = false
-            when (result) {
+            when (delivered) {
                 is PageSaveDetection.Found -> {
+                    val result = delivered
+                    if (!browser.isPrivateMode && result.selection.pageTitle == null) {
+                        result.selection.pageTitle = SaveTitleSanitizer.sanitizeDisplayTitle(captured.title)
+                    }
                     if (evaluationLease?.current() == true && isCurrent()) result.selection.evaluationLease = evaluationLease
                     when (resolveAlternativeInspection(alternativeSelection, alternativeInspection,
                         result.selection, clock.nowMillis(), result.selection.isCurrent())) {
@@ -583,7 +605,79 @@ class AndroidSaveRuntime private constructor(context: Context) {
                         }
                     }
                 }
-                is PageSaveDetection.Unavailable -> notice = SaveRuntimeNotice.DetectionUnavailable(result.reason)
+                is PageSaveDetection.Unavailable -> notice = SaveRuntimeNotice.DetectionUnavailable(delivered.reason)
+            }
+        }
+        detector.inspectFromUserClick(source, captured.context, captured.epoch, pageUrl, ::isCurrent, cues) { result ->
+            val (suspects, payload) = when (result) {
+                is PageSaveDetection.Found -> result.selection.suspectCues to result.selection.decodedPayload
+                is PageSaveDetection.Unavailable -> result.suspectCues to result.decodedPayload
+            }
+            if (suspects.isEmpty() || payload == null ||
+                inspectionToken != inspectionGeneration || !foreground || !isCurrent()) {
+                deliverDetection(result)
+                return@inspectFromUserClick
+            }
+            val probeCancel = CancellationSource()
+            val probeHandle = browser.registerTransientMediaProbe(
+                captured.context,
+                captured.epoch,
+                captured.documentRevision,
+            ) {
+                probeCancel.cancel()
+                main.post {
+                    if (activeProbeCancellation === probeCancel) {
+                        activeProbeCancellation = null
+                        inspectionGeneration++
+                        scanning = false
+                    }
+                }
+            }
+            if (probeHandle == null) {
+                deliverDetection(result)
+                return@inspectFromUserClick
+            }
+            activeProbeCancellation = probeCancel
+            val verifyCurrent: () -> Boolean = { !probeCancel.isCancelled && probeHandle.isLive() }
+            try {
+                probeExecutor.execute {
+                    var liveAfterProbe = false
+                    val verified = try {
+                        mediaCueVerifier.verify(suspects, pageUrl, verifyCurrent, probeCancel).also {
+                            liveAfterProbe = verifyCurrent()
+                        }
+                    } catch (_: Exception) {
+                        emptyList()
+                    } finally {
+                        probeHandle.complete()
+                    }
+                    main.post {
+                        if (inspectionToken != inspectionGeneration) return@post
+                        if (activeProbeCancellation === probeCancel) activeProbeCancellation = null
+                        if (!foreground || !isCurrent() || probeCancel.isCancelled || !liveAfterProbe || !probeHandle.isLive()) {
+                            scanning = false
+                            return@post
+                        }
+                        val merged = if (verified.isEmpty()) {
+                            result
+                        } else {
+                            PageSaveDetector.mergeVerifiedCues(
+                                decodedPayload = payload,
+                                context = captured.context,
+                                epoch = captured.epoch,
+                                pageUrl = pageUrl,
+                                stillCurrent = ::isCurrent,
+                                observedCues = cues,
+                                verifiedCues = verified,
+                            )
+                        }
+                        deliverDetection(merged)
+                    }
+                }
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                if (activeProbeCancellation === probeCancel) activeProbeCancellation = null
+                probeHandle.complete()
+                deliverDetection(result)
             }
         }
     }
@@ -592,9 +686,10 @@ class AndroidSaveRuntime private constructor(context: Context) {
         clearAlternativeSelection()
         val ownedPreparation = hlsPreparation
         val ownedCancellation = preparationCancellation
-        discoverySaveLinks.discard(streamDiscoveryOrigin); streamDiscoveryOrigin = null
+        discoverySaveLinks.discard(streamDiscoveryOrigin); streamDiscoveryOrigin = null; streamCandidateTitle = null
         authenticationOrigins.discard(streamAuthenticationOrigin); streamAuthenticationOrigin = null
         detector.cancel(); scanning = false; selection = null
+        inspectionGeneration++; activeProbeCancellation?.cancel(); activeProbeCancellation = null
         preparationCancellation = null; preparationGeneration++
         ownedCancellation?.cancel()
         // Old dialog callbacks lose ownership at variant handoff. They cannot cancel an accepted task.
@@ -711,6 +806,9 @@ class AndroidSaveRuntime private constructor(context: Context) {
             privateSource = capturedSource.privateSource?.binding))
         val saveOrigin = if (capturedSource.privateSource == null) try { browser.captureSaveOrigin() } catch (_: Exception) { null } else null
         val authenticationOrigin = if (capturedSource.privateSource == null) captureAuthenticationOrigin(captured, browser, candidate.url.value) else null
+        val taskTitle = if (capturedSource.privateSource == null) {
+            SaveTitleSanitizer.sanitizeDisplayTitle(candidate.title) ?: SaveTitleSanitizer.sanitizeDisplayTitle(captured.pageTitle)
+        } else null
         val evaluationArm = try { armSelectionEvaluation(captured, admission, TaskMethod.DIRECT) } catch (_: Exception) { null }
         command(mediaWork = true, onRejected = {
             evaluationArm?.let(::abandonSaveEvaluation)
@@ -728,6 +826,9 @@ class AndroidSaveRuntime private constructor(context: Context) {
                         // An idempotent existing row is not a fresh execution and cannot inherit this claim.
                         if (!result.existing) {
                             acceptedTaskId = result.record.task.taskId
+                            taskTitle?.let { title ->
+                                try { storage.saveTaskTitle(result.record.task.taskId, title) } catch (_: Exception) { }
+                            }
                             discoverySaveLinks.accepted(result.record.task.taskId, saveOrigin, false)
                             bindAuthenticationOrigin(result.record.task.taskId, authenticationOrigin, false, candidate.url.value)
                             launched = launchExecution(result.record.task.taskId, lease, claim, evaluationBinding)
@@ -772,6 +873,9 @@ class AndroidSaveRuntime private constructor(context: Context) {
         val privateSource = capturedSource.privateSource
         val saveOrigin = if (privateSource == null) try { browser.captureSaveOrigin() } catch (_: Exception) { null } else null
         discoverySaveLinks.discard(streamDiscoveryOrigin); streamDiscoveryOrigin = saveOrigin
+        streamCandidateTitle = if (privateSource == null) {
+            SaveTitleSanitizer.sanitizeDisplayTitle(candidate.title) ?: SaveTitleSanitizer.sanitizeDisplayTitle(captured.pageTitle)
+        } else null
         authenticationOrigins.discard(streamAuthenticationOrigin)
         val authenticationOrigin = if (privateSource == null) captureAuthenticationOrigin(captured, browser, candidate.url.value) else null
         streamAuthenticationOrigin = authenticationOrigin
@@ -809,7 +913,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
                         stream.discard(prepared); discoverySaveLinks.discard(saveOrigin)
                         authenticationOrigins.discard(authenticationOrigin)
                         if (streamAuthenticationOrigin === authenticationOrigin) streamAuthenticationOrigin = null
-                        if (streamDiscoveryOrigin === saveOrigin) streamDiscoveryOrigin = null
+                        if (streamDiscoveryOrigin === saveOrigin) { streamDiscoveryOrigin = null; streamCandidateTitle = null }
                     }
                 }
             } catch (failure: Exception) {
@@ -818,7 +922,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
                 authenticationOrigins.discard(authenticationOrigin)
                 main.post {
                     if (streamAuthenticationOrigin === authenticationOrigin) streamAuthenticationOrigin = null
-                    if (streamDiscoveryOrigin === saveOrigin) streamDiscoveryOrigin = null
+                    if (streamDiscoveryOrigin === saveOrigin) { streamDiscoveryOrigin = null; streamCandidateTitle = null }
                     if (token == preparationGeneration) {
                         if (alternative != null) alternativeFeedback = SaveAlternativeFeedback.UNAVAILABLE
                         notice = saveRuntimeFailureNotice(SaveErrors.classify(failure))
@@ -890,6 +994,10 @@ class AndroidSaveRuntime private constructor(context: Context) {
         alternativeSelection.clear()
         val saveOrigin = streamDiscoveryOrigin
         streamDiscoveryOrigin = null
+        val taskTitle = if (resource.privateSource == null) {
+            streamCandidateTitle ?: SaveTitleSanitizer.sanitizeDisplayTitle(captured.pageTitle)
+        } else null
+        streamCandidateTitle = null
         val authenticationOrigin = streamAuthenticationOrigin
         streamAuthenticationOrigin = null
         // Fixed variant is now an independent task; later tab changes do not change that selection.
@@ -933,6 +1041,9 @@ class AndroidSaveRuntime private constructor(context: Context) {
                         evaluationBinding = try { evaluationSaveLinks.accepted(admission, result.record, result.existing) } catch (_: Exception) { null }
                         if (result.existing) return@command
                         acceptedTaskId = result.record.task.taskId
+                        taskTitle?.let { title ->
+                            try { storage.saveTaskTitle(result.record.task.taskId, title) } catch (_: Exception) { }
+                        }
                         discoverySaveLinks.accepted(result.record.task.taskId, saveOrigin, result.existing)
                         bindAuthenticationOrigin(result.record.task.taskId, authenticationOrigin, result.existing, resource.url.value)
                         launched = launchExecution(result.record.task.taskId, resource.requestContextRef, execution, evaluationBinding)
@@ -996,6 +1107,31 @@ class AndroidSaveRuntime private constructor(context: Context) {
                 if (coordinator.cancel(taskId)?.state?.isTerminal == true) resumeHandoff.cancellationConfirmed(taskId)
                 publishRecords()
             } finally { main.post { finishTaskCommand(attempt) } }
+        }
+    }
+
+    fun deleteTasks(taskIds: Collection<String>) {
+        requireMain()
+        if (!ready) return
+        val ids = taskIds.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
+        if (ids.isEmpty()) return
+        val byId = records.associateBy { it.task.taskId }
+        val terminalIds = ArrayList<String>()
+        val activeIds = ArrayList<String>()
+        for (id in ids) {
+            val isTerminal = byId[id]?.task?.state?.isTerminal == true ||
+                (::coordinator.isInitialized && coordinator.snapshot(id)?.state?.isTerminal == true)
+            if (isTerminal) terminalIds.add(id) else activeIds.add(id)
+        }
+        if (activeIds.isNotEmpty()) {
+            pendingHideTaskIds.addAll(activeIds)
+            activeIds.forEach { cancel(it) }
+        }
+        if (terminalIds.isNotEmpty()) {
+            command {
+                try { storage.hideTasks(terminalIds) } catch (_: Exception) { }
+                publishRecords(scheduleExpiry = false)
+            }
         }
     }
     fun resume(taskId: String, browser: SystemBrowserHost) {
@@ -1176,7 +1312,8 @@ class AndroidSaveRuntime private constructor(context: Context) {
         val entry = if (context.partition is BrowserSavePartition.Private)
             privateSources.register(context, url, claim, stopPreparation) else null
         val lease = entry?.issueLease(claim, context)
-            ?: leases.put(url, cookie = context.cookie, userAgent = context.userAgent, ttlMillis = 60_000)
+            ?: leases.put(url, cookie = context.cookie, userAgent = context.userAgent, ttlMillis = 60_000,
+                referer = context.referer, origin = context.origin)
         return CapturedNetworkSource(lease, entry)
     }
 
@@ -1184,10 +1321,9 @@ class AndroidSaveRuntime private constructor(context: Context) {
     private fun leaseFor(url: SourceUrl, browser: SystemBrowserHost): RequestContextRef {
         if (browser.isPrivateMode) throw SaveFailure(SaveError.SOURCE_RESELECTION_REQUIRED)
         val page = browser.state.selectedTab
-        val view = browser.selectedView()
-        val cookie = if (page?.loadState == BrowserLoadState.READY && view?.url == page.address?.value && sameOrigin(page.address?.value, url.value))
-            try { CookieManager.getInstance().getCookie(url.value) } catch (_: RuntimeException) { null } else null
-        return leases.put(url, cookie = cookie, userAgent = view?.settings?.userAgentString, ttlMillis = 60_000)
+        val cookie = if (page?.loadState == BrowserLoadState.READY && sameOrigin(page.address?.value, url.value))
+            browser.ordinarySameOriginCookie(url.value) else null
+        return leases.put(url, cookie = cookie, userAgent = browser.userAgentString(), ttlMillis = 60_000)
     }
     fun canSave(method: TaskMethod): Boolean {
         val feature = when (method) { TaskMethod.DIRECT -> Feature.DIRECT_SAVE; TaskMethod.STREAM -> Feature.STREAM_SAVE; TaskMethod.RECORD -> Feature.RECORD_SAVE; else -> return false }
@@ -1662,6 +1798,23 @@ class AndroidSaveRuntime private constructor(context: Context) {
                 cleanup = { coordinator.expireWaitingUsers(operation(2_000)) },
             )
         }
+        if (pendingHideTaskIds.isNotEmpty() && ::coordinator.isInitialized) {
+            val snapshotIds = pendingHideTaskIds.toList()
+            val terminal = snapshotIds.filter { id ->
+                coordinator.snapshot(id)?.state?.isTerminal == true
+            }
+            if (terminal.isNotEmpty()) {
+                try { storage.hideTasks(terminal) } catch (_: Exception) { }
+            }
+            for (id in snapshotIds) {
+                val snapState = coordinator.snapshot(id)?.state
+                val stored = try { storage.read(id) } catch (_: Exception) { null }
+                if ((snapState?.isTerminal == true && stored != null) ||
+                    (snapState == null && stored == null && id != currentRecordingId && pendingRecording?.sessionId != id)) {
+                    pendingHideTaskIds.remove(id)
+                }
+            }
+        }
         val (next, count) = readTaskSnapshot()
         resumeHandoff.observeTerminal(next)
         privateSources.retireUnavailable { taskId, binding ->
@@ -1671,7 +1824,8 @@ class AndroidSaveRuntime private constructor(context: Context) {
         }
         authenticationOrigins.retainNonterminal(next.filterNot { it.task.state.isTerminal }.map { it.task.taskId }.toSet())
         val dispositions = readMediaDispositions(next)
-        main.post { records = next; recoveryCancelTaskIds = resumeHandoff.pendingCancellations(); activeTaskCount = count; mediaDispositions = dispositions; draining = resourcesDraining(); networkDraining = AndroidLocalMp4Verifier.requiresRestart || Media3LocalHlsEngine.requiresRestart || (::transport.isInitialized && transport.requiresProcessRecovery()) || (::stream.isInitialized && stream.isDraining) }
+        val displayNames = try { storage.readTaskDisplayNames(next) } catch (_: Exception) { emptyMap() }
+        main.post { records = next; recoveryCancelTaskIds = resumeHandoff.pendingCancellations(); activeTaskCount = count; mediaDispositions = dispositions; taskDisplayNames = displayNames; draining = resourcesDraining(); networkDraining = AndroidLocalMp4Verifier.requiresRestart || Media3LocalHlsEngine.requiresRestart || (::transport.isInitialized && transport.requiresProcessRecovery()) || (::stream.isInitialized && stream.isDraining) }
     }
     private fun resourcesDraining() = (::storage.isInitialized && storage.normalizationReleaseUnconfirmed()) || previewUnconfirmed || VerifiedMediaPreviewResources.requiresRestart || VerifiedMediaPreviewResources.isOccupied ||
         OrdinaryMediaNativeResources.requiresRestart || (OrdinaryMediaNativeResources.isOccupied && directBatchOwner == null) ||

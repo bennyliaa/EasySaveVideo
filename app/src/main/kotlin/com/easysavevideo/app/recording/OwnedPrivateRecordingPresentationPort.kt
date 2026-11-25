@@ -4,7 +4,6 @@ import android.os.Build
 import android.os.Looper
 import android.view.View
 import android.view.ViewTreeObserver
-import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
 import com.easysavevideo.app.browser.SystemBrowserHost
@@ -99,7 +98,7 @@ internal class OwnedPrivateRecordingPresentationPort(
     }
     override fun begin(target: PrivateCaptureTarget, presentationId: Long): Boolean {
         requireMain()
-        if (closed || observerCleanupFailed || current != null || target.viewIdentity !is WebView) return false
+        if (closed || observerCleanupFailed || current != null || target.viewIdentity !is View) return false
         val route = try { routeIdentity() } catch (_: Exception) { return false }
         val value = Presentation(target, presentationId, route)
         current = value
@@ -120,7 +119,7 @@ internal class OwnedPrivateRecordingPresentationPort(
         if (!value.state.request(target, owner, value.id, readback.descriptor)) return false
         // All independent protection effects run before observing the new composition/frame.
         if (!protectIndependently() || !ownerCurrent(value)) { invalidate(value); return false }
-        val view = target.viewIdentity as? WebView ?: run { invalidate(value); return false }
+        val view = target.viewIdentity as? View ?: run { invalidate(value); return false }
         val observed = try {
             guard.observeCaptureFrame(value.identity, view, target.documentIdentity, value.identity, ++layoutGeneration,
                 stillOwned = { ownerCurrent(value) },

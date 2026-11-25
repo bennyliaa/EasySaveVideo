@@ -39,9 +39,9 @@
 
 ## 4. 状态、导航与生命周期
 
-业务状态用不可变UiState、Flow和ViewModel，瞬态显示状态按最小必要层级提升。ViewModel不得持有Activity、View、WebView、系统授权Intent或Projection。真实任务持久化在现有任务层，SavedState只记录ID与轻量显示状态。
+业务状态用不可变UiState、Flow和ViewModel，瞬态显示状态按最小必要层级提升。ViewModel不得持有Activity、View、GeckoView、GeckoSession、系统授权Intent或Projection。真实任务持久化在现有任务层，SavedState只记录ID与轻量显示状态。
 
-将现有页面布尔切换迁移为官方导航目的地及显式弹层状态，先保留适配路径，再移除被替代入口；不可同时保留两套正式返回栈。WebView对象归Browser Host，同一个标签ID在分栏变化时不得重复创建Session。无法跨Activity保留原实例时按宿主已有恢复机制重建并重新关联标签，不承诺同一View永存。
+将现有页面布尔切换迁移为官方导航目的地及显式弹层状态，先保留适配路径，再移除被替代入口；不可同时保留两套正式返回栈。GeckoView / GeckoSession 对象归 Browser Host（`SystemBrowserHost`），同一个标签ID在分栏变化时不得重复创建Session，且同一视图不得在普通内联槽与全屏槽并发挂载。无法跨Activity保留原实例时按宿主已有恢复机制重建并重新关联标签，不承诺同一View永存。
 
 主题与语言变化只使UI重新映射，不创建第二个Coordinator。发现活跃条件由一个入口组合：App前台、发现目的地实际可见、允许预取状态。Compose收集停止不等于领域发现已取消，必须显式通知既有调度门。后台立即禁止新发现请求，2秒内取消在途工作按原规格验证。
 

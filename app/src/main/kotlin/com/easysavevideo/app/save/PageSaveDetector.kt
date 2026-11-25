@@ -2,7 +2,7 @@ package com.easysavevideo.app.save
 
 import android.os.Handler
 import android.os.Looper
-import android.webkit.WebView
+import com.easysavevideo.app.browser.CueConfidence
 import com.easysavevideo.app.browser.DocumentMediaCueStore
 import com.easysavevideo.app.browser.ObservedMediaCue
 import com.easysavevideo.core.model.BrowserContextRef
@@ -23,6 +23,13 @@ data class PageSaveCandidate(
     val protected: Boolean,
     val supported: Boolean,
     val method: TaskMethod = TaskMethod.DIRECT,
+    val hlsRole: HlsCandidateRole? = null,
+    val resolutionTag: String? = null,
+    val bandwidthKbpsHint: Int? = null,
+    val contentLengthBytes: Long? = null,
+    val referer: String? = null,
+    val origin: String? = null,
+    val title: String? = null,
 ) {
     override fun toString() = "PageSaveCandidate([redacted])"
 }
@@ -36,14 +43,26 @@ class PageSaveSelection(
     private val stillCurrent: () -> Boolean,
 ) {
     internal var evaluationLease: DebugSaveEvaluationOwner.EvaluationPageLease? = null
+    internal var suspectCues: List<ObservedMediaCue> = emptyList()
+    internal var decodedPayload: String? = null
+    internal var pageTitle: String? = null
     fun isCurrent() = System.currentTimeMillis() < expiresAtMillis && stillCurrent()
     override fun toString() = "PageSaveSelection([redacted])"
 }
 
-sealed interface PageSaveDetection {
+    sealed interface PageSaveDetection {
     data class Found(val selection: PageSaveSelection) : PageSaveDetection
-    data class Unavailable(val reason: Reason) : PageSaveDetection
+    data class Unavailable(val reason: Reason) : PageSaveDetection {
+        internal var suspectCues: List<ObservedMediaCue> = emptyList()
+        internal var decodedPayload: String? = null
+    }
     enum class Reason { STALE_PAGE, NO_MEDIA, UNSUPPORTED, JAVASCRIPT_DISABLED, TIMED_OUT, INVALID_RESPONSE }
+}
+
+interface PageSaveInspectionSource {
+    val javaScriptEnabled: Boolean
+    fun currentUrl(): String?
+    fun evaluateSaveScript(callback: (String?) -> Unit)
 }
 
 /** No bridges, observers, timers in the page, or network IO. Runs only on explicit user Save click. */
@@ -61,17 +80,17 @@ class PageSaveDetector(
 
     /** Binary/source compatibility overload delegating with empty observed cues. */
     fun inspectFromUserClick(
-        view: WebView,
+        source: PageSaveInspectionSource,
         context: BrowserContextRef,
         epoch: Long,
         pageUrl: String,
         stillCurrent: () -> Boolean,
         callback: (PageSaveDetection) -> Unit,
-    ) = inspectFromUserClick(view, context, epoch, pageUrl, stillCurrent, emptyList(), callback)
+    ) = inspectFromUserClick(source, context, epoch, pageUrl, stillCurrent, emptyList(), callback)
 
     /** Called only by the native Save button. The caller fences tab/session/epoch/View identity. */
     fun inspectFromUserClick(
-        view: WebView,
+        source: PageSaveInspectionSource,
         context: BrowserContextRef,
         epoch: Long,
         pageUrl: String,
@@ -81,10 +100,10 @@ class PageSaveDetector(
     ) {
         check(Looper.myLooper() == Looper.getMainLooper())
         cancel()
-        if (!view.settings.javaScriptEnabled) {
+        if (!source.javaScriptEnabled) {
             callback(PageSaveDetection.Unavailable(PageSaveDetection.Reason.JAVASCRIPT_DISABLED)); return
         }
-        if (!stillCurrent() || view.url != pageUrl) {
+        if (!stillCurrent() || source.currentUrl() != pageUrl) {
             callback(PageSaveDetection.Unavailable(PageSaveDetection.Reason.STALE_PAGE)); return
         }
         val token = generation
@@ -98,13 +117,13 @@ class PageSaveDetector(
             handler.postDelayed(it, 5_000)
         }
         try {
-            view.evaluateJavascript(SCRIPT) { response ->
-                if (token != generation || delivered) return@evaluateJavascript
-                if (!stillCurrent() || view.url != pageUrl) {
-                    deliver(PageSaveDetection.Unavailable(PageSaveDetection.Reason.STALE_PAGE)); return@evaluateJavascript
+            source.evaluateSaveScript { response ->
+                if (token != generation || delivered) return@evaluateSaveScript
+                if (!stillCurrent() || source.currentUrl() != pageUrl) {
+                    deliver(PageSaveDetection.Unavailable(PageSaveDetection.Reason.STALE_PAGE)); return@evaluateSaveScript
                 }
                 deliver(
-                    parseEvaluateJavascriptResponse(
+                    parseRawOrEncodedResponse(
                         response = response,
                         context = context,
                         epoch = epoch,
@@ -131,6 +150,27 @@ class PageSaveDetector(
     )
 
     companion object {
+        internal fun parseRawOrEncodedResponse(
+            response: String?,
+            context: BrowserContextRef,
+            epoch: Long,
+            pageUrl: String,
+            stillCurrent: () -> Boolean,
+            observedCues: List<ObservedMediaCue> = emptyList(),
+            adapters: List<PageSiteAdapter> = PageSiteAdapterRegistry.defaults,
+        ): PageSaveDetection = try {
+            if (response == null || response.length > 256 * 1024) throw IllegalArgumentException()
+            val trimmed = response.trimStart()
+            if (trimmed.startsWith("{")) {
+                if (trimmed.length > 192 * 1024) throw IllegalArgumentException()
+                parseDetectionPayload(trimmed, context, epoch, pageUrl, stillCurrent, observedCues, adapters)
+            } else {
+                parseEvaluateJavascriptResponse(response, context, epoch, pageUrl, stillCurrent, observedCues, adapters)
+            }
+        } catch (_: Exception) {
+            PageSaveDetection.Unavailable(PageSaveDetection.Reason.INVALID_RESPONSE)
+        }
+
         internal fun parseEvaluateJavascriptResponse(
             response: String?,
             context: BrowserContextRef,
@@ -148,6 +188,30 @@ class PageSaveDetector(
             PageSaveDetection.Unavailable(PageSaveDetection.Reason.INVALID_RESPONSE)
         }
 
+        internal fun mergeVerifiedCues(
+            decodedPayload: String,
+            context: BrowserContextRef,
+            epoch: Long,
+            pageUrl: String,
+            stillCurrent: () -> Boolean,
+            observedCues: List<ObservedMediaCue>,
+            verifiedCues: List<VerifiedMediaCue>,
+            adapters: List<PageSiteAdapter> = PageSiteAdapterRegistry.defaults,
+        ): PageSaveDetection {
+            val lengths = verifiedCues.associate { it.cue.url.substringBefore('#') to it.contentLengthBytes }
+            return parseDetectionPayload(
+                decoded = decodedPayload,
+                context = context,
+                epoch = epoch,
+                pageUrl = pageUrl,
+                stillCurrent = stillCurrent,
+                observedCues = observedCues + verifiedCues.map { it.cue },
+                adapters = adapters,
+                collectSuspects = false,
+                contentLengthsByUrl = lengths,
+            )
+        }
+
         internal fun parseDetectionPayload(
             decoded: String,
             context: BrowserContextRef,
@@ -156,6 +220,28 @@ class PageSaveDetector(
             stillCurrent: () -> Boolean,
             observedCues: List<ObservedMediaCue> = emptyList(),
             adapters: List<PageSiteAdapter> = PageSiteAdapterRegistry.defaults,
+        ): PageSaveDetection = parseDetectionPayload(
+            decoded = decoded,
+            context = context,
+            epoch = epoch,
+            pageUrl = pageUrl,
+            stillCurrent = stillCurrent,
+            observedCues = observedCues,
+            adapters = adapters,
+            collectSuspects = true,
+            contentLengthsByUrl = emptyMap(),
+        )
+
+        private fun parseDetectionPayload(
+            decoded: String,
+            context: BrowserContextRef,
+            epoch: Long,
+            pageUrl: String,
+            stillCurrent: () -> Boolean,
+            observedCues: List<ObservedMediaCue>,
+            adapters: List<PageSiteAdapter>,
+            collectSuspects: Boolean,
+            contentLengthsByUrl: Map<String, Long?>,
         ): PageSaveDetection = try {
             if (decoded.length > 192 * 1024) throw IllegalArgumentException()
             val root = PageJsonParser.parseObject(decoded)
@@ -163,6 +249,7 @@ class PageSaveDetector(
             val array = root.getJSONArray("items")
             if (array.length() > 32) throw IllegalArgumentException()
 
+            val payloadPageTitle = SaveTitleSanitizer.sanitizeDisplayTitle(root.optString("pageTitle"))
             val entries = ArrayList<CandidateEntry>()
             val seen = HashMap<String, Int>()
             val domSnapshots = ArrayList<PageDomVideoSnapshot>(array.length())
@@ -185,6 +272,7 @@ class PageSaveDetector(
                 val rectArea = item.optLong("rectArea", 0L).coerceAtLeast(0L)
                 val inAdContainer = item.optBoolean("inAdContainer")
                 val isBlob = item.optBoolean("isBlob") || raw.startsWith("blob:", ignoreCase = true)
+                val domTitle = SaveTitleSanitizer.sanitizeDisplayTitle(item.optString("title"))
                 val videoNum = item.optInt("video", i + 1)
                 val indices = pageSaveCandidateIndices(item.optInt("video", i + 1), i)
 
@@ -203,6 +291,7 @@ class PageSaveDetector(
                         rectArea = rectArea,
                         inAdContainer = inAdContainer,
                         isBlob = isBlob,
+                        title = domTitle,
                     ),
                 )
 
@@ -235,6 +324,7 @@ class PageSaveDetector(
                             expectedAudio = existing.candidate.expectedAudio || audio,
                             supported = mergedSupported && !existing.candidate.protected,
                             method = mergedMethod,
+                            title = existing.candidate.title ?: domTitle,
                         ),
                         playing = existing.playing || playing,
                         readyState = maxOf(existing.readyState, readyState),
@@ -258,6 +348,7 @@ class PageSaveDetector(
                             protected = isProtected,
                             supported = supported,
                             method = if (hls) TaskMethod.STREAM else TaskMethod.DIRECT,
+                            title = domTitle,
                         ),
                         playing = playing,
                         readyState = readyState,
@@ -281,10 +372,14 @@ class PageSaveDetector(
                         durationMillis = parseIsoOrNumericDurationMillis(obj.optString("duration")),
                         width = obj.optInt("width").takeIf { it in 1..8192 },
                         height = obj.optInt("height").takeIf { it in 1..8192 },
+                        name = SaveTitleSanitizer.sanitizeDisplayTitle(obj.optString("name")),
                     )
                 }
             } else emptyList()
 
+            val resolvedPageTitle = jsonLdItems.firstNotNullOfOrNull { it.name }
+                ?: payloadPageTitle
+                ?: domSnapshots.firstNotNullOfOrNull { it.title }
             val snapshot = PageDetectionSnapshot(pageUrl, domSnapshots, jsonLdItems, observedCues)
             val primaryBlob = domSnapshots
                 .filter { it.isBlob }
@@ -301,6 +396,8 @@ class PageSaveDetector(
             val primaryNonAd = snapshot.primaryNonAdVideo()
             val primaryProtected = snapshot.hasProtectedPrimaryVideo()
             var nextExtraSlot = array.length()
+            val masterHintUrls = HashSet<String>()
+            val suspectCandidates = LinkedHashMap<String, ObservedMediaCue>()
 
             fun allocateExtraIndices(videoNumber: Int): PageSaveCandidateIndices {
                 val slot = nextExtraSlot.coerceIn(0, 31)
@@ -308,9 +405,10 @@ class PageSaveDetector(
                 return pageSaveCandidateIndices(videoNumber, slot)
             }
 
-            for (cue in observedCues) {
+            fun admitConfirmedCue(cue: ObservedMediaCue) {
                 val cleanUrl = cue.url.substringBefore('#')
-                if (DocumentMediaCueStore.isPublicHttpsUrl(cleanUrl) == null) continue
+                if (DocumentMediaCueStore.isPublicHttpsUrl(cleanUrl) == null) return
+                if (DocumentMediaCueStore.isRejectedAssetOrSegmentUrl(cleanUrl)) return
                 val source = SourceUrl(cleanUrl)
                 val format = classifyMediaFormat(cleanUrl, cue.mimeHint, allowBlankExtension = false)
                     ?: if (!cue.mimeHint.isNullOrBlank()) MediaFormatKind.UNSUPPORTED_CONTAINER
@@ -322,21 +420,32 @@ class PageSaveDetector(
                 val isProtected = primaryBlob?.protected ?: primaryProtected
                 val supported = (isHls || isMp4) && !isProtected
                 val method = if (isHls) TaskMethod.STREAM else TaskMethod.DIRECT
+                val contentLength = contentLengthsByUrl[cleanUrl]
+                if (cue.masterHint) masterHintUrls.add(cleanUrl)
 
                 val existingIdx = seen[source.value]
                 if (existingIdx != null) {
                     val existing = entries[existingIdx]
-                    if (isHls && !existing.candidate.protected) {
-                        entries[existingIdx] = existing.copy(
-                            candidate = existing.candidate.copy(supported = true, method = TaskMethod.STREAM),
-                        )
-                    }
-                    continue
+                    val upgradedMethod = if (isHls && !existing.candidate.protected) TaskMethod.STREAM else existing.candidate.method
+                    val upgradedSupported = existing.candidate.supported || (supported && !existing.candidate.protected)
+                    val cueTitle = SaveTitleSanitizer.sanitizeDisplayTitle(matchedDom?.title) ?: resolvedPageTitle
+                    entries[existingIdx] = existing.copy(
+                        candidate = existing.candidate.copy(
+                            supported = upgradedSupported && !existing.candidate.protected,
+                            method = upgradedMethod,
+                            contentLengthBytes = existing.candidate.contentLengthBytes ?: contentLength,
+                            referer = existing.candidate.referer ?: cue.referer,
+                            origin = existing.candidate.origin ?: cue.origin,
+                            title = existing.candidate.title ?: cueTitle,
+                        ),
+                    )
+                    return
                 }
-                if (entries.size >= 32) continue
+                if (entries.size >= 32) return
 
                 val blobMeta = primaryBlob?.takeIf { isHls || isMp4 }
                 val inheritMetadata = primaryBlob ?: primaryNonAd?.takeIf { domSnapshots.size == 1 && !it.inAdContainer }
+                val cueTitle = SaveTitleSanitizer.sanitizeDisplayTitle(inheritMetadata?.title) ?: resolvedPageTitle
                 seen[source.value] = entries.size
                 entries.add(
                     CandidateEntry(
@@ -351,6 +460,10 @@ class PageSaveDetector(
                             protected = isProtected,
                             supported = supported,
                             method = method,
+                            contentLengthBytes = contentLength,
+                            referer = cue.referer,
+                            origin = cue.origin,
+                            title = cueTitle,
                         ),
                         playing = blobMeta?.playing ?: false,
                         readyState = blobMeta?.readyState ?: 0,
@@ -360,6 +473,81 @@ class PageSaveDetector(
                         order = entries.size,
                     ),
                 )
+            }
+
+            fun recordSuspect(cue: ObservedMediaCue) {
+                if (!collectSuspects || primaryProtected) return
+                val cleanUrl = cue.url.substringBefore('#')
+                if (DocumentMediaCueStore.isPublicHttpsUrl(cleanUrl) == null) return
+                if (DocumentMediaCueStore.isRejectedAssetOrSegmentUrl(cleanUrl)) return
+                val existing = suspectCandidates[cleanUrl]
+                if (existing == null || cue.confidence.ordinal < existing.confidence.ordinal) {
+                    suspectCandidates[cleanUrl] = cue.copy(url = cleanUrl)
+                }
+            }
+
+            for (cue in observedCues) {
+                if (cue.confidence == CueConfidence.CONFIRMED_EXT) {
+                    admitConfirmedCue(cue)
+                } else {
+                    recordSuspect(cue)
+                }
+            }
+
+            val resourcesArray = root.optJSONArray("resources")
+            if (resourcesArray != null) {
+                val resCount = resourcesArray.length().coerceAtMost(32)
+                val pageReferer = DocumentMediaCueStore.sanitizePublicHttpsReferer(pageUrl)
+                for (rIdx in 0 until resCount) {
+                    val resObj = resourcesArray.getJSONObject(rIdx)
+                    val rawResUrl = resObj.optString("url")
+                    val cleanResUrl = rawResUrl.substringBefore('#')
+                    if (DocumentMediaCueStore.isPublicHttpsUrl(cleanResUrl) == null) continue
+                    if (DocumentMediaCueStore.isRejectedAssetOrSegmentUrl(cleanResUrl)) continue
+                    val initType = resObj.optString("initiatorType").lowercase(Locale.ROOT)
+                    if (initType !in RESOURCE_TIMING_INITIATOR_TYPES) continue
+                    val classified = DocumentMediaCueStore.classifyCueDetailed(
+                        cleanResUrl,
+                        requestHeaders = null,
+                        isMainFrame = false,
+                    )
+                    if (classified?.confidence == CueConfidence.CONFIRMED_EXT) {
+                        admitConfirmedCue(
+                            ObservedMediaCue(
+                                url = cleanResUrl,
+                                method = classified.method,
+                                mimeHint = classified.mimeHint,
+                                observedAtMillis = 0L,
+                                confidence = CueConfidence.CONFIRMED_EXT,
+                                referer = pageReferer,
+                                masterHint = classified.masterHint,
+                            ),
+                        )
+                    } else if (classified != null) {
+                        recordSuspect(
+                            ObservedMediaCue(
+                                url = cleanResUrl,
+                                method = classified.method,
+                                mimeHint = classified.mimeHint,
+                                observedAtMillis = 0L,
+                                confidence = classified.confidence,
+                                referer = pageReferer,
+                                masterHint = classified.masterHint,
+                            ),
+                        )
+                    } else {
+                        recordSuspect(
+                            ObservedMediaCue(
+                                url = cleanResUrl,
+                                method = TaskMethod.DIRECT,
+                                mimeHint = null,
+                                observedAtMillis = 0L,
+                                confidence = CueConfidence.HEADER_HINT,
+                                referer = pageReferer,
+                            ),
+                        )
+                    }
+                }
             }
 
             for (adapter in adapters) {
@@ -372,6 +560,9 @@ class PageSaveDetector(
                     val supported = adapted.supported && !isProtected
 
                     val existingIdx = seen[source.value]
+                    val jsonLdTitle = jsonLdItems.firstOrNull {
+                        it.contentUrl == cleanUrl || it.embedUrl == cleanUrl
+                    }?.name ?: resolvedPageTitle
                     if (existingIdx != null) {
                         val existing = entries[existingIdx]
                         val upgradeStream = adapted.method == TaskMethod.STREAM && supported && !existing.candidate.protected
@@ -383,6 +574,7 @@ class PageSaveDetector(
                                 expectedAudio = existing.candidate.expectedAudio || adapted.expectedAudio,
                                 supported = existing.candidate.supported || upgradeStream,
                                 method = if (upgradeStream) TaskMethod.STREAM else existing.candidate.method,
+                                title = existing.candidate.title ?: jsonLdTitle,
                             ),
                             priorityBoost = maxOf(existing.priorityBoost, adapted.priorityBoost),
                         )
@@ -404,6 +596,7 @@ class PageSaveDetector(
                                 protected = isProtected,
                                 supported = supported,
                                 method = adapted.method,
+                                title = jsonLdTitle,
                             ),
                             playing = primaryBlob?.playing ?: false,
                             readyState = primaryBlob?.readyState ?: 0,
@@ -416,14 +609,46 @@ class PageSaveDetector(
                 }
             }
 
-            val ranked = rankAndFilterCandidates(entries)
-            if (ranked.isEmpty()) PageSaveDetection.Unavailable(if (sawUnsupported)
-                PageSaveDetection.Reason.UNSUPPORTED else PageSaveDetection.Reason.NO_MEDIA)
-            else PageSaveDetection.Found(PageSaveSelection(context, epoch, pageUrl, ranked,
-                System.currentTimeMillis() + 60_000, stillCurrent))
+            val entriesWithTitles = entries.map { entry ->
+                val resolvedTitle = entry.candidate.title ?: resolvedPageTitle
+                if (resolvedTitle == entry.candidate.title) entry
+                else entry.copy(candidate = entry.candidate.copy(title = resolvedTitle))
+            }
+            val normalizedEntries = HlsCandidateGrouper.normalizeEntries(entriesWithTitles, masterHintUrls)
+            val ranked = rankAndFilterCandidates(normalizedEntries)
+            val supportedUrls = ranked.filter { it.supported }.mapTo(HashSet()) { it.url.value }
+            val unresolvedSuspects = if (!collectSuspects || primaryProtected) {
+                emptyList()
+            } else {
+                suspectCandidates.values
+                    .filter { it.url !in supportedUrls }
+                    .sortedBy { it.confidence.ordinal }
+            }
+            if (ranked.isEmpty()) {
+                PageSaveDetection.Unavailable(if (sawUnsupported) PageSaveDetection.Reason.UNSUPPORTED else PageSaveDetection.Reason.NO_MEDIA).also {
+                    if (unresolvedSuspects.isNotEmpty()) {
+                        it.suspectCues = unresolvedSuspects
+                        it.decodedPayload = decoded
+                    }
+                }
+            } else {
+                PageSaveDetection.Found(
+                    PageSaveSelection(context, epoch, pageUrl, ranked, System.currentTimeMillis() + 60_000, stillCurrent).also {
+                        it.pageTitle = resolvedPageTitle
+                        if (unresolvedSuspects.isNotEmpty()) {
+                            it.suspectCues = unresolvedSuspects
+                            it.decodedPayload = decoded
+                        }
+                    },
+                )
+            }
         } catch (_: Exception) {
             PageSaveDetection.Unavailable(PageSaveDetection.Reason.INVALID_RESPONSE)
         }
+
+        private val RESOURCE_TIMING_INITIATOR_TYPES = setOf(
+            "", "video", "audio", "media", "fetch", "xmlhttprequest", "other",
+        )
 
         internal fun rankAndFilterCandidates(entries: List<CandidateEntry>): List<PageSaveCandidate> {
             if (entries.isEmpty()) return emptyList()
@@ -442,7 +667,15 @@ class PageSaveDetector(
                     .thenByDescending { !it.inAdContainer }
                     .thenByDescending { !isTiny(it) }
                     .thenByDescending { it.rectArea }
+                    .thenByDescending {
+                        when {
+                            it.candidate.method == TaskMethod.STREAM && it.candidate.hlsRole == HlsCandidateRole.MASTER -> 2
+                            it.candidate.method == TaskMethod.STREAM && it.candidate.hlsRole == HlsCandidateRole.VARIANT -> 0
+                            else -> 1
+                        }
+                    }
                     .thenByDescending { (it.candidate.width ?: 0).toLong() * (it.candidate.height ?: 0).toLong() }
+                    .thenByDescending { it.candidate.bandwidthKbpsHint ?: 0 }
                     .thenByDescending { it.priorityBoost }
                     .thenByDescending {
                         when (it.candidate.method) {
@@ -465,6 +698,62 @@ class PageSaveDetector(
               var seenRoots = [], rootQueue = [document], ri = 0;
               var seenVideos = [], videoIndex = 0;
               var adRe = /(?:^|[\s_-])(ad|ads|advert|advertisement|ad-container|ad-slot|ad-wrapper|adbox|adunit|preroll|midroll|postroll|sponsored|doubleclick|googlesyndication|imasdk)(?:$|[\s_-])/i;
+              function cleanTitleText(raw) {
+                if (typeof raw !== 'string') return '';
+                return raw.replace(/\s+/g, ' ').trim().substring(0, 240);
+              }
+              function cleanMetaTitle(raw) {
+                var text = cleanTitleText(raw);
+                if (!text) return '';
+                try {
+                  var host = (location.hostname || '').toLowerCase().replace(/^www\./, '');
+                  var parts = text.split(/\s+[-\u2013\u2014|]\s+/);
+                  if (parts.length > 1) {
+                    var tail = parts[parts.length - 1].toLowerCase().replace(/\s+/g, '');
+                    var bare = host.split('.')[0];
+                    if (tail && (tail === host || (bare && tail.indexOf(bare) !== -1 && tail.length <= 24))) {
+                      var joined = parts.slice(0, parts.length - 1).join(' - ').trim();
+                      if (joined.length >= 2) return joined;
+                    }
+                  }
+                } catch (_) {}
+                return text;
+              }
+              function extractPageTitle() {
+                try {
+                  var selectors = [
+                    'meta[property="og:title"]',
+                    'meta[name="twitter:title"]',
+                    'meta[name="title"]',
+                    'meta[itemprop="name"]'
+                  ];
+                  for (var i = 0; i < selectors.length; i++) {
+                    var m = document.querySelector(selectors[i]);
+                    var c = m && m.getAttribute ? cleanMetaTitle(m.getAttribute('content')) : '';
+                    if (c) return c;
+                  }
+                  var h1 = document.querySelector('h1');
+                  var h1Text = h1 && h1.textContent ? cleanMetaTitle(h1.textContent) : '';
+                  if (h1Text && h1Text.length <= 160) return h1Text;
+                  return cleanMetaTitle(document.title);
+                } catch (_) {
+                  return cleanMetaTitle(document.title);
+                }
+              }
+              function extractVideoTitle(v) {
+                try {
+                  if (!v) return '';
+                  var attrTitle = cleanTitleText(v.getAttribute ? (v.getAttribute('title') || v.getAttribute('aria-label') || '') : (v.title || ''));
+                  if (attrTitle && !/^(video|player|play|pause)$/i.test(attrTitle)) return attrTitle;
+                  var fig = v.closest ? v.closest('figure,article,section') : null;
+                  if (fig && fig.querySelector) {
+                    var h = fig.querySelector('figcaption,h1,h2,h3');
+                    var ht = h && h.textContent ? cleanMetaTitle(h.textContent) : '';
+                    if (ht && ht.length <= 160) return ht;
+                  }
+                } catch (_) {}
+                return '';
+              }
               function enqueueRoot(r) {
                 if (!r || seenRoots.length >= 64) return;
                 if (seenRoots.indexOf(r) !== -1) return;
@@ -512,7 +801,8 @@ class PageSaveDetector(
                   readyState:meta.readyState,
                   rectArea:meta.rectArea,
                   inAdContainer:meta.inAdContainer,
-                  isBlob:isBlob
+                  isBlob:isBlob,
+                  title:meta.title || ''
                 });
               }
               function scanRoot(root) {
@@ -540,7 +830,8 @@ class PageSaveDetector(
                       playing: !!(!v.paused && !v.ended && (v.readyState || 0) > 2),
                       readyState: v.readyState || 0,
                       rectArea: rectArea,
-                      inAdContainer: isInAdContainer(v)
+                      inAdContainer: isInAdContainer(v),
+                      title: extractVideoTitle(v)
                     };
                     add(v, v.currentSrc, '', videoIndex, meta);
                     add(v, v.src, v.type, videoIndex, meta);
@@ -571,10 +862,10 @@ class PageSaveDetector(
               while (ri < rootQueue.length && seenRoots.length <= 64 && items.length < 32) {
                 scanRoot(rootQueue[ri++]);
               }
-              function collectJsonLdMedia(media, dw, dh, ddur) {
+              function collectJsonLdMedia(media, dw, dh, ddur, dname) {
                 if (!media || jsonLd.length >= 16) return;
                 if (Array.isArray(media)) {
-                  for (var i = 0; i < media.length && i < 8 && jsonLd.length < 16; i++) collectJsonLdMedia(media[i], dw, dh, ddur);
+                  for (var i = 0; i < media.length && i < 8 && jsonLd.length < 16; i++) collectJsonLdMedia(media[i], dw, dh, ddur, dname);
                   return;
                 }
                 if (typeof media !== 'object') return;
@@ -584,7 +875,8 @@ class PageSaveDetector(
                 var dur = typeof media.duration === 'string' ? media.duration.substring(0, 64) : (typeof media.duration === 'number' && Number.isFinite(media.duration) ? String(media.duration) : ddur);
                 var w = typeof media.width === 'number' && Number.isFinite(media.width) ? Math.round(media.width) : dw;
                 var h = typeof media.height === 'number' && Number.isFinite(media.height) ? Math.round(media.height) : dh;
-                jsonLd.push({contentUrl:cu, embedUrl:'', encodingFormat:ef, duration:dur, width:w, height:h});
+                var nm = cleanTitleText(typeof media.name === 'string' ? media.name : '') || dname || '';
+                jsonLd.push({contentUrl:cu, embedUrl:'', encodingFormat:ef, duration:dur, width:w, height:h, name:nm});
               }
               function collectJsonLd(node, depth, visited) {
                 if (!node || typeof node !== 'object' || depth > 8 || visited.count >= 64 || jsonLd.length >= 16) return;
@@ -608,9 +900,10 @@ class PageSaveDetector(
                   var dur = typeof node.duration === 'string' ? node.duration.substring(0, 64) : (typeof node.duration === 'number' && Number.isFinite(node.duration) ? String(node.duration) : '');
                   var w = typeof node.width === 'number' && Number.isFinite(node.width) ? Math.round(node.width) : (node.width && typeof node.width.value === 'number' ? Math.round(node.width.value) : 0);
                   var h = typeof node.height === 'number' && Number.isFinite(node.height) ? Math.round(node.height) : (node.height && typeof node.height.value === 'number' ? Math.round(node.height.value) : 0);
-                  if (cu || eu) jsonLd.push({contentUrl:cu, embedUrl:eu, encodingFormat:ef, duration:dur, width:w, height:h});
-                  if (node.encoding) collectJsonLdMedia(node.encoding, w, h, dur);
-                  if (node.associatedMedia) collectJsonLdMedia(node.associatedMedia, w, h, dur);
+                  var nm = cleanTitleText(typeof node.name === 'string' ? node.name : (typeof node.headline === 'string' ? node.headline : ''));
+                  if (cu || eu) jsonLd.push({contentUrl:cu, embedUrl:eu, encodingFormat:ef, duration:dur, width:w, height:h, name:nm});
+                  if (node.encoding) collectJsonLdMedia(node.encoding, w, h, dur, nm);
+                  if (node.associatedMedia) collectJsonLdMedia(node.associatedMedia, w, h, dur, nm);
                 }
                 if (node['@graph']) collectJsonLd(node['@graph'], depth + 1, visited);
                 if (node.mainEntity) collectJsonLd(node.mainEntity, depth + 1, visited);
@@ -625,7 +918,43 @@ class PageSaveDetector(
                   try { collectJsonLd(JSON.parse(raw), 0, {count:0}); } catch (_) {}
                 }
               } catch (_) {}
-              return JSON.stringify({page:String(location.href).substring(0,8192), items:items, jsonLd:jsonLd, unsupported:unsupported});
+              var resources = [];
+              try {
+                if (typeof performance !== 'undefined' && performance && typeof performance.getEntriesByType === 'function') {
+                  var perfEntries = performance.getEntriesByType('resource');
+                  if (perfEntries && perfEntries.length) {
+                    var seenRes = Object.create ? Object.create(null) : {};
+                    var ignoredResExt = {
+                      '.ts':1,'.m4s':1,'.m4f':1,'.aac':1,'.vtt':1,'.srt':1,'.key':1,'.mpd':1,
+                      '.js':1,'.mjs':1,'.css':1,'.png':1,'.jpg':1,'.jpeg':1,'.gif':1,'.webp':1,
+                      '.svg':1,'.ico':1,'.bmp':1,'.avif':1,'.woff':1,'.woff2':1,'.ttf':1,'.otf':1,'.eot':1,
+                      '.json':1,'.xml':1,'.html':1,'.htm':1,'.xhtml':1,'.map':1,'.txt':1,'.wasm':1,
+                      '.pdf':1,'.zip':1,'.gz':1,'.tar':1,'.rar':1,'.7z':1,'.mp3':1,'.m4a':1,'.ogg':1,'.wav':1,'.flac':1
+                    };
+                    var startIdx = perfEntries.length > 64 ? perfEntries.length - 64 : 0;
+                    for (var p = perfEntries.length - 1; p >= startIdx && resources.length < 32; p--) {
+                      var pe = perfEntries[p];
+                      if (!pe || typeof pe.name !== 'string') continue;
+                      var resUrl = pe.name;
+                      if (!resUrl || resUrl.length > 8192 || resUrl.indexOf('https://') !== 0) continue;
+                      var initType = typeof pe.initiatorType === 'string' ? pe.initiatorType.toLowerCase() : '';
+                      if (initType !== 'video' && initType !== 'audio' && initType !== 'media' &&
+                          initType !== 'fetch' && initType !== 'xmlhttprequest' && initType !== 'other' && initType !== '') continue;
+                      var resPathOnly = resUrl.split('#')[0].split('?')[0].split(';')[0].split(',')[0].toLowerCase();
+                      var resSlash = resPathOnly.lastIndexOf('/');
+                      var resSeg = resSlash >= 0 ? resPathOnly.substring(resSlash + 1) : resPathOnly;
+                      var resDot = resSeg.lastIndexOf('.');
+                      var resExt = resDot >= 0 ? resSeg.substring(resDot) : '';
+                      if ((resExt && Object.prototype.hasOwnProperty.call(ignoredResExt, resExt)) ||
+                          resSeg.indexOf('.ts.') !== -1 || resSeg.indexOf('.m4s.') !== -1) continue;
+                      if (Object.prototype.hasOwnProperty.call(seenRes, resUrl)) continue;
+                      seenRes[resUrl] = true;
+                      resources.push({url: resUrl, initiatorType: initType});
+                    }
+                  }
+                }
+              } catch (_) {}
+              return JSON.stringify({page:String(location.href).substring(0,8192), pageTitle:extractPageTitle(), items:items, jsonLd:jsonLd, resources:resources, unsupported:unsupported});
             })();
         """.trimIndent()
     }

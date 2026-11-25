@@ -50,6 +50,7 @@ data class MediaItem(
     val width: Int?,
     val height: Int?,
     val lifecycle: MediaLifecycle = MediaLifecycle.READY,
+    val isIncomplete: Boolean = false,
 ) {
     init {
         LibraryIds.requireValid(itemId); folderId?.let(LibraryIds::requireValid)

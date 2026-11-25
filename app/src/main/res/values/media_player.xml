@@ -35,6 +35,11 @@
     <string name="player_seek_forward_hud">+%1$d s</string>
     <string name="player_muted_badge">Muted</string>
     <string name="player_unmuted_badge">Sound on</string>
+    <string name="player_zoom_badge">Zoom %1$s</string>
+    <string name="player_zoom_reset">Reset zoom</string>
+    <string name="web_video_brightness_badge">Brightness %1$d%%</string>
+    <string name="web_video_volume_badge">Volume %1$d%%</string>
+    <string name="web_video_zoom_badge">Zoom %1$s</string>
     <string name="player_sheet_options_heading">Playback options</string>
     <string name="player_sheet_details_heading">Video details</string>
     <string name="player_sheet_actions_heading">Quick actions</string>

@@ -25,24 +25,25 @@ class VideoDiscoveryCoordinator(
     private val sessionAdmission: SessionCandidateAdmission? = null,
     private val providerCallbackLatency: ProviderCallbackLatencyRecorder? = null,
     private val commonsStageDiagnostics: CommonsStageDiagnosticsRecorder? = null,
+    private val blacklistedDomains: () -> Set<String> = { emptySet() },
     private val retryDelayMillis: (Int) -> Long = { attempt -> (if (attempt == 1) 1000L else 3000L) + ThreadLocalRandom.current().nextLong(251) },
 ) : AutoCloseable {
     /** Preserve the old fully positional constructor as well as trailing retry lambdas. */
     constructor(registry: ProviderRegistry, runtime: ProviderRuntime, durableStore: DiscoveryStore,
         timer: DiscoveryTimer, clock: EpochClock, limits: DiscoveryLimits, sourceConfigurationKey: String?,
         retryDelayMillis: (Int) -> Long) : this(registry, runtime, durableStore, timer, clock, limits,
-            sourceConfigurationKey, null, null, null, retryDelayMillis)
+            sourceConfigurationKey, null, null, null, { emptySet() }, retryDelayMillis)
 
     constructor(registry: ProviderRegistry, runtime: ProviderRuntime, durableStore: DiscoveryStore,
         timer: DiscoveryTimer, clock: EpochClock, limits: DiscoveryLimits, sourceConfigurationKey: String?,
         sessionAdmission: SessionCandidateAdmission?, retryDelayMillis: (Int) -> Long) : this(registry,
-            runtime, durableStore, timer, clock, limits, sourceConfigurationKey, sessionAdmission, null, null, retryDelayMillis)
+            runtime, durableStore, timer, clock, limits, sourceConfigurationKey, sessionAdmission, null, null, { emptySet() }, retryDelayMillis)
 
     constructor(registry: ProviderRegistry, runtime: ProviderRuntime, durableStore: DiscoveryStore,
         timer: DiscoveryTimer, clock: EpochClock, limits: DiscoveryLimits, sourceConfigurationKey: String?,
         sessionAdmission: SessionCandidateAdmission?, providerCallbackLatency: ProviderCallbackLatencyRecorder?,
         retryDelayMillis: (Int) -> Long) : this(registry, runtime, durableStore, timer, clock, limits,
-            sourceConfigurationKey, sessionAdmission, providerCallbackLatency, null, retryDelayMillis)
+            sourceConfigurationKey, sessionAdmission, providerCallbackLatency, null, { emptySet() }, retryDelayMillis)
 
     private data class ActiveRequest(
         val provider: VideoSearchProvider,
@@ -135,9 +136,12 @@ class VideoDiscoveryCoordinator(
             val previous = store.transaction { checkpoint(sessionId) } ?: return false
             epoch = maxOf(epoch, previous.stamp.epoch) + 1
             val changed = previous.sourceConfigurationKey != sourceConfigurationKey || requireExplicitSearch
+            val restoredPool = if (changed) PoolState() else scrubBlockedPool(
+                previous.pool.copy(pages = previous.pool.pages.map { it.copy(stamp = SessionStamp(sessionId, epoch)) }),
+                blacklistedDomains(),
+            )
             current = previous.copy(stamp = SessionStamp(sessionId, epoch),
-                pool = if (changed) PoolState() else previous.pool.copy(
-                    pages = previous.pool.pages.map { it.copy(stamp = SessionStamp(sessionId, epoch)) }),
+                pool = restoredPool,
                 sourceConfigurationKey = sourceConfigurationKey,
                 queryAuthorized = previous.queryAuthorized && !changed)
             store.transaction {
@@ -189,7 +193,11 @@ class VideoDiscoveryCoordinator(
     fun currentCheckpoint(): DiscoveryCheckpoint? = synchronized(lock) { current?.detached() }
     fun pendingCandidates(): List<PendingVideoCandidate> = synchronized(lock) {
         refreshAuthorityState()
-        if (closed || current == null) emptyList() else pendingPool.snapshot()
+        if (closed || current == null) emptyList() else {
+            val blocked = blacklistedDomains()
+            pendingPool.snapshot(current?.profile?.query.orEmpty())
+                .filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked) }
+        }
     }
     /** Explicit demand uses the existing runtime/pipeline, scheduler budget and commit fences.
      * One attempt per candidate per session; repeated clicks never refund or resend requests. */
@@ -205,6 +213,11 @@ class VideoDiscoveryCoordinator(
         if (closed || !gateOpen || checkpoint.stamp != stamp || !checkpoint.queryAuthorized ||
             candidateId in explicitlyAttempted || explicitlyAttempted.size >= limits.poolCapacity) return false
         val candidate = pendingPool.snapshot().find { it.candidateId == candidateId } ?: return false
+        val blocked = blacklistedDomains()
+        if (SiteBlacklistPolicy.isBlocked(candidate.canonicalPageUrl, blocked)) {
+            scrubPendingPool(blocked)
+            return false
+        }
         val source = registry.all().find { it.descriptor.id in candidate.provenance && !active.containsKey(it.descriptor.id) && it.refusal(checkpoint.profile) == null } ?: return false
         if (!scheduler.roundActive) scheduler.beginRound(availableCount())
         if (!scheduler.canLaunch(source.descriptor.id, availableCount())) return false
@@ -328,8 +341,67 @@ class VideoDiscoveryCoordinator(
     fun results(page: PageSnapshot): List<VideoSearchResult> = synchronized(lock) {
         val checkpoint = current ?: return emptyList()
         if (page.stamp != checkpoint.stamp || page.revision != checkpoint.pool.viewRevision) return emptyList()
+        val blocked = blacklistedDomains()
         val byId = checkpoint.pool.entries.associateBy { it.result.resultId }
-        page.orderedResultIds.mapNotNull { byId[it]?.result?.let { result -> result.copy(provenance = result.provenance.toSet(), identityAliases = result.identityAliases.toSet(), rights = result.rights.detached()) } }
+        page.orderedResultIds.mapNotNull { id ->
+            byId[id]?.result?.takeUnless { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked) }?.let { result ->
+                result.copy(provenance = result.provenance.toSet(), identityAliases = result.identityAliases.toSet(), rights = result.rights.detached())
+            }
+        }
+    }
+
+    /** Immediately scrubs newly blacklisted hosts from both verified results and pending candidates. */
+    fun applyBlacklist(blockedDomains: Set<String> = blacklistedDomains()) = synchronized(lock) {
+        if (closed || blockedDomains.isEmpty()) return
+        scrubPendingPool(blockedDomains)
+        val checkpoint = current ?: return
+        val scrubbed = scrubBlockedPool(checkpoint.pool, blockedDomains)
+        if (scrubbed === checkpoint.pool) return
+        try {
+            val updated = store.transaction {
+                val persisted = checkpoint(checkpoint.stamp.sessionId) ?: return@transaction null
+                val nextPool = scrubBlockedPool(persisted.pool, blockedDomains)
+                if (nextPool === persisted.pool) persisted else persisted.copy(pool = nextPool).also(::putCheckpoint)
+            }
+            if (updated != null) {
+                current = updated
+                cachedAvailable = null
+            }
+        } catch (failure: Exception) {
+            failStoreOperation(failure)
+        }
+    }
+
+    private fun scrubPendingPool(blockedDomains: Set<String>) {
+        if (blockedDomains.isEmpty() || pendingPool.size == 0) return
+        val currentPending = pendingPool.snapshot()
+        val kept = currentPending.filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blockedDomains) }
+        if (kept.size != currentPending.size) {
+            val rebuilt = PendingCandidatePool(limits.poolCapacity)
+            rebuilt.add(kept, emptySet())
+            pendingPool = rebuilt
+        }
+    }
+
+    private fun scrubBlockedPool(poolState: PoolState, blockedDomains: Set<String>): PoolState {
+        if (blockedDomains.isEmpty() || poolState.entries.isEmpty()) return poolState
+        val blockedIds = poolState.entries
+            .filter { SiteBlacklistPolicy.isBlocked(it.result.canonicalPageUrl, blockedDomains) }
+            .mapTo(hashSetOf()) { it.result.resultId }
+        if (blockedIds.isEmpty()) return poolState
+        val keptEntries = poolState.entries.filter { it.result.resultId !in blockedIds }
+        var nextIndex = 0
+        val keptPages = poolState.pages.mapNotNull { page ->
+            val filteredIds = page.orderedResultIds.filter { it !in blockedIds }
+            if (filteredIds.isEmpty()) {
+                null
+            } else {
+                val index = nextIndex++
+                if (filteredIds.size == page.orderedResultIds.size && page.pageIndex == index) page
+                else page.copy(pageIndex = index, orderedResultIds = filteredIds)
+            }
+        }
+        return poolState.copy(entries = keptEntries, pages = keptPages)
     }
 
     fun reviseView(policy: RepeatPolicy, pageSize: Int = limits.pageSize, currentPageIndex: Int = 0, sortOrder: ResultSort? = null): Boolean = synchronized(lock) {
@@ -777,7 +849,10 @@ class VideoDiscoveryCoordinator(
         try {
             // Snapshot before the store transaction: no authority/provider callbacks under S.
             val provenance = sessionAdmission?.provenance(checkpoint.stamp).orEmpty()
-            val enrichedResults = page.results.map { it.copy(provenance = it.provenance + provenance[it.canonicalPageUrl].orEmpty()) }
+            val blocked = blacklistedDomains()
+            val filteredResults = page.results.filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked) }
+            val filteredPending = page.pendingCandidates.filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked) }
+            val enrichedResults = filteredResults.map { it.copy(provenance = it.provenance + provenance[it.canonicalPageUrl].orEmpty()) }
             val accepted = store.transaction {
                 beforeCommit {
                     if (!gateOpen || request.operation.cancellation.isCancelled) throw DiscoveryFailure(DiscoveryError.CANCELLED)
@@ -791,11 +866,14 @@ class VideoDiscoveryCoordinator(
                 val persisted = checkpoint(checkpoint.stamp.sessionId) ?: return@transaction null
                 if (persisted.stamp != request.request.stamp || persisted.pool.viewRevision != request.viewRevision ||
                     !gateOpen || request.operation.cancellation.isCancelled) return@transaction null
-                val enrichedPool = persisted.pool.copy(entries = persisted.pool.entries.map { entry ->
+                val blockedNow = blacklistedDomains()
+                val scrubbedPersisted = scrubBlockedPool(persisted.pool, blockedNow)
+                val enrichedPool = scrubbedPersisted.copy(entries = scrubbedPersisted.entries.map { entry ->
                     entry.copy(result = entry.result.copy(provenance = entry.result.provenance + provenance[entry.result.canonicalPageUrl].orEmpty()))
                 })
-                val admitted = pool.admit(enrichedPool, enrichedResults, clock.nowMillis())
-                val incomingAliases = page.results.flatMap { it.identityAliases }.toSet()
+                val admittedResults = enrichedResults.filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blockedNow) }
+                val admitted = pool.admit(enrichedPool, admittedResults, clock.nowMillis())
+                val incomingAliases = admittedResults.flatMap { it.identityAliases }.toSet()
                 for (entry in admitted.state.entries.filter { it.result.identityAliases.any(incomingAliases::contains) }) {
                     val result = entry.result
                     val previous = mergeSeenRecords(persisted.profile.profileId, result.fingerprint,
@@ -830,8 +908,16 @@ class VideoDiscoveryCoordinator(
             val repeated = page.nextCursor != null && page.nextCursor == request.request.progress?.cursor && !page.exhausted
             // Prepare hashes, bounded merges and report lookup under C before entering A.
             val stagedPending = PendingCandidatePool(limits.poolCapacity)
-            stagedPending.add(pendingPool.snapshot(), emptySet())
-            val candidateAdds = stagedPending.add(page.pendingCandidates, confirmedUrls, confirmedAliases)
+            val blockedAfter = blacklistedDomains()
+            stagedPending.add(
+                pendingPool.snapshot().filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blockedAfter) },
+                emptySet(),
+            )
+            val candidateAdds = stagedPending.add(
+                filteredPending.filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blockedAfter) },
+                confirmedUrls,
+                confirmedAliases,
+            )
             request.explicitCandidateId?.let { candidateId ->
                 stagedPending.mark(candidateId, false, page.verificationReports.find { it.candidateId == candidateId }?.summary
                     ?: VerificationSummary("scheduler", EngineOutcome.UNKNOWN, EngineEvidence.NONE))
@@ -863,7 +949,7 @@ class VideoDiscoveryCoordinator(
             if (!published) {
                 // The beforeCommit gate already admitted these independently validated facts.
                 // A successful DB commit preserves history even if authority was revoked during I/O.
-                if (page.results.isNotEmpty()) {
+                if (filteredResults.isNotEmpty()) {
                     current = accepted.first
                     // Removing already-confirmed duplicates uses committed history, not renewed
                     // source authority. No unverified candidate from this response is added.

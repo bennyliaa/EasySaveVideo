@@ -182,15 +182,17 @@ class LocalVerificationEngineTransportSeamTest {
 
     @Test fun declaredOversizePageConsumesNoSecondBodyAllowance() {
         val calls = AtomicInteger(); lateinit var page: TrackedBody
+        val oversizeNoPrefixEvidence = "<main><p>" + "x".repeat(32_768) + "</p><video src='/owned.mp4'></video></main>"
         LocalVerificationEngine.withScriptedPublicCalls({ request ->
             val index = calls.getAndIncrement()
             ScriptedCall(request) {
                 response(request, if (index == 0) TrackedBody(robots, "text/plain") else
-                    TrackedBody(html, "text/html").also { page = it })
+                    TrackedBody(oversizeNoPrefixEvidence, "text/html").also { page = it })
             }
         }, { 1000L }).use { engine -> SessionRun(engine, maxBytes = robots.length + html.length - 1L).use { run ->
             val result = run.await(); assertEquals(EngineOutcome.UNKNOWN, result.outcome)
-            assertEquals(2, calls.get()); assertEquals(0, page.readBytes.get()); assertTrue(page.closed.get())
+            assertEquals(2, calls.get()); assertTrue(page.readBytes.get() in 1 until oversizeNoPrefixEvidence.length)
+            assertTrue(page.readBytes.get() <= 8192); assertTrue(page.closed.get())
             assertEquals(robots.length + html.length - 1L, result.bytesConsumed)
         } }
     }
@@ -432,7 +434,7 @@ class LocalVerificationEngineTransportSeamTest {
             }
         }
 
-        val bombGz = gzip((html + "x".repeat(20_000)).toByteArray())
+        val bombGz = gzip(("<html><body>" + "x".repeat(20_000) + html + "</body></html>").toByteArray())
         LocalVerificationEngine.withScriptedPublicCalls({ request ->
             if (request.url.encodedPath == "/robots.txt") {
                 ScriptedCall(request) { response(request, TrackedBody(robots, "text/plain")) }

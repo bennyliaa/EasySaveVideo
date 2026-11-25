@@ -1,5 +1,6 @@
 package com.easysavevideo.app.save
 
+import com.easysavevideo.app.browser.CueConfidence
 import com.easysavevideo.app.browser.ObservedMediaCue
 import com.easysavevideo.core.model.BrowserContextRef
 import com.easysavevideo.core.model.TaskMethod
@@ -397,5 +398,102 @@ class PageSaveDetectorTest {
         val overloads = PageSaveDetector::class.java.methods.filter { it.name == "inspectFromUserClick" && !it.isSynthetic }
         assertTrue(overloads.any { it.parameterCount == 6 })
         assertTrue(overloads.any { it.parameterCount == 7 })
+    }
+
+    @Test fun recoversEarlyMseStreamsFromResourceTimingAndMergesVerifiedSuffixlessCues() {
+        val payload = """
+            {
+              "page": "$pageUrl",
+              "items": [
+                {
+                  "url": "blob:https://media.example.invalid/mse-stream-1",
+                  "type": "",
+                  "video": 1,
+                  "width": 1280,
+                  "height": 720,
+                  "duration": 180,
+                  "audio": true,
+                  "protected": false,
+                  "playing": true,
+                  "readyState": 4,
+                  "rectArea": 500000,
+                  "inAdContainer": false,
+                  "isBlob": true
+                }
+              ],
+              "jsonLd": [],
+              "resources": [
+                { "url": "https://cdn.example.invalid/chunk.ts", "initiatorType": "fetch" },
+                { "url": "https://cdn.example.invalid/style.css", "initiatorType": "css" },
+                { "url": "https://cdn.example.invalid/early/playlist.m3u8?token=early", "initiatorType": "fetch" },
+                { "url": "https://cdn.example.invalid/unknown_suffixless?id=9", "initiatorType": "xmlhttprequest" }
+              ],
+              "unsupported": false
+            }
+        """.trimIndent()
+        val semanticCue = ObservedMediaCue(
+            url = "https://cdn.example.invalid/videoplayback?mime=video/mp4&id=7",
+            method = TaskMethod.DIRECT,
+            mimeHint = "video/mp4",
+            observedAtMillis = 10L,
+            confidence = CueConfidence.SEMANTIC_HINT,
+            referer = "https://iframe.example.invalid/embed",
+            origin = "https://iframe.example.invalid",
+        )
+        val detection = PageSaveDetector.parseDetectionPayload(payload, context, 1L, pageUrl, { true }, observedCues = listOf(semanticCue))
+        assertTrue(detection is PageSaveDetection.Found)
+        val selection = (detection as PageSaveDetection.Found).selection
+        assertEquals(listOf("https://cdn.example.invalid/early/playlist.m3u8?token=early"), selection.candidates.map { it.url.value })
+        assertTrue(selection.suspectCues.any { it.url == semanticCue.url })
+        assertTrue(selection.suspectCues.any { it.url == "https://cdn.example.invalid/unknown_suffixless?id=9" })
+
+        val merged = PageSaveDetector.mergeVerifiedCues(
+            decodedPayload = selection.decodedPayload!!,
+            context = context,
+            epoch = 1L,
+            pageUrl = pageUrl,
+            stillCurrent = { true },
+            observedCues = listOf(semanticCue),
+            verifiedCues = listOf(
+                VerifiedMediaCue(
+                    cue = semanticCue.copy(confidence = CueConfidence.CONFIRMED_EXT),
+                    contentLengthBytes = 12_345_678L,
+                ),
+            ),
+        ) as PageSaveDetection.Found
+        assertEquals(2, merged.selection.candidates.size)
+        val mergedMp4 = merged.selection.candidates.first { it.url.value == semanticCue.url }
+        assertEquals(12_345_678L, mergedMp4.contentLengthBytes)
+        assertEquals("https://iframe.example.invalid/embed", mergedMp4.referer)
+        assertEquals("https://iframe.example.invalid", mergedMp4.origin)
+    }
+
+    @Test fun scriptReadsResourceTimingReadOnlyWithNoWebRuntimeHooks() {
+        val script = PageSaveDetector.SCRIPT
+        assertTrue(script.contains("getEntriesByType('resource')"))
+        for (forbiddenHook in listOf("XMLHttpRequest.prototype", "window.fetch =", "Response.prototype", "MediaSource.prototype")) {
+            assertFalse("Must not hook $forbiddenHook", script.contains(forbiddenHook))
+        }
+    }
+
+    @Test fun scriptPreFiltersSegmentAndStaticExtensionsBeforeResourceTimingCap() {
+        val resSection = PageSaveDetector.SCRIPT
+            .substringAfter("var resources = [];")
+            .substringBefore("return JSON.stringify(")
+
+        for (ext in listOf(
+            "'.ts'", "'.m4s'", "'.m4f'", "'.aac'", "'.vtt'", "'.srt'", "'.key'", "'.mpd'",
+            "'.js'", "'.mjs'", "'.css'", "'.png'", "'.jpg'", "'.jpeg'", "'.gif'", "'.webp'",
+            "'.svg'", "'.ico'", "'.woff'", "'.woff2'", "'.ttf'", "'.otf'",
+            "'.json'", "'.xml'", "'.html'", "'.htm'", "'.map'",
+        )) {
+            assertTrue("Missing ignored extension $ext in ResourceTiming filter", resSection.contains(ext))
+        }
+        val filterPos = resSection.indexOf("ignoredResExt")
+        val checkPos = resSection.indexOf("if ((resExt &&")
+        val pushPos = resSection.indexOf("resources.push(")
+        assertTrue(filterPos in 0 until checkPos)
+        assertTrue(checkPos in 0 until pushPos)
+        assertTrue(resSection.contains("resUrl.split('#')[0].split('?')[0].split(';')[0]"))
     }
 }

@@ -3,12 +3,14 @@ package com.easysavevideo.app.browser.privacy
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.webkit.WebView
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.easysavevideo.app.browser.gecko.GeckoRuntimeOwner
+import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.MediaSession
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -16,24 +18,36 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** Process-lifetime cleanup owner. Host disposal must cancel its pending open callback. Private Views remain strongly owned until verified release; uncertain owners stay quarantined for process lifetime. */
 internal class PrivateBrowsingRuntime private constructor(context: Context) {
+    private val appContext = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
-    private val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
-        ArrayBlockingQueue<Runnable>(4), { work -> Thread(work, "esv-private-markers").apply { isDaemon = true } },
-        ThreadPoolExecutor.AbortPolicy())
-    private val backend = AndroidPrivateProfileBackend()
-    private val viewOwnership = PrivateResourceRegistry<WebView>(16)
-    private val mutedViews = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<WebView, Boolean>())
+    private val worker = ThreadPoolExecutor(
+        1, 1, 0L, TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue<Runnable>(4),
+        { work -> Thread(work, "esv-private-markers").apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy(),
+    )
+    private val backend = AndroidPrivateProfileBackend(appContext)
+    private val viewOwnership = PrivateResourceRegistry<GeckoView>(16)
+    private val mutedViews = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<GeckoView, Boolean>())
     var status by mutableStateOf(PrivateBrowsingStatus(PrivateBrowsingPhase.COLD)); private set
-    private val policy = PrivateBrowsingPolicy(backend,
-        PrivateProfileMarkerStore(context.applicationContext, worker),
+    private val policy = PrivateBrowsingPolicy(
+        backend,
+        PrivateProfileMarkerStore(appContext, worker),
         PrivatePolicyScheduler { delay, action ->
             val runnable = Runnable { action() }
             main.postDelayed(runnable, delay)
-            val cancel: () -> Unit = { main.removeCallbacks(runnable) }; cancel
-        }, changed = { status = it })
+            val cancel: () -> Unit = { main.removeCallbacks(runnable) }
+            cancel
+        },
+        changed = { status = it },
+    )
+
     private fun requireMain() { check(Looper.myLooper() == Looper.getMainLooper()) }
     fun recover() { requireMain(); policy.recover() }
-    fun open(done: (PrivateBrowsingSession?) -> Unit): Boolean { requireMain(); return viewOwnership.hasCapacity() && policy.open(done) }
+    fun open(done: (PrivateBrowsingSession?) -> Unit): Boolean {
+        requireMain()
+        return viewOwnership.hasCapacity() && policy.open(done)
+    }
     fun cancelOpening() { requireMain(); policy.cancelOpening() }
     fun owns(session: PrivateBrowsingSession): Boolean { requireMain(); return policy.owns(session) }
     fun retire(session: PrivateBrowsingSession, retirePages: (() -> Unit) -> Unit, drainSave: (() -> Unit) -> Unit): Boolean {
@@ -41,67 +55,111 @@ internal class PrivateBrowsingRuntime private constructor(context: Context) {
         fun owner(done: () -> Unit) {
             if (Looper.myLooper() == Looper.getMainLooper()) done() else main.post { done() }
         }
-        return policy.retire(session,
+        return policy.retire(
+            session,
             retirePages = { released -> retirePages { owner(released) } },
-            drainSave = { released -> drainSave { owner(released) } })
+            drainSave = { released -> drainSave { owner(released) } },
+        )
     }
-    /** Owns construction until successful binding; failed/unpublished Views are destroyed here exactly once. */
-    fun createView(context: Context, session: PrivateBrowsingSession, inputLifetime: PrivateInputLifetime): WebView {
+
+    /** Owns construction until successful binding; failed/unpublished Views are released here exactly once. */
+    fun createView(context: Context, session: PrivateBrowsingSession, inputLifetime: PrivateInputLifetime): GeckoView {
         requireMain(); check(policy.owns(session))
         val reservation = checkNotNull(viewOwnership.reserve())
-        var created: WebView? = null
+        var created: PrivateProfileGeckoView? = null
         try {
             // A private View is root-bound and input-denied before profile binding or publication.
-            val view = PrivateProfileWebView(context, inputLifetime); created = view; viewOwnership.publish(reservation, view)
-            check(policy.owns(session)); backend.bindNewView(session, view); check(policy.owns(session))
+            val view = PrivateProfileGeckoView(context, inputLifetime)
+            created = view
+            viewOwnership.publish(reservation, view)
+            check(policy.owns(session))
+            backend.bindNewView(session, view)
+            check(policy.owns(session))
             return view
         } catch (failure: Exception) {
             val view = created
             if (view == null) viewOwnership.cancel(reservation)
-            else try { view.destroy(); viewOwnership.released(view) }
-            catch (_: Exception) { backend.unpublishedReleaseFailed(session); viewOwnership.quarantine(view) }
+            else try {
+                view.closeAndRelease()
+                viewOwnership.released(view)
+            } catch (_: Exception) {
+                backend.unpublishedReleaseFailed(session)
+                viewOwnership.quarantine(view)
+            }
             throw failure
         }
     }
-    /** Actual successful destroy only; quarantined ownership is never retired by a late claim. */
-    fun viewReleased(view: WebView) { requireMain(); revokeViewInput(view); mutedViews.remove(view); viewOwnership.released(view) }
+
+    /** Actual successful release only; quarantined ownership is never retired by a late claim. */
+    fun viewReleased(view: GeckoView) {
+        requireMain(); revokeViewInput(view); backend.attachMediaSession(view, null)
+        mutedViews.remove(view); viewOwnership.released(view)
+    }
+
     /** Keep uncertain native owners alive beyond Activity disposal; never signal drain or recycle slots. */
-    fun quarantineView(session: PrivateBrowsingSession, view: WebView) {
-        requireMain(); revokeViewInput(view); mutedViews.remove(view)
+    fun quarantineView(session: PrivateBrowsingSession, view: GeckoView) {
+        requireMain(); revokeViewInput(view); backend.attachMediaSession(view, null)
+        mutedViews.remove(view)
         backend.unpublishedReleaseFailed(session); viewOwnership.quarantine(view)
     }
 
-    fun mute(view: WebView) {
+    fun attachMediaSession(view: GeckoView, mediaSession: MediaSession?) {
+        requireMain(); backend.attachMediaSession(view, mediaSession)
+    }
+
+    fun mute(view: GeckoView) {
         requireMain(); mutedViews.remove(view)
         backend.mute(view, true); mutedViews.add(view)
     }
+
     /** Successful local mute invocation only; not media/input/native resource drain evidence. */
-    fun isMuted(view: WebView): Boolean { requireMain(); return view in mutedViews }
-    fun bindViewInput(session: PrivateBrowsingSession, view: WebView, presentation: Any) {
+    fun isMuted(view: GeckoView): Boolean { requireMain(); return view in mutedViews }
+
+    fun bindViewInput(session: PrivateBrowsingSession, view: GeckoView, presentation: Any) {
         requireMain(); check(policy.owns(session)); backend.requireBound(session, view)
-        checkNotNull(view as? PrivateProfileWebView).bindInput(presentation)
+        checkNotNull(view as? PrivateProfileGeckoView).bindInput(presentation)
         check(policy.owns(session))
     }
-    fun hasViewInputBinding(view: WebView): Boolean {
-        requireMain(); return (view as? PrivateProfileWebView)?.hasInputBinding == true
+
+    fun hasViewInputBinding(view: GeckoView): Boolean {
+        requireMain(); return (view as? PrivateProfileGeckoView)?.hasInputBinding == true
     }
+
     /** Safe during retirement: revocation neither reads the profile nor invokes the provider. */
-    fun revokeViewInput(view: WebView) { requireMain(); (view as? PrivateProfileWebView)?.revokeInput() }
+    fun revokeViewInput(view: GeckoView) { requireMain(); (view as? PrivateProfileGeckoView)?.revokeInput() }
+
     /** Host separately proves exact visible foreground ownership or the exact active capture-audio owner. */
-    fun unmuteVisible(session: PrivateBrowsingSession, view: WebView) {
+    fun unmuteVisible(session: PrivateBrowsingSession, view: GeckoView) {
         requireMain(); check(policy.owns(session)); backend.requireBound(session, view)
         mutedViews.remove(view); backend.mute(view, false); check(policy.owns(session))
     }
-    fun configureCookies(session: PrivateBrowsingSession, view: WebView, acceptThirdParty: Boolean) {
+
+    fun configureCookies(session: PrivateBrowsingSession, view: GeckoView, acceptThirdParty: Boolean) {
         requireMain(); check(policy.owns(session)); backend.requireBound(session, view)
-        backend.cookieManager(session).apply { setAcceptCookie(true); setAcceptThirdPartyCookies(view, acceptThirdParty) }
+        GeckoRuntimeOwner.get(appContext).applyThirdPartyCookies(acceptThirdParty)
         check(policy.owns(session))
     }
+
+    fun recordCookie(session: PrivateBrowsingSession, source: String, cookieHeader: String?) {
+        requireMain(); check(policy.owns(session))
+        backend.recordPartitionedCookie(session, source, cookieHeader)
+        check(policy.owns(session))
+    }
+
+    fun clearCookies(session: PrivateBrowsingSession) {
+        requireMain(); check(policy.owns(session))
+        backend.clearPartitionedCookies(session)
+        check(policy.owns(session))
+    }
+
     /** Host has already checked document identity and same-origin cookie scope. */
     fun cookie(session: PrivateBrowsingSession, source: String): String? {
-        requireMain(); check(policy.owns(session)); val result = backend.cookieManager(session).getCookie(source)
-        check(policy.owns(session)); return result
+        requireMain(); check(policy.owns(session))
+        val result = backend.cookie(session, source)
+        check(policy.owns(session))
+        return result
     }
+
     companion object {
         private var instance: PrivateBrowsingRuntime? = null
         fun get(context: Context): PrivateBrowsingRuntime {
@@ -168,21 +226,29 @@ internal class PrivateWebViewInputBinding(
     override fun toString() = "PrivateWebViewInputBinding([redacted])"
 }
 
-private class PrivateProfileWebView(
+private class PrivateProfileGeckoView(
     context: Context,
     private val inputLifetime: PrivateInputLifetime,
-) : WebView(context) {
-    // This is the View owner Handler, not a replacement for the provider's getHandler contract.
+) : GeckoView(context) {
+    // This is the View owner Handler, not a replacement for GeckoView's own Handler contract.
     private val inputOwnerHandler = Handler(Looper.getMainLooper())
     private val inputBinding = AtomicReference<PrivateWebViewInputBinding?>(null)
+
+    init {
+        setViewBackend(BACKEND_TEXTURE_VIEW)
+        setAutofillEnabled(false)
+    }
+
     fun bindInput(presentation: Any) {
         check(Looper.myLooper() == Looper.getMainLooper())
         val old = inputBinding.get()
         if (old != null && old.presentation === presentation && old.isActive) return
         inputBinding.getAndSet(PrivateWebViewInputBinding(inputLifetime, this, presentation))?.revoke()
     }
+
     val hasInputBinding: Boolean get() = inputBinding.get()?.isActive == true
     fun revokeInput() { inputBinding.getAndSet(null)?.revoke() }
+
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         // Capture once; a late super call may not retarget to a replacement binding or generation.
         val binding = inputBinding.get()
@@ -192,12 +258,14 @@ private class PrivateProfileWebView(
             super.onCreateInputConnection(outAttrs)
         }
     }
+
     override fun onDetachedFromWindow() {
         revokeInput()
         super.onDetachedFromWindow()
     }
-    override fun destroy() {
+
+    fun closeAndRelease() {
         revokeInput()
-        super.destroy()
+        releaseSession()?.close()
     }
 }

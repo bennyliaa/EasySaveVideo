@@ -39,24 +39,26 @@ class BrowserCookieClearContractTest {
         }
         return result
     }
-    @Test fun actualHostUsesProductionHelperAndExactlyOneCapturedDefaultManager() {
+    @Test fun actualHostUsesProductionHelperAndExactlyOneClearOperation() {
         val host = source("browser/SystemBrowserHost.kt")
+        assertFalse(host.contains("android.webkit.CookieManager"))
         val body = method(host, "    fun clearCookies(", "    fun clearCache()")
         assertEquals(1, Regex("requestBrowserCookieClear\\(").findAll(body).count())
-        assertEquals(1, Regex("CookieManager.getInstance\\(\\)").findAll(body).count())
-        assertTrue(body.contains("val manager = CookieManager.getInstance()"))
-        assertTrue(body.contains("manager.removeAllCookies { onRemoved(it) }"))
-        assertTrue(body.contains("override fun flush() = manager.flush()"))
-        assertOrdered(body, "acquire = {", "CookieManager.getInstance()")
+        assertEquals(1, Regex("geckoOwner\\.clearOrdinaryCookies\\(").findAll(body).count())
+        assertTrue(body.contains("entries.values.filter { it.session == null }.forEach { it.originCookies.clear() }"))
+        assertTrue(body.contains("override fun removeAll(onRemoved: (Boolean) -> Unit) = geckoOwner.clearOrdinaryCookies(onRemoved)"))
+        assertOrdered(body, "acquire = {", "geckoOwner.clearOrdinaryCookies(onRemoved)")
         assertTrue(body.contains("prepare = ::cancelFiles"))
     }
     @Test fun privateModeRejectsBeforeDefaultManagerWithoutBlockingRetainedPrivateSession() {
         val body = method(source("browser/SystemBrowserHost.kt"), "    fun clearCookies(", "    fun clearCache()")
         assertTrue(body.contains("if (!canAct() || privateMode)"))
-        assertOrdered(body, "onComplete(false); return", "CookieManager.getInstance()")
+        assertOrdered(body, "onComplete(false); return", "geckoOwner.clearOrdinaryCookies(onRemoved)")
         assertFalse(body.contains("privateSession != null")); assertFalse(body.contains("privateRuntime."))
         val backend = source("browser/privacy/AndroidPrivateProfileBackend.kt")
-        assertTrue(backend.contains("fun cookieManager(session: PrivateBrowsingSession): CookieManager")); assertFalse(backend.contains("CookieManager.getInstance()"))
+        assertTrue(backend.contains("fun recordPartitionedCookie("))
+        assertTrue(backend.contains("clearPrivateContextData("))
+        assertFalse(backend.contains("CookieManager.getInstance()"))
     }
     @Test fun confirmationUsesOriginalDialogAdmissionAndCapturedRootFeedbackOnly() {
         val screen = source("ui/BrowserScreen.kt")

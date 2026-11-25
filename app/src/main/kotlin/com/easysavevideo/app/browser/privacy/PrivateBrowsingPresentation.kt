@@ -1,7 +1,6 @@
 package com.easysavevideo.app.browser.privacy
 
 import android.view.View
-import android.webkit.WebView
 import com.easysavevideo.core.model.BrowserContextRef
 import com.easysavevideo.core.model.BrowserLoadState
 import com.easysavevideo.core.model.ErrorCode
@@ -76,8 +75,8 @@ internal class PrivateBrowsingPresentationClaim internal constructor(
     val epoch: Long get() = identity.epoch
     val interactionRevision: Long get() = identity.interactionRevision
     val documentRevision: Long? get() = identity.documentRevision
-    val webView: WebView? get() = if (kind == PrivateBrowsingPresentationKind.BROWSER &&
-        renderedContent == PrivateBrowsingRenderedContent.VIEW) identity.webView as? WebView else null
+    val webView: View? get() = if (kind == PrivateBrowsingPresentationKind.BROWSER &&
+        renderedContent == PrivateBrowsingRenderedContent.VIEW) identity.webView as? View else null
     val fullscreenView: View? get() = if (kind == PrivateBrowsingPresentationKind.BROWSER &&
         renderedContent == PrivateBrowsingRenderedContent.VIEW) identity.fullscreenView as? View else null
     /** Null denotes the exact empty/error or non-browser app shell, never an arbitrary absent View. */
@@ -105,7 +104,7 @@ internal interface PrivateBrowserPresentationBinding {
     fun isCovered(): Boolean = false
     fun isVisible(claim: PrivateBrowsingPresentationClaim): Boolean
     /** Include queued/native/STOPPING/BLOCKED/uncertain ordinary AND private capture obligations. */
-    fun captureAudioDisposition(view: WebView): PrivateBrowsingAudioDisposition
+    fun captureAudioDisposition(view: View): PrivateBrowsingAudioDisposition
 }
 
 /** A reattachment can reuse only the already-bound claim, never mint or restore claim authority. */

@@ -69,6 +69,29 @@ internal class BrowserVideoPresenceController(
         queue(value, generation, autoRetry = false)
     }
 
+    /**
+     * Promotes the current active document to PRESENT from a verified passive media cue without
+     * borrowing across tabs, epochs, or navigations.
+     */
+    fun notifyPassiveCuePresent(value: BrowserVideoPresenceTarget?) {
+        if (closed || value == null) return
+        val currentTarget = target ?: return
+        if (value.owner !== currentTarget.owner ||
+            value.document !== currentTarget.document ||
+            value.epoch != currentTarget.epoch ||
+            value.navigation != currentTarget.navigation
+        ) {
+            return
+        }
+        val expectedKey = Triple(currentTarget.owner, currentTarget.epoch, currentTarget.navigation)
+        if (currentTarget.document.observedPresent == expectedKey) return
+        generation++
+        cancelPending()
+        target = value
+        value.document.observedPresent = expectedKey
+        changed(BrowserVideoPresence.PRESENT)
+    }
+
     private fun queue(value: BrowserVideoPresenceTarget, token: Long, autoRetry: Boolean) {
         if (value.document.attempts >= MAX_PER_DOCUMENT) return
         if (autoRetry && value.document.autoAttempts >= MAX_AUTO_PER_DOCUMENT) return

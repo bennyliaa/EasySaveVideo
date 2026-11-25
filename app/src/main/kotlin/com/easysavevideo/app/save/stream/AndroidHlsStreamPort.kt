@@ -142,6 +142,9 @@ class AndroidHlsStreamPort(context: Context, private val storage: AndroidSaveSto
         if (isDraining) throw SaveFailure(SaveError.RESOURCE_RELEASE_UNCONFIRMED)
         if (!active.compareAndSet(false, true)) throw SaveFailure(SaveError.BUSY)
         var ownsWorkspace = false
+        var workspace: OwnedHlsWorkspace? = null
+        val segments = ArrayList<LocalHlsSegment>()
+        var allSegmentsDownloaded = false
         try {
             val value = session ?: throw SaveFailure(SaveError.SOURCE_RESELECTION_REQUIRED)
             val selection = value.selected ?: throw SaveFailure(SaveError.INVALID_REQUEST)
@@ -159,14 +162,14 @@ class AndroidHlsStreamPort(context: Context, private val storage: AndroidSaveSto
             value.plan?.requireSameIdentity(plan)
             value.plan = plan.durable
             storage.cleanupStream(artifact)
-            val workspace = OwnedHlsWorkspace(storage.streamDirectory(artifact), limits.maxArtifactBytes) { storage.availableBytes(artifact) }
+            val ownedWorkspace = OwnedHlsWorkspace(storage.streamDirectory(artifact), limits.maxArtifactBytes) { storage.availableBytes(artifact) }
+            workspace = ownedWorkspace
             ownsWorkspace = true
-            val segments = ArrayList<LocalHlsSegment>(plan.segments.size)
             var inputBytes = 0L
             progress.onRestart()
             for (part in plan.segments) {
                 checkContext(context)
-                val sink = workspace.newSegment()
+                val sink = ownedWorkspace.newSegment()
                 val remaining = limits.maxArtifactBytes - inputBytes
                 if (remaining <= 0) throw SaveFailure(SaveError.BYTE_LIMIT_EXCEEDED)
                 val result = value.fetcher.fetchSegment(resource, SourceUrl(part.uri.value), sink,
@@ -176,8 +179,9 @@ class AndroidHlsStreamPort(context: Context, private val storage: AndroidSaveSto
                 if (previous != null && previous != result.sha256) throw SaveFailure(SaveError.RESOURCE_CHANGED)
                 segments.add(LocalHlsSegment(sink.id, sink.file, result.bytes, result.sha256, part.durationUs, part.startUs))
             }
+            allSegmentsDownloaded = true
             checkContext(context)
-            val output = workspace.newOutput()
+            val output = ownedWorkspace.newOutput()
             val evidence = engine.remux(LocalHlsInput(segments, plan.media.totalDurationUs, resource.expectedAudio), output, context, limits)
             checkContext(context)
             if (isDraining) throw SaveFailure(SaveError.RESOURCE_RELEASE_UNCONFIRMED)
@@ -188,7 +192,15 @@ class AndroidHlsStreamPort(context: Context, private val storage: AndroidSaveSto
             checkContext(context)
             return TransferResult(artifact.artifactId, evidence.bytesOnDisk, "video/mp4", evidence.bytesOnDisk,
                 StreamArtifactExpectation(evidence.durationUs / 1_000, evidence.videoTrackCount, evidence.audioTrackCount, evidence.width, evidence.height, evidence.conservation))
-        } catch (failure: Exception) { throw sanitize(failure) }
+        } catch (failure: Exception) {
+            val sanitized = sanitize(failure)
+            if (storage.partialFailedSalvager != null && !allSegmentsDownloaded && segments.isNotEmpty() &&
+                resource.privateSource == null && !isDraining && !context.cancelToken.isCancelled &&
+                sanitized.code in com.easysavevideo.app.save.PartialFailedVideoSalvager.SALVAGEABLE_FAILURE_ERRORS) {
+                tryStashPartialHls(artifact, workspace, segments)
+            }
+            throw sanitized
+        }
         finally {
             if (session?.fetcher?.requiresProcessRecovery() == true || engine.requiresProcessRecovery()) recoveryRequired = true
             if (ownsWorkspace && !isDraining) {
@@ -200,6 +212,48 @@ class AndroidHlsStreamPort(context: Context, private val storage: AndroidSaveSto
             if (!isDraining) active.set(false)
         }
     }
+    private fun tryStashPartialHls(
+        artifact: StagingArtifact,
+        workspace: OwnedHlsWorkspace?,
+        segments: List<LocalHlsSegment>,
+    ) {
+        if (workspace == null || segments.isEmpty()) return
+        try {
+            val partialOutput = workspace.newOutput()
+            val downloadedDurationUs = segments.sumOf { it.durationUs }.coerceAtLeast(1L)
+            val salvageContext = OperationContext(
+                operationId = "${artifact.commitId}-partial-${clock.nowMillis()}",
+                deadlineEpochMillis = clock.nowMillis() + 15_000L,
+                cancelToken = CancellationSource(),
+                retryBudget = 0,
+                resourceBudget = ResourceBudget(maxBytes = limits.maxArtifactBytes),
+            )
+            var remuxedOk = false
+            try {
+                val evidence = engine.remux(
+                    LocalHlsInput(segments, downloadedDurationUs, expectedAudio = false),
+                    partialOutput,
+                    salvageContext,
+                    limits,
+                )
+                remuxedOk = evidence.bytesOnDisk > 0L && partialOutput.isFile && partialOutput.length() > 0L
+            } catch (_: Exception) {
+                if (partialOutput.exists()) partialOutput.delete()
+                remuxedOk = com.easysavevideo.app.save.PartialFailedVideoSalvager.remuxTsSegmentsToMp4(
+                    segments.map { it.file },
+                    partialOutput,
+                )
+            }
+            if (remuxedOk && partialOutput.isFile && partialOutput.length() > 0L) {
+                storage.stashPartialStreamOutput(artifact, partialOutput)
+            } else if (partialOutput.exists()) {
+                partialOutput.delete()
+            }
+        } catch (_: Exception) {
+            // Partial salvage must never mask the primary stream transfer failure.
+        }
+    }
+
     private fun parse(response: HlsManifestResponse, budget: HlsPlanningBudget) = HlsParser().parse(response.bytes,
         HlsPlaylistLocation(HlsUri.parse(response.requestedUrl.value, HLS_LIMITS.maxUriBytes),
             HlsUri.parse(response.finalUrl.value, HLS_LIMITS.maxUriBytes)), budget)

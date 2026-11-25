@@ -41,6 +41,7 @@ import com.easysavevideo.app.save.normalization.MovRemuxEvidence
 import com.easysavevideo.app.save.normalization.MovRemuxEngine
 import com.easysavevideo.app.save.AndroidDirectExecutionBridge
 import com.easysavevideo.app.save.DirectNormalizedOutputOwner
+import com.easysavevideo.app.save.SaveTitleSanitizer
 import com.easysavevideo.core.model.EpochClock
 import com.easysavevideo.app.storage.OwnedFileInputStream
 import com.easysavevideo.app.storage.OwnedFileOutputStream
@@ -64,6 +65,7 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
     // Canonical base: in the app process /data/user/0 resolves to /data/data, and the editor and segment
     // directories compare canonical paths against this exact root, never the context's alias.
     private val directory = initialization.at(SaveStorageInitializationStage.STORAGE_DIRECTORY) { File(context.applicationContext.noBackupFilesDir.canonicalFile, "save_m3_v1") }
+    @Volatile internal var partialFailedSalvager: ((source: File, workDir: File, alreadyRemuxed: Boolean) -> com.easysavevideo.app.save.PartialSalvagedVideo?)? = null
     private val helper: Database
     private val catalog: Catalog
     private val protocol: PrivateCommitProtocol
@@ -263,7 +265,97 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
     override fun listUnfinished(limit: Int): List<SaveRecord> = dbCall {
         records("state NOT IN ('SUCCEEDED','FAILED','CANCELLED')", limit)
     }
-    override fun listRecent(limit: Int): List<SaveRecord> = dbCall { records(null, limit) }
+    override fun listRecent(limit: Int): List<SaveRecord> = dbCall {
+        records("task_id NOT IN (SELECT task_id FROM save_task_hidden)", limit)
+    }
+
+    internal fun hideTasks(taskIds: Collection<String>, nowMillis: Long = System.currentTimeMillis()): Int = dbCall {
+        val ids = taskIds.asSequence()
+            .map { it.trim() }
+            .filter { it.length in 1..128 }
+            .distinct()
+            .toList()
+        if (ids.isEmpty()) return@dbCall 0
+        transaction { db ->
+            var hidden = 0
+            for (taskId in ids) {
+                val record = queryRecord("task_id=?", arrayOf(taskId)) ?: continue
+                if (!record.task.state.isTerminal) continue
+                val inserted = db.insertWithOnConflict(
+                    "save_task_hidden",
+                    null,
+                    ContentValues().apply {
+                        put("task_id", taskId)
+                        put("hidden_at", nowMillis)
+                    },
+                    SQLiteDatabase.CONFLICT_IGNORE,
+                )
+                if (inserted != -1L) hidden++
+            }
+            hidden
+        }
+    }
+
+    internal fun saveTaskTitle(taskId: String, displayTitle: String) {
+        val clean = SaveTitleSanitizer.sanitizeDisplayTitle(displayTitle) ?: return
+        val cleanTaskId = taskId.trim()
+        if (cleanTaskId.length !in 1..128) return
+        dbCall {
+            transaction { db ->
+                val record = queryRecord("task_id=?", arrayOf(cleanTaskId))
+                if (record != null && record.request.isPrivateNetwork) return@transaction
+                db.insertWithOnConflict(
+                    "save_task_metadata",
+                    null,
+                    ContentValues().apply {
+                        put("task_id", cleanTaskId)
+                        put("display_title", clean)
+                    },
+                    SQLiteDatabase.CONFLICT_REPLACE,
+                )
+            }
+        }
+    }
+
+    internal fun readTaskDisplayNames(records: List<SaveRecord>): Map<String, String> = dbCall {
+        if (records.isEmpty()) return@dbCall emptyMap()
+        val db = helper.readableDatabase
+        val taskIds = records.map { it.task.taskId }.distinct()
+        val metadataTitles = HashMap<String, String>(taskIds.size)
+        for (chunk in taskIds.chunked(200)) {
+            val placeholders = chunk.joinToString(",") { "?" }
+            db.rawQuery(
+                "SELECT task_id,display_title FROM save_task_metadata WHERE task_id IN ($placeholders)",
+                chunk.toTypedArray(),
+            ).use { c ->
+                while (c.moveToNext()) metadataTitles[c.getString(0)] = c.getString(1)
+            }
+        }
+        val commitIds = records.asSequence()
+            .filter { it.task.state == TaskState.SUCCEEDED }
+            .map { it.commitId }
+            .distinct()
+            .toList()
+        val libraryNames = HashMap<String, String>(commitIds.size)
+        for (chunk in commitIds.chunked(200)) {
+            val placeholders = chunk.joinToString(",") { "?" }
+            db.rawQuery(
+                "SELECT origin_commit_id,display_name FROM library_item WHERE lifecycle='READY' AND display_name IS NOT NULL AND origin_commit_id IN ($placeholders)",
+                chunk.toTypedArray(),
+            ).use { c ->
+                while (c.moveToNext()) libraryNames[c.getString(0)] = c.getString(1)
+            }
+        }
+        val out = LinkedHashMap<String, String>(records.size)
+        for (record in records) {
+            val taskId = record.task.taskId
+            val chosen = (if (record.task.state == TaskState.SUCCEEDED) libraryNames[record.commitId] else null)
+                ?: metadataTitles[taskId]
+            val formatted = SaveTitleSanitizer.formatTaskFileName(chosen)
+            if (formatted != null) out[taskId] = formatted
+        }
+        out
+    }
     /** Only items whose task was atomically published SUCCEEDED are visible to the user's private library. */
     fun visibleMedia(limit: Int): List<MediaCommitReceipt> = dbCall {
         require(limit in 1..1000)
@@ -298,6 +390,7 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
     override fun cleanup(artifact: StagingArtifact, committed: Boolean) = fileCall {
         ensureLegacyNormalizationArtifact(artifact)
         ensureNoWriter(artifact)
+        salvagePartialFailureBeforeCleanup(artifact, committed)
         protocol.cleanupStream(artifact)
         protocol.cleanup(artifact, committed)
     }
@@ -305,6 +398,97 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
     fun cleanupStream(artifact: StagingArtifact) = fileCall { ensureLegacyNormalizationArtifact(artifact); ensureNoWriter(artifact); protocol.cleanupStream(artifact) }
     fun adoptStreamOutput(artifact: StagingArtifact, output: File, context: OperationContext) = fileCall {
         ensureLegacyNormalizationArtifact(artifact); ensureNoWriter(artifact); protocol.adoptStreamOutput(artifact, output, context)
+    }
+    internal fun stashPartialStreamOutput(artifact: StagingArtifact, source: File) = fileCall {
+        ensureLegacyNormalizationArtifact(artifact)
+        ensureNoWriter(artifact)
+        if (!source.isFile || source.length() <= 0L) return@fileCall
+        val stagingDir = File(directory, "staging")
+        val dest = partialStashFile(artifact)
+        if (dest.isFile && dest.length() >= source.length()) return@fileCall
+        FileOutputStream(source, true).use { it.fd.sync() }
+        AndroidFileOps.replaceOwnedStaging(source, dest)
+        AndroidFileOps.syncDirectory(stagingDir)
+    }
+    private fun partialStashFile(artifact: StagingArtifact): File =
+        File(File(directory, "staging"), "${artifact.artifactId}.partial.mp4")
+
+    private fun salvagePartialFailureBeforeCleanup(artifact: StagingArtifact, committed: Boolean) {
+        val stagingDir = File(directory, "staging")
+        val partialStash = partialStashFile(artifact)
+        var createdTemp: File? = null
+        try {
+            val salvager = partialFailedSalvager
+            if (committed || salvager == null) return
+            val record = queryRecord("commit_id=?", arrayOf(artifact.commitId)) ?: return
+            if (record.task.state != TaskState.FAILED || record.request.isPrivateNetwork) return
+            if (record.task.method !in setOf(TaskMethod.DIRECT, TaskMethod.STREAM)) return
+            if (record.error !in com.easysavevideo.app.save.PartialFailedVideoSalvager.SALVAGEABLE_FAILURE_ERRORS) return
+            val alreadyPublished = helper.readableDatabase.rawQuery(
+                "SELECT 1 FROM library_item WHERE origin_commit_id=? LIMIT 1",
+                arrayOf(record.commitId),
+            ).use { it.moveToFirst() }
+            if (alreadyPublished) return
+
+            val candidate: File
+            val alreadyRemuxed: Boolean
+            if (partialStash.isFile && partialStash.length() > 0L) {
+                candidate = partialStash
+                alreadyRemuxed = true
+            } else if (record.task.method == TaskMethod.DIRECT) {
+                val staging = try { protocol.stagingFile(artifact) } catch (_: Exception) { null }
+                if (staging == null || !staging.isFile || staging.length() <= 0L) return
+                candidate = staging
+                alreadyRemuxed = false
+            } else {
+                return
+            }
+
+            val salvaged = try {
+                salvager(candidate, stagingDir, alreadyRemuxed)
+            } catch (_: Exception) {
+                null
+            } ?: return
+            if (salvaged.file != candidate) createdTemp = salvaged.file
+            if (salvaged.sizeBytes <= 0L || salvaged.durationMillis <= 0L || !salvaged.file.isFile) return
+
+            val mediaDir = File(directory, "media")
+            val mediaId = java.util.UUID.randomUUID().toString()
+            val dest = File(mediaDir, mediaId)
+            FileOutputStream(salvaged.file, true).use { it.fd.sync() }
+            AndroidFileOps.promoteNoReplace(salvaged.file, dest)
+            AndroidFileOps.syncDirectory(mediaDir)
+            try {
+                val published = transaction { db ->
+                    LibrarySchema.publishPartialFailed(
+                        db = db,
+                        record = record,
+                        mediaId = mediaId,
+                        sizeBytes = salvaged.sizeBytes,
+                        sha256 = salvaged.sha256,
+                        durationMillis = salvaged.durationMillis,
+                        width = salvaged.width,
+                        height = salvaged.height,
+                        atMillis = System.currentTimeMillis(),
+                    )
+                }
+                if (!published) {
+                    dest.delete()
+                    AndroidFileOps.syncDirectory(mediaDir)
+                }
+            } catch (failure: Exception) {
+                if (dest.exists()) {
+                    dest.delete()
+                    AndroidFileOps.syncDirectory(mediaDir)
+                }
+                throw failure
+            }
+        } catch (_: Exception) {
+            // Partial salvage must never mask or corrupt task cleanup state.
+        } finally {
+            createdTemp?.let { if (it.exists()) it.delete() }
+            if (partialStash.exists()) partialStash.delete()
+        }
     }
     /** Writable staging only. The path is generated locally and must match the durable ownership row. */
     /** Size-only network metadata; no path escapes into an untracked legacy reader. */
@@ -957,7 +1141,7 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
             put("record", NormalizationWorkspaceCodec.encode(row))
         }
     }
-    private class Database(context: Context, private val file: File) : SQLiteOpenHelper(context, file.absolutePath, null, 10,
+    private class Database(context: Context, private val file: File) : SQLiteOpenHelper(context, file.absolutePath, null, 12,
         DatabaseErrorHandler { throw SaveFailure(SaveError.JOURNAL_UNAVAILABLE) }) {
         override fun onConfigure(db: SQLiteDatabase) {
             // Legacy parent-table migration requires this before the version transaction.
@@ -983,6 +1167,8 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
             FolderDestinationSchema.migrate(db)
             DirectoryBatchSchema.create(db)
             NormalizationWorkspaceSchema.create(db)
+            createTaskUiTables(db)
+            createLibraryIncompleteTable(db)
         }
         override fun onOpen(db: SQLiteDatabase) {
             db.setForeignKeyConstraintsEnabled(true)
@@ -993,7 +1179,7 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
             }
         }
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            if (oldVersion !in 1..9 || newVersion != 10) throw SaveFailure(SaveError.JOURNAL_UNAVAILABLE)
+            if (oldVersion !in 1..11 || newVersion != 12) throw SaveFailure(SaveError.JOURNAL_UNAVAILABLE)
             // SQLiteOpenHelper rolls DDL, every backfilled row and user_version back together on failure.
             try {
                 if (oldVersion == 1) {
@@ -1010,10 +1196,30 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
                 if(oldVersion<7)FolderDestinationSchema.migrate(db)
                 if (oldVersion < 8) DirectoryBatchSchema.create(db)
                 if (oldVersion < 9) NormalizationWorkspaceSchema.create(db)
-                if (oldVersion > 1) LibrarySchema.createVaultMoveDisposition(db)
+                if (oldVersion in 2..9) LibrarySchema.createVaultMoveDisposition(db)
+                if (oldVersion in 3..10) {
+                    db.execSQL("""ALTER TABLE library_export_target ADD COLUMN file_name TEXT
+                        CHECK(file_name IS NULL OR length(CAST(file_name AS BLOB)) BETWEEN 1 AND 512)""")
+                }
+                if (oldVersion < 11) createTaskUiTables(db)
+                if (oldVersion < 12) createLibraryIncompleteTable(db)
                 EditSchema.requireForeignKeysValid(db)
             }
             catch (_: Exception) { throw SaveFailure(SaveError.JOURNAL_UNAVAILABLE) }
+        }
+        private fun createTaskUiTables(db: SQLiteDatabase) {
+            db.execSQL("""CREATE TABLE IF NOT EXISTS save_task_hidden(
+                task_id TEXT PRIMARY KEY NOT NULL REFERENCES save_tasks(task_id),
+                hidden_at INTEGER NOT NULL)""")
+            db.execSQL("""CREATE TABLE IF NOT EXISTS save_task_metadata(
+                task_id TEXT PRIMARY KEY NOT NULL REFERENCES save_tasks(task_id),
+                display_title TEXT NOT NULL CHECK(length(CAST(display_title AS BLOB)) BETWEEN 1 AND 512))""")
+        }
+        private fun createLibraryIncompleteTable(db: SQLiteDatabase) {
+            db.execSQL("""CREATE TABLE IF NOT EXISTS library_item_incomplete(
+                item_id TEXT PRIMARY KEY NOT NULL REFERENCES library_item(item_id),
+                failed_task_id TEXT,
+                created_at INTEGER NOT NULL)""")
         }
         override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) { throw SaveFailure(SaveError.JOURNAL_UNAVAILABLE) }
     }

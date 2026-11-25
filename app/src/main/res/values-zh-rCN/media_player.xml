@@ -35,6 +35,11 @@
     <string name="player_seek_forward_hud">前进 %1$d 秒</string>
     <string name="player_muted_badge">已静音</string>
     <string name="player_unmuted_badge">已取消静音</string>
+    <string name="player_zoom_badge">缩放 %1$s</string>
+    <string name="player_zoom_reset">恢复原始大小</string>
+    <string name="web_video_brightness_badge">亮度 %1$d%%</string>
+    <string name="web_video_volume_badge">音量 %1$d%%</string>
+    <string name="web_video_zoom_badge">缩放 %1$s</string>
     <string name="player_sheet_options_heading">播放设置</string>
     <string name="player_sheet_details_heading">视频信息</string>
     <string name="player_sheet_actions_heading">快捷操作</string>

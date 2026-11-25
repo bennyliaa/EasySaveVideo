@@ -151,9 +151,9 @@ class DebugSaveEvaluationOwnerTest {
         assertTrue(runtime.contains("armSelectionEvaluation(captured, admission, TaskMethod.STREAM)"))
         assertTrue(runtime.contains("lease.session, lease.pageId, lease::current"))
         val browser=source("main/kotlin/com/easysavevideo/app/browser/SystemBrowserHost.kt")
-        assertTrue(browser.indexOf("evaluationAdmission(entry.view)") < browser.indexOf("entry.view.loadUrl(address.value)"))
-        assertTrue(browser.contains("evaluationOwner?.documentStarted(current(entry), view)"))
-        assertTrue(browser.contains("evaluationOwner?.documentFinished(request, view, entry.inspectionDocument.revision)"))
+        assertTrue(browser.indexOf("evaluationAdmission(entry.view)") < browser.indexOf("entry.geckoSession.loadUri(address.value)"))
+        assertTrue(browser.contains("evaluationOwner?.documentStarted(current(entry), entry.view)"))
+        assertTrue(browser.contains("evaluationOwner?.documentFinished(request, entry.view, entry.inspectionDocument.revision)"))
         val release=source("release/kotlin/com/easysavevideo/app/ui/SaveEvaluationPanel.kt")
         assertFalse(release.contains("EsvButton"));assertFalse(release.contains("owner.begin"))
     }
@@ -169,7 +169,7 @@ class DebugSaveEvaluationOwnerTest {
     }
     @Test fun redirectAndRejectedQueuesHaveExplicitRevocationSeams() {
         val browser=java.io.File("src/main/kotlin/com/easysavevideo/app/browser/SystemBrowserHost.kt").readText()
-        assertTrue(browser.contains("if (request.isRedirect) { discoveryOrigins.invalidate(entry.context); evaluationOwner?.viewRemoved(view) }"))
+        assertTrue(browser.contains("if (request.isRedirect) { discoveryOrigins.invalidate(entry.context); evaluationOwner?.viewRemoved(entry.view) }"))
         val runtime=java.io.File("src/main/kotlin/com/easysavevideo/app/save/AndroidSaveRuntime.kt").readText()
         assertEquals(4,Regex("evaluationArm\\?\\.let\\(::abandonSaveEvaluation\\)").findAll(runtime).count())
         val stream=runtime.substringAfter("private fun chooseHlsVariantSelected(").substringBefore("fun cancel(")

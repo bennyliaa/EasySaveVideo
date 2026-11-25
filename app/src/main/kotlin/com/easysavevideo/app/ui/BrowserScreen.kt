@@ -46,6 +46,7 @@ import com.easysavevideo.app.browser.bookmarks.*
 import com.easysavevideo.app.browser.history.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.SolidColor
@@ -71,6 +72,7 @@ import com.easysavevideo.app.browser.SystemBrowserHost
 import com.easysavevideo.app.entitlements.DevelopmentEntitlementPanel
 import com.easysavevideo.app.theme.*
 import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.delay
 import com.easysavevideo.app.R
 import com.easysavevideo.core.model.*
 
@@ -294,7 +296,7 @@ fun BrowserScreen(
         onResumeHandled()
     }
     val backSelection = saveRuntime?.currentSelectionPresentationIdentity
-    BackHandler(enabled = (saveRuntime?.selection != null || historyOpen || bookmarksOpen || settingsOpen || browser.fullScreenView != null || browser.selectedView()?.canGoBack() == true)) {
+    BackHandler(enabled = (saveRuntime?.selection != null || historyOpen || bookmarksOpen || settingsOpen || browser.fullScreenView != null || browser.selectedCanGoBack())) {
         if (!rootActionAllowed()) return@BackHandler
         if (saveRuntime?.selection != null) {
             if (saveRuntime.currentSelectionPresentationIdentity === backSelection) saveRuntime.dismissSelection()
@@ -316,17 +318,35 @@ fun BrowserScreen(
     }
     val latestInspectorContent = rememberUpdatedState(inspectorContent)
     val inspectorPanel = remember { movableContentOf<Modifier, SaveSelectionPresentation> { modifier, presentation -> latestInspectorContent.value(modifier, presentation) } }
+    var webGestureFeedback by remember { mutableStateOf<WebVideoGestureFeedback?>(null) }
+    var webZoomScale by remember { mutableFloatStateOf(1f) }
+    var primaryGestureLayout by remember { mutableStateOf<FullscreenVideoGestureLayout?>(null) }
+    var overlayGestureLayout by remember { mutableStateOf<FullscreenVideoGestureLayout?>(null) }
+    LaunchedEffect(webGestureFeedback) {
+        if (webGestureFeedback != null) {
+            delay(900)
+            webGestureFeedback = null
+        }
+    }
     CompositionLocalProvider(LocalPrivatePresentation provides (privateMode || LocalPrivatePresentation.current)) {
     EsvBackdrop(Modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxSize().imePadding().onGloballyPositioned { onPresentationLayout() }) {
             val pane = responsivePaneLayout(maxWidth.value, maxHeight.value, LocalDensity.current.fontScale, visuals.spacingMedium.value)
             val wide = pane.split
+            val isFullscreen = browser.fullScreenView != null
+            LaunchedEffect(isFullscreen) {
+                if (!isFullscreen) {
+                    webGestureFeedback = null
+                    webZoomScale = 1f
+                    overlayGestureLayout = null
+                }
+            }
             val inspector = browserInspectorLayout(pane, saveRuntime?.selection != null,
                 saveRuntime?.preparingStream == true || saveRuntime?.hlsPreparation != null, settingsOpen || bookmarksOpen || historyOpen)
             Column(Modifier.fillMaxSize()) {
                 // PPT 9: one compact bar (back, forward, address, reload/stop, tab count, menu). The former
                 // header actions live in the inline menu below; it is not a popup window (private mode safe).
-                Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) visuals.spacingSmall else visuals.spacingExtraSmall, vertical = visuals.spacingExtraSmall),
+                if (!isFullscreen) Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) visuals.spacingSmall else visuals.spacingExtraSmall, vertical = visuals.spacingExtraSmall),
                     verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { if (rootActionAllowed()) browser.back() }, enabled = selected?.canGoBack == true && browser.selectedView() != null) {
                         Icon(EsvGlyphs.chevronStart, contentDescription = stringResource(R.string.flow_browserscreen_11))
@@ -411,6 +431,7 @@ fun BrowserScreen(
                         Icon(EsvGlyphs.more, contentDescription = stringResource(if (moreControls) R.string.flow_less else R.string.flow_more))
                     }
                 }
+                if (!isFullscreen) {
                 if (selected?.loadState == BrowserLoadState.LOADING) LinearProgressIndicator(
                     progress = { selected.progressPercent.coerceIn(0, 100) / 100f }, modifier = Modifier.fillMaxWidth(),
                     color = visuals.colors.accent, trackColor = visuals.colors.border)
@@ -527,18 +548,74 @@ fun BrowserScreen(
                         EsvButton(stringResource(R.string.flow_browserscreen_15), onClick = { if (rootActionAllowed()) browser.dismissNotice() })
                     }
                 }
-                // Fixed sibling slot: the existing AndroidView below is never moved to another branch.
+                if (!browser.isPrivateMode && !privateMode && browser.challengeThirdPartyCookieHint && !settings.browser.acceptThirdPartyCookies) {
+                    Column(Modifier.fillMaxWidth().background(visuals.colors.surface)) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(
+                                horizontal = if (wide) visuals.spacingMedium else visuals.spacingCompact,
+                                vertical = visuals.spacingSmall,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(visuals.spacingExtraSmall),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(visuals.spacingSmall),
+                            ) {
+                                EsvText(
+                                    stringResource(R.string.browser_challenge_third_party_cookie_hint),
+                                    modifier = Modifier.weight(1f),
+                                    style = visuals.captionTextStyle,
+                                )
+                                IconButton(onClick = { if (rootActionAllowed()) browser.dismissChallengeThirdPartyCookieHint() }) {
+                                    Icon(
+                                        EsvGlyphs.close,
+                                        contentDescription = stringResource(R.string.browser_challenge_dismiss),
+                                        modifier = Modifier.size(visuals.iconSize),
+                                        tint = visuals.colors.muted,
+                                    )
+                                }
+                            }
+                            EsvSecondaryButton(
+                                text = stringResource(R.string.browser_challenge_enable_and_reload),
+                                onClick = {
+                                    if (rootActionAllowed() && settingsEditable) {
+                                        onSettings(SettingsEdit.BrowserThirdPartyCookies(true))
+                                        browser.reload()
+                                    }
+                                },
+                                enabled = settingsEditable,
+                                maxLines = 2,
+                            )
+                        }
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(visuals.colors.border.copy(alpha = 0.2f)))
+                    }
+                }
+                }
+                // Fixed sibling slot: the existing AndroidView below stays mounted across fullscreen toggles.
                 Row(Modifier.weight(1f).fillMaxWidth()) {
-                    Box(Modifier.weight(1f).fillMaxHeight().padding(top = visuals.spacingSmall)) {
+                    Box(Modifier.weight(1f).fillMaxHeight().padding(top = if (isFullscreen) 0.dp else visuals.spacingSmall)) {
                         val revision = browser.viewRevision
                         val view = browser.selectedView()
                         val blockedPage = selected?.loadState in setOf(BrowserLoadState.FAILED, BrowserLoadState.CANCELLED, BrowserLoadState.RENDERER_UNAVAILABLE)
                         if (view != null && !blockedPage) key(selected?.context?.tabId, revision, view) {
                             AndroidView(factory = { context ->
-                                (view.parent as? ViewGroup)?.removeView(view)
-                                // Detach revokes the fixed View binding. Rebind the existing exact
-                                // covered claim before attachment; UI never captures a new claim.
-                                if (!privateMode || browser.beforePrivateViewAttachment(view)) view else View(context)
+                                FullscreenVideoGestureLayout(context).apply {
+                                    (view.parent as? ViewGroup)?.removeView(view)
+                                    // Detach revokes the fixed View binding. Rebind the existing exact
+                                    // covered claim before attachment; UI never captures a new claim.
+                                    val bound = if (!privateMode || browser.beforePrivateViewAttachment(view)) view else View(context)
+                                    setTargetView(bound)
+                                    setFullscreenActive(isFullscreen)
+                                    onFeedback = { webGestureFeedback = it }
+                                    onZoomChanged = { webZoomScale = it }
+                                    primaryGestureLayout = this
+                                }
+                            }, update = { container ->
+                                container.setFullscreenActive(isFullscreen)
+                                container.onFeedback = { webGestureFeedback = it }
+                                container.onZoomChanged = { webZoomScale = it }
+                                primaryGestureLayout = container
                             }, modifier = Modifier.fillMaxSize())
                         }
                         val showEmpty = view == null || blockedPage
@@ -590,25 +667,27 @@ fun BrowserScreen(
                             EsvText(stringResource(R.string.flow_browserscreen_21), style = visuals.captionTextStyle, color = visuals.colors.muted)
                         }
                     }
-                    if (inspector.sidePane) inspectorPanel(Modifier.width(pane.sideWidthDp.dp).fillMaxHeight(), SaveSelectionPresentation.INLINE)
-                    if (bookmarksOpen && wide && bookmarks != null) Box(Modifier.width(360.dp).fillMaxHeight().background(visuals.colors.surface)) {
-                        BookmarkPanel(bookmarks, bookmarkListState, onOpen = { item ->
-                            if (rootActionAllowed()) bookmarks.addressForOpen(item)?.let { target ->
-                                bookmarksOpen = false; editing = false; focus.clearFocus(); browser.navigate(target)
-                            }
-                        }, onClose = { if (rootActionAllowed()) { bookmarksOpen = false; focus.clearFocus() } }, canAct = ::rootActionAllowed)
-                    }
-                    if (historyOpen && wide && ordinaryHistory != null) Box(Modifier.width(360.dp).fillMaxHeight().background(visuals.colors.surface)) {
-                        HistoryPanel(ordinaryHistory, historyListState, onOpen = ::openHistory,
-                            onClose = { closeHistory(); focus.clearFocus() }, canAct = ::historyCanAct)
-                    }
-                    if (settingsOpen && wide) Box(Modifier.width(360.dp).fillMaxHeight().background(visuals.colors.surface)) {
-                        SettingsPanel(settings, onSettings, browser, onClose = { settingsOpen = false }, clearCookies = { confirmCookies = true },
-                            onManageProviders = { settingsOpen = false; onManageProviders() }, destinations = destinations, editable = settingsEditable)
+                    if (!isFullscreen) {
+                        if (inspector.sidePane) inspectorPanel(Modifier.width(pane.sideWidthDp.dp).fillMaxHeight(), SaveSelectionPresentation.INLINE)
+                        if (bookmarksOpen && wide && bookmarks != null) Box(Modifier.width(360.dp).fillMaxHeight().background(visuals.colors.surface)) {
+                            BookmarkPanel(bookmarks, bookmarkListState, onOpen = { item ->
+                                if (rootActionAllowed()) bookmarks.addressForOpen(item)?.let { target ->
+                                    bookmarksOpen = false; editing = false; focus.clearFocus(); browser.navigate(target)
+                                }
+                            }, onClose = { if (rootActionAllowed()) { bookmarksOpen = false; focus.clearFocus() } }, canAct = ::rootActionAllowed)
+                        }
+                        if (historyOpen && wide && ordinaryHistory != null) Box(Modifier.width(360.dp).fillMaxHeight().background(visuals.colors.surface)) {
+                            HistoryPanel(ordinaryHistory, historyListState, onOpen = ::openHistory,
+                                onClose = { closeHistory(); focus.clearFocus() }, canAct = ::historyCanAct)
+                        }
+                        if (settingsOpen && wide) Box(Modifier.width(360.dp).fillMaxHeight().background(visuals.colors.surface)) {
+                            SettingsPanel(settings, onSettings, browser, onClose = { settingsOpen = false }, clearCookies = { confirmCookies = true },
+                                onManageProviders = { settingsOpen = false; onManageProviders() }, destinations = destinations, editable = settingsEditable)
+                        }
                     }
                 }
                 // PPT 9: save / record action bar. Inspection stays user-triggered; presence is only a hint.
-                if (selected?.address != null) Column(Modifier.fillMaxWidth().background(visuals.colors.surface)) {
+                if (!isFullscreen && selected?.address != null) Column(Modifier.fillMaxWidth().background(visuals.colors.surface)) {
                     Box(Modifier.fillMaxWidth().height(1.dp).background(visuals.colors.border.copy(alpha = 0.2f)))
                     Column(Modifier.fillMaxWidth().padding(horizontal = if (wide) visuals.spacingMedium else visuals.spacingCompact, vertical = visuals.spacingSmall),
                         verticalArrangement = Arrangement.spacedBy(visuals.spacingExtraSmall)) {
@@ -679,12 +758,63 @@ fun BrowserScreen(
                 }
             }
             browser.fullScreenView?.let { view ->
-                Box(Modifier.fillMaxSize().background(visuals.colors.bg)) {
-                    AndroidView(factory = { context ->
-                        (view.parent as? ViewGroup)?.removeView(view)
-                        if (!privateMode || browser.beforePrivateViewAttachment(view)) view else View(context)
-                    }, modifier = Modifier.fillMaxSize())
-                    EsvButton(stringResource(R.string.flow_browserscreen_22), onClick = { if (rootActionAllowed() && browser.fullScreenView === view) browser.hideFullscreen() }, modifier = Modifier.align(Alignment.TopEnd).padding(visuals.spacingMedium))
+                Box(Modifier.fillMaxSize()) {
+                    if (view !== browser.selectedView()) {
+                        Box(Modifier.fillMaxSize().background(visuals.colors.bg)) {
+                            AndroidView(factory = { context ->
+                                FullscreenVideoGestureLayout(context).apply {
+                                    (view.parent as? ViewGroup)?.removeView(view)
+                                    val bound = if (!privateMode || browser.beforePrivateViewAttachment(view)) view else View(context)
+                                    setTargetView(bound)
+                                    setFullscreenActive(true)
+                                    onFeedback = { webGestureFeedback = it }
+                                    onZoomChanged = { webZoomScale = it }
+                                    overlayGestureLayout = this
+                                }
+                            }, update = { container ->
+                                container.setFullscreenActive(true)
+                                container.onFeedback = { webGestureFeedback = it }
+                                container.onZoomChanged = { webZoomScale = it }
+                                overlayGestureLayout = container
+                            }, modifier = Modifier.fillMaxSize())
+                        }
+                    }
+                    webGestureFeedback?.let { feedback ->
+                        val label = when (feedback.kind) {
+                            WebVideoGestureKind.BRIGHTNESS -> stringResource(R.string.web_video_brightness_badge, feedback.percent)
+                            WebVideoGestureKind.VOLUME -> stringResource(R.string.web_video_volume_badge, feedback.percent)
+                            WebVideoGestureKind.ZOOM -> stringResource(
+                                R.string.web_video_zoom_badge,
+                                VideoZoomTransformState(scale = feedback.zoomScale).formattedMultiplier(),
+                            )
+                        }
+                        Box(
+                            Modifier.align(Alignment.Center)
+                                .clip(RoundedCornerShape(visuals.sheetCorner))
+                                .background(esvDurationPillBg(), RoundedCornerShape(visuals.sheetCorner))
+                                .padding(horizontal = visuals.spacingMedium, vertical = visuals.spacingSmall),
+                        ) {
+                            EsvText(label, style = esvCompactBodyStyle(), color = esvDurationPillFg(), maxLines = 1)
+                        }
+                    }
+                    Row(
+                        Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(visuals.spacingMedium),
+                        horizontalArrangement = Arrangement.spacedBy(visuals.spacingSmall),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (webZoomScale > VideoZoomTransformState.ZOOM_ACTIVE_THRESHOLD) {
+                            EsvSecondaryButton(
+                                stringResource(R.string.player_zoom_reset),
+                                onClick = {
+                                    if (rootActionAllowed() && browser.fullScreenView === view) {
+                                        val activeHost = if (view === browser.selectedView()) primaryGestureLayout else overlayGestureLayout
+                                        activeHost?.resetZoom()
+                                    }
+                                },
+                            )
+                        }
+                        EsvButton(stringResource(R.string.flow_browserscreen_22), onClick = { if (rootActionAllowed() && browser.fullScreenView === view) browser.hideFullscreen() })
+                    }
                 }
             }
             // This is the actual AndroidView-containing subcomposition, not Main's outer apply.

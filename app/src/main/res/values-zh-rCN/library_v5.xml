@@ -25,6 +25,8 @@
     <string name="lib5_page">第 %1$d 页 · 每页最多 %2$d 个视频</string>
     <string name="lib5_pending_delete">%1$d 个已确认删除的项目仍待清理；尚未完成。</string>
     <string name="lib5_media_meta">MP4 · %1$s · %2$s</string>
+    <string name="lib5_incomplete_download">下载失败(部分)</string>
+    <string name="lib5_incomplete_download_detail">视频在下载途中失败，已保留已下载部分时长，点击可播放已保存内容。</string>
     <string name="lib5_thumbnails_load">加载缩略图</string>
     <string name="lib5_thumbnails_stop">停止加载缩略图</string>
     <string name="lib5_selected">已选择 %1$d 个视频</string>

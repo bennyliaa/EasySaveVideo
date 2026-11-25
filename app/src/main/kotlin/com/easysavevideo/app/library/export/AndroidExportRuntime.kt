@@ -183,6 +183,8 @@ class AndroidExportRuntime internal constructor(context: Context, private val st
         submit {
             journal.create(request); journal.reserve(request)
             if (cancelled.get()) { cancelPicker(request); return@submit }
+            val item = try { storage.library.item(ref.itemId) } catch (_: Exception) { null }
+            val suggestedName = com.easysavevideo.app.save.SaveTitleSanitizer.sanitizeExportFileName(item?.displayName, "EasySaveVideo.mp4")
             // The system picker can create a document before returning its URI. Persist that
             // possible side effect before launch, so process-death recovery never infers absence.
             journal.get(request.operationId)?.let { journal.put(it.copy(phase = ExportPhase.CREATE_INTENT)) }
@@ -195,7 +197,7 @@ class AndroidExportRuntime internal constructor(context: Context, private val st
                 try {
                     onLaunch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE); type = "video/mp4"
-                        putExtra(Intent.EXTRA_TITLE, "EasySaveVideo.mp4")
+                        putExtra(Intent.EXTRA_TITLE, suggestedName)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                     })
                 } catch (_: Exception) { pendingPickerResult = false; pendingSaf = null; cancelPrepared(request) }
@@ -237,7 +239,9 @@ class AndroidExportRuntime internal constructor(context: Context, private val st
         val cancelled = this.cancelled
         submit {
             val owner = LibraryShareOwner.get(application)
-            val intent = owner.prepare(storage, ref, shareId, cancelled::get, text.get(RuntimeMessageCopy.SHARE_CHOOSER_TITLE))
+            val item = try { storage.library.item(ref.itemId) } catch (_: Exception) { null }
+            val shareFileName = com.easysavevideo.app.save.SaveTitleSanitizer.sanitizeExportFileName(item?.displayName, "Shared video.mp4")
+            val intent = owner.prepare(storage, ref, shareId, cancelled::get, text.get(RuntimeMessageCopy.SHARE_CHOOSER_TITLE), shareFileName)
             main.post {
                 if (closed || cancelled.get()) {
                     submitControl { owner.revokeOperation(shareId) }
@@ -288,9 +292,18 @@ class AndroidExportRuntime internal constructor(context: Context, private val st
         state=state.copy(batchNames=items.map { it.displayName })
         submit {
             val owner=LibraryShareOwner.get(application)
+            val namesByItemId = items.associate {
+                it.itemId to com.easysavevideo.app.save.SaveTitleSanitizer.sanitizeExportFileName(it.displayName, "Shared video.mp4")
+            }
             var prepared=batch.prepare(object:ShareBatchPort<android.net.Uri> {
                 override fun current(id:String)=storage.library.item(id)
-                override fun prepare(ref:MediaReadRef,operationId:String,cancelled:()->Boolean)=owner.prepareUri(storage,ref,operationId,cancelled)
+                override fun prepare(ref:MediaReadRef,operationId:String,cancelled:()->Boolean)=owner.prepareUri(
+                    storage,
+                    ref,
+                    operationId,
+                    cancelled,
+                    namesByItemId[ref.itemId] ?: "Shared video.mp4",
+                )
                 override fun revoke(operationId:String)=owner.revokeOperation(operationId)
             })
             var expiresAt=0L

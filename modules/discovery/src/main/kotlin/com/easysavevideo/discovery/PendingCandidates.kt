@@ -10,10 +10,22 @@ data class PendingVideoCandidate(
     val provenance: Set<String>,
     val verification: VerificationSummary? = null,
     val verificationActive: Boolean = false,
+    val reason: PendingCandidateReason? = null,
+    val cue: PendingCandidateCue = PendingCandidateCue(),
 ) { override fun toString(): String = "PendingVideoCandidate([redacted])" }
 
 object PendingCandidatePolicy {
-    fun normalize(candidate: CandidateUrl, providerId: String, filters: SearchFilters): PendingVideoCandidate? {
+    fun normalize(candidate: CandidateUrl, providerId: String, filters: SearchFilters): PendingVideoCandidate? =
+        normalize(candidate, providerId, filters, "", null, null)
+
+    fun normalize(
+        candidate: CandidateUrl,
+        providerId: String,
+        filters: SearchFilters,
+        query: String,
+        reason: PendingCandidateReason? = null,
+        verification: VerificationSummary? = null,
+    ): PendingVideoCandidate? {
         requireId(providerId)
         // Unvalidated duration is unknown for actual video filtering, even if the source reports one.
         if (!filters.includeUnknownDuration || filters.sourceNamespaces.isNotEmpty() &&
@@ -41,7 +53,16 @@ object PendingCandidatePolicy {
                 reportedEngines = safeEngines,
             )
         }
-        return PendingVideoCandidate(digest(framed("candidate-url-v1", url)), url, metadata, setOf(providerId))
+        val cue = CandidateRelevanceScorer.scoreMetadata(url, metadata, query).cue
+        return PendingVideoCandidate(
+            candidateId = digest(framed("candidate-url-v1", url)),
+            canonicalPageUrl = url,
+            sourceReported = metadata,
+            provenance = setOf(providerId),
+            verification = verification,
+            reason = reason,
+            cue = cue,
+        )
     }
     private fun safeHttpsUrl(value: String): String? {
         if (value.length > 4096 || !isWellFormedUnicode(value)) return null
@@ -60,7 +81,12 @@ internal class PendingCandidatePool(private val capacity: Int) {
     private val values = linkedMapOf<String, PendingVideoCandidate>()
     init { require(capacity in 1..500) }
     val size: Int get() = values.size
-    fun snapshot(): List<PendingVideoCandidate> = values.values.map { it.copy(provenance = it.provenance.toSet()) }
+    fun snapshot(): List<PendingVideoCandidate> = snapshot("")
+    fun snapshot(query: String): List<PendingVideoCandidate> =
+        CandidateRelevanceScorer.sortPending(
+            values.values.map { it.copy(provenance = it.provenance.toSet()) },
+            query,
+        )
     fun add(candidates: List<PendingVideoCandidate>, confirmedUrls: Set<String>,
             confirmedIdentityAliases: Set<String> = emptySet()): Int {
         var added = 0
@@ -78,6 +104,9 @@ internal class PendingCandidatePool(private val capacity: Int) {
                 values[candidate.candidateId] = old.copy(
                     sourceReported = mergedMeta,
                     provenance = (old.provenance + candidate.provenance).take(32).toSet(),
+                    verification = candidate.verification ?: old.verification,
+                    reason = candidate.reason ?: old.reason,
+                    cue = CandidateRelevanceScorer.mergeCue(old.cue, candidate.cue),
                 )
             } else if (values.size < capacity) {
                 values[candidate.candidateId] = candidate.copy(provenance = candidate.provenance.toSet()); added++
@@ -92,12 +121,19 @@ internal class PendingCandidatePool(private val capacity: Int) {
         if (old == null) return incoming
         if (incoming == null) return old
         return old.copy(
+            reportedDurationMs = old.reportedDurationMs ?: incoming.reportedDurationMs,
             reportedThumbnailUrl = old.reportedThumbnailUrl ?: incoming.reportedThumbnailUrl,
             reportedEngines = (old.reportedEngines + incoming.reportedEngines).take(16).toSet(),
         )
     }
     fun mark(id: String, active: Boolean, summary: VerificationSummary? = null) {
-        values[id]?.let { values[id] = it.copy(verificationActive = active, verification = summary ?: it.verification) }
+        values[id]?.let {
+            values[id] = it.copy(
+                verificationActive = active,
+                verification = summary ?: it.verification,
+                reason = summary?.reason ?: it.reason,
+            )
+        }
     }
     fun removeProvider(id: String?) {
         if (id == null) { clear(); return }

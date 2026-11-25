@@ -20,13 +20,15 @@ class PrivateBrowsingPresentationSourceContractTest {
     }
     @Test fun normalPresentationDoesNotUseReadyOnlyCaptureOrInspectPageData() {
         val body = host.substringAfter("internal fun capturePrivateBrowsingPresentation()").substringBefore("internal fun bindPrivatePresentationInput(")
-        for (forbidden in listOf("saveInspectionPage(", "capturePrivateCaptureTarget(", "BrowserLoadState.READY", "view.url", "cookie(", "ensureEntry(", "loadUrl(", "entries["))
+        for (forbidden in listOf("saveInspectionPage(", "capturePrivateCaptureTarget(", "BrowserLoadState.READY", "entry.currentUrl", "cookie(", "ensureEntry(", "loadUri(", "entries["))
             assertFalse(forbidden, body.contains(forbidden))
         assertTrue(body.contains("entry?.captureDocumentIdentity")); assertTrue(body.contains("entry?.jsDocument"))
         assertTrue(body.contains("tab.epoch")); assertTrue(body.contains("interactionRevision"))
         assertTrue(body.contains("fullscreenOwner !== entry"))
-        assertTrue(body.contains("privateBrowsingRenderedContent(tab.loadState, entry != null,"))
-        assertTrue(body.contains("tab.address != null, fullscreen != null) ?: return null"))
+        assertTrue(body.contains("privateBrowsingRenderedContent("))
+        assertTrue(body.contains("tab.loadState, entry != null,"))
+        assertTrue(body.contains("tab.address != null, fullscreen != null,"))
+        assertTrue(body.contains(") ?: return null"))
         assertTrue(body.contains("view.parent == null && privateRuntime.isMuted(view)"))
     }
     @Test fun applicationShellIsBoundToTheNonBrowserRouteAndRequiresEveryPrivateViewDetached() {
@@ -48,23 +50,23 @@ class PrivateBrowsingPresentationSourceContractTest {
         val bind = host.substringAfter("internal fun bindPrivatePresentationInput(").substringBefore("internal fun beforePrivateViewAttachment(")
         assertTrue(bind.contains("if (view !== claim.webView) privateRuntime.revokeViewInput(view)"))
         assertTrue(bind.contains("privateRuntime.mute(view)"))
-        assertTrue(bind.contains("claim.webView?.let { privateRuntime.bindViewInput"))
+        assertTrue(bind.contains("(claim.webView as? GeckoView)?.let { privateRuntime.bindViewInput"))
         val presentation = File(root, "src/main/kotlin/com/easysavevideo/app/browser/privacy/PrivateBrowsingPresentation.kt").readText()
-        val getters = presentation.substringAfter("val webView: WebView?").substringBefore("override fun toString()")
+        val getters = presentation.substringAfter("val webView: View?").substringBefore("override fun toString()")
         assertEquals(2, Regex("renderedContent == PrivateBrowsingRenderedContent.VIEW").findAll(getters).count())
-        val renderer = host.substringAfter("override fun onRenderProcessGone(").substringBefore("private fun chrome(")
+        val renderer = host.substringAfter("private fun handleRendererLoss(").substringBefore("gs.promptDelegate")
         assertTrue(renderer.contains("if (privateSessionAffected) exitPrivateSession()"))
     }
     @Test fun privateViewIsRootBoundBeforePublicationAndNewConnectionsAreFenced() {
         val creation = runtime.substringAfter("fun createView(").substringBefore("fun viewReleased")
         assertTrue(creation.contains("inputLifetime: PrivateInputLifetime"))
-        assertTrue(creation.indexOf("PrivateProfileWebView(context, inputLifetime)") < creation.indexOf("viewOwnership.publish"))
+        assertTrue(creation.indexOf("PrivateProfileGeckoView(context, inputLifetime)") < creation.indexOf("viewOwnership.publish"))
         val input = runtime.substringAfter("override fun onCreateInputConnection(").substringBefore("override fun onDetachedFromWindow")
         assertTrue(input.indexOf("binding?.acquire()") < input.indexOf("super.onCreateInputConnection"))
         assertTrue(input.contains("if (admission == null) { sanitizePrivateEditorInfo(outAttrs); return null }"))
         assertTrue(input.contains("createPrivateInputConnection(outAttrs, admission, inputOwnerHandler)"))
         assertEquals(1, Regex("inputBinding.get\\(\\)").findAll(input).count())
-        val detach = runtime.substringAfter("override fun onDetachedFromWindow()").substringBefore("override fun destroy()")
+        val detach = runtime.substringAfter("override fun onDetachedFromWindow()").substringBefore("fun closeAndRelease()")
         assertTrue(detach.indexOf("revokeInput()") < detach.indexOf("super.onDetachedFromWindow()"))
     }
     @Test fun protectionAndReleaseRevokeInputBeforeProviderOrCaptureCallbacks() {
@@ -91,7 +93,7 @@ class PrivateBrowsingPresentationSourceContractTest {
             "PrivateBrowsingPresentationClaim(", "boundPrivatePresentation =", "issuedPrivatePresentation =",
             "privatePresentationGeneration =", "bindPrivatePresentationInput(", "viewRevision"))
             assertFalse(forbidden, attach.contains(forbidden))
-        val profileView = runtime.substringAfter("private class PrivateProfileWebView(")
+        val profileView = runtime.substringAfter("private class PrivateProfileGeckoView(")
         assertTrue(profileView.contains("private val inputLifetime: PrivateInputLifetime"))
         assertTrue(profileView.contains("PrivateWebViewInputBinding(inputLifetime, this, presentation)"))
     }
@@ -100,7 +102,7 @@ class PrivateBrowsingPresentationSourceContractTest {
         for (required in listOf("privateViews.keys.toList()", "it.parent == null", "privateRuntime.isMuted(it)",
             "quarantinedViews.none", "!privateReleaseFailed", "boundPrivatePresentation == null",
             "inputLifetime?.isAdmitted != true", "oldClaim.identity.hostGeneration !== privatePresentationGeneration",
-            "views.none(privateRuntime::hasViewInputBinding)", "fullscreenCallback == null", "jsDialog == null"))
+            "views.none(privateRuntime::hasViewInputBinding)", "fullscreenOwner == null", "jsDialog == null"))
             assertTrue(required, departure.contains(required))
         assertFalse(departure.contains("captureDrained = true"))
     }

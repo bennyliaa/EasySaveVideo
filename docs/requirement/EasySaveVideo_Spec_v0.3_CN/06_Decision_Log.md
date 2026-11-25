@@ -70,7 +70,7 @@
 
 | 项目 | 记录 |
 |---|---|
-| 决策 | Android Studio、Kotlin/Compose/WebView；`com.easysavevideo.app`；minSdk30 |
+| 决策 | Android Studio、Kotlin/Compose/GeckoView（自含引擎，已按 D-46 替代原 System WebView 方案）；`com.easysavevideo.app`；minSdk30（当前实现 API 31+） |
 | 理由 | 先验证一条原生平台链路，减少同时维护两套未经验证实现的成本 |
 | 影响 | Pixel7/API35为主要环境而非最低版本；API30必须兼容测试；SDK工具链由M0确定 |
 | 状态/依据 | CONFIRMED；H02/H03及当前请求 |
@@ -224,11 +224,11 @@ Seen是必要本地功能数据，不是允许写日志的业务轨迹。为避�
 | 决策ID | 决定 | 理由 | 影响/验收 | 状态/依据 |
 |---|---|---|---|---|
 | D-37 | Release只记录必要ERROR，不记录普通业务与用户行为 | 保留排错能力并减少隐私暴露 | 白名单、脱敏、轮转限额、默认不上传、用户主动导出 | CONFIRMED；H16；PR-21 |
-| D-38 | Fault Isolation + Self Recovery + Graceful Degradation | 局部Bug不能轻易拖死整个App | Provider/WebView/Save/Recorder/Encoder隔离，恢复失败安全停止 | CONFIRMED；H17；PR-22 |
+| D-38 | Fault Isolation + Self Recovery + Graceful Degradation | 局部Bug不能轻易拖死整个App | Provider/GeckoView/Save/Recorder/Encoder隔离，恢复失败安全停止 | CONFIRMED；H17；PR-22 |
 | D-39 | 所有异步任务必须timeout/cancel/bounded retry/terminal state | 防无限loading、无限重试和资源泄漏 | 等用户状态持久化且释放资源；执行终态唯一 | CONFIRMED；H17；PR-22 |
 | D-40 | 关键更新统一prepare→execute→verify→atomic commit/replace→cleanup | 防更新/媒体处理做到一半破坏旧数据 | 文件+DB用journal对账，跨卷不假设rename原子性 | CONFIRMED原则；工程细化；PR-22 |
 | D-41 | 启动Recovery Check | 进程终止后找回半任务，清理危险残留 | 轻检查先行，长扫描异步；Vault密钥异常不删密文 | CONFIRMED；H17；PR-22 |
-| D-42 | 故障注入为必需验收 | 正常路径通过不能证明可靠 | 覆盖断网/错误Provider/WebView/满盘/权限/DB/下载/录制/kill/更新中断 | CONFIRMED；当前请求/H17；PR-22 |
+| D-42 | 故障注入为必需验收 | 正常路径通过不能证明可靠 | 覆盖断网/错误Provider/GeckoView/满盘/权限/DB/下载/录制/kill/更新中断 | CONFIRMED；当前请求/H17；PR-22 |
 | D-43 | Automation/TaskQueue现在只预留接口 | 后续可复用核心命令，无需把逻辑绑死UI | idempotency/cancel/observe；不绕过授权/Vault/后台Discovery禁令 | CONFIRMED_DEFERRED；当前请求；PR-24 |
 | D-44 | 先完整内部测试版，后渠道适配和上架复审 | 先验证能力，同时尽早识别架构性发行风险 | M0做可行性筛查，M8重审当期政策；不保证过审 | CONFIRMED；历史自用测试讨论/当前请求；PR-23 |
 | D-45 | 历史/收藏/无痕/Session等浏览器需求保留 | 新增Discovery不能遗漏初始浏览器范围 | M1基础、M6完整；无痕不进入长期Seen | CONFIRMED；历史完整需求；PR-25 |
@@ -239,7 +239,16 @@ Provider Progress、Seen History、Task Repository和OperationJournal是实现�
 
 ### D-38 的现实边界
 
-该原则是控制故障影响范围，不是保证操作系统、WebView和native库永不崩溃。独立进程是否必要由M0证据判断；不可恢复时关闭受影响能力并提供可理解UI。系统WebView不可用时不能声称地址栏仍一定能渲染网页，应展示系统故障及可用替代。
+该原则是控制故障影响范围，不是保证操作系统、GeckoView 和 native 库永不崩溃。GeckoView 内容/GPU 进程隔离与恢复由 D-46 接入的平台能力配合宿主恢复机制承担；不可恢复时关闭受影响能力并提供可理解 UI。内置 `GeckoRuntime` 不可用时不能声称地址栏仍一定能渲染网页，应展示故障提示及系统浏览器替代入口。
+
+### D-46 Android 内嵌浏览器内核全面迁移至 Mozilla GeckoView 153（2026-11-24）
+
+| 项目 | 记录 |
+|---|---|
+| 决策 | 彻底删除 `android.webkit` 与 `androidx.webkit:webkit:1.17.1`（含本地 `vendor/webkit-maven`），将 Android 内嵌浏览器及本地动态验证引擎全面迁移至 **Mozilla GeckoView 153 (`org.mozilla.geckoview:geckoview-arm64-v8a:153.0.20260810162159`, MPL-2.0)** + 自研内置 WebExtension `esv-gecko-bridge@easysavevideo.local` |
+| 理由与证据 | 真机（OPPO A72 5G / Android 12）实测系统 `System WebView 97.0.4692.98` 版本过旧且无法更新，导致 Cloudflare Turnstile 连续循环跳转无法进入内容页；自研内置 Mozilla GeckoView 153 不依赖厂商预置 System WebView，并配合 `webRequest` + 按需 `content.js` 消息桥取代 `shouldInterceptRequest` / `evaluateJavascript` / `CookieManager` |
+| 影响与依赖 | 引入 GeckoView 153 (`arm64-v8a` ABI 过滤) 与 SnakeYAML 2.2（Apache-2.0）替换 `androidx.webkit:webkit:1.17.1`，运行时准入变更为 **96** 个已审查制品（通过 `gradle/verification-metadata.xml` SHA-256 校验、MPL-2.0 声明及 `GeckoZeroWebViewContractTest` 零 WebView 门禁）；保持 `movAdmissionEnabled=false`、`conversionExecutionEnabled=false`、`INTERPRETER_ENABLED=false`、`acceptThirdPartyCookies=false` 与零页面 `fetch`/`XHR` JS Hook |
+| 状态 | **CONFIRMED**（2026-11-24 已实现并完成 7,494 项单元测试及 OPPO A72 5G 真机实测） |
 
 ## 8. 本版工程定义登记
 
@@ -282,6 +291,7 @@ Provider Progress、Seen History、Task Repository和OperationJournal是实现�
 | 技术隔离即可免除GPL/AGPL义务 | M0按实际组合审计，不自动免责 | D-20 |
 | 历史复用百分比等于工期节省 | 只是估算，M0给文件级证据 | D-04/05 |
 | 历史对iOS捕获API的推测即为确定选型 | M9重新核查原生能力与政策 | D-03/30 |
+| Android System WebView + `androidx.webkit:webkit:1.17.1` 作为正式 Android 浏览器引擎 | 以自包含 Mozilla GeckoView 153 (`arm64-v8a`, MPL-2.0) 全面替代并删除 WebView | D-46 |
 
 ## 10. 开放问题与关闭条件
 

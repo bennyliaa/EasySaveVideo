@@ -46,7 +46,7 @@ class BrowserSettingsContractTest {
     @Test fun actualHostSemanticsAndStoreKeysRemainInTheExistingOwners() {
         val host=source("browser/SystemBrowserHost.kt")
         assertTrue(host.contains("fun applySettings(value: BrowserSettings)"))
-        for(x in listOf("javaScriptEnabled", "setAcceptThirdPartyCookies", "maxActiveWebViews"))assertTrue(host.contains(x))
+        for(x in listOf("javaScriptEnabled", "applyThirdPartyCookies", "maxActiveWebViews"))assertTrue(host.contains(x))
         assertTrue(source("MainActivity.kt").contains("if (settings.browser.restoreTabs) browser.restore(checkpoint)"))
         assertTrue(source("storage/BrowserPersistence.kt").contains("restoreTabs"))
         val store=source("storage/AndroidStores.kt")

@@ -31,8 +31,8 @@ class DiscoveryNoticeSourceContractTest {
 
     @Test fun existingNoticeLifetimeAndReadOnlyControlPublicationStayOwnedByTheController() {
         val controller = source("discovery/AndroidDiscoveryController.kt")
-        // Six original resets plus the numbered pager's materialized-page jump (UI V1).
-        assertEquals(7, Regex("notice = null").findAll(controller).count())
+        // Six original resets, the numbered pager's materialized-page jump (UI V1), and Mode 1 clear results.
+        assertEquals(8, Regex("notice = null").findAll(controller).count())
         assertTrue(controller.contains("notice = notice,"))
         val fence = controller.substringAfter("private fun fenceSourceConfiguration()").substringBefore("private fun loadedSourceConfiguration")
         assertTrue(fence.contains("state = state.copy("))

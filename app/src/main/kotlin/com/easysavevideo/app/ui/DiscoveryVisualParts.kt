@@ -71,14 +71,14 @@ internal fun discoveryPageWindow(current: Int, materialized: Int, slots: Int = 5
 @Composable
 internal fun DiscoveryBrandHeader(modifier: Modifier = Modifier) {
     val v = LocalEsvVisuals.current
-    Row(modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.Center,
+    Row(modifier.fillMaxWidth().padding(vertical = 1.dp), horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically) {
-        EsvBrandMark(v.iconSize * 1.75f)
+        EsvBrandMark(v.iconSize * 1.35f)
         Spacer(Modifier.width(v.spacingSmall))
         Column {
             val name = stringResource(R.string.ui_app_name)
             val latin = stringResource(R.string.discovery_visual_brand_latin)
-            EsvText(name, style = v.titleTextStyle)
+            EsvText(name, style = v.sectionTextStyle)
             // The Latin brand line is a subtitle only where the localized name differs (zh-CN).
             if (latin != name) EsvText(latin, style = v.captionTextStyle, color = v.colors.accent)
         }
@@ -340,7 +340,7 @@ internal fun DiscoveryFilterChipRow(sourceSummary: String, policy: String, onOpe
         Box(
             modifier = Modifier
                 .weight(1f, fill = false)
-                .heightIn(min = 48.dp)
+                .heightIn(min = 38.dp)
                 .clip(chipShape)
                 .clickable(role = Role.Button, onClick = onOpen),
             contentAlignment = Alignment.Center,
@@ -350,7 +350,7 @@ internal fun DiscoveryFilterChipRow(sourceSummary: String, policy: String, onOpe
                     .clip(chipShape)
                     .background(v.colors.elevated, chipShape)
                     .border(v.borderWidth, v.colors.border.copy(alpha = 0.22f), chipShape)
-                    .padding(horizontal = v.spacingCompact, vertical = 6.dp),
+                    .padding(horizontal = v.spacingCompact, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
             ) {
@@ -371,7 +371,7 @@ internal fun DiscoveryFilterChipRow(sourceSummary: String, policy: String, onOpe
         }
         Box(
             modifier = Modifier
-                .heightIn(min = 48.dp)
+                .heightIn(min = 38.dp)
                 .clip(chipShape)
                 .clickable(role = Role.Button, onClick = onOpen),
             contentAlignment = Alignment.Center,
@@ -380,7 +380,7 @@ internal fun DiscoveryFilterChipRow(sourceSummary: String, policy: String, onOpe
                 modifier = Modifier
                     .clip(chipShape)
                     .background(v.colors.accent, chipShape)
-                    .padding(horizontal = v.spacingCompact, vertical = 6.dp),
+                    .padding(horizontal = v.spacingCompact, vertical = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -561,17 +561,17 @@ internal fun DiscoverySettingsButton(showLabel: Boolean = false) {
         androidx.compose.material3.IconButton(
             onClick = entry.open,
             enabled = entry.enabled,
-            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+            modifier = Modifier.sizeIn(minWidth = 40.dp, minHeight = 40.dp),
         ) {
             Icon(Icons.Default.Settings, contentDescription = label, tint = visuals.colors.text)
         }
     } else {
         Column(
             modifier = Modifier
-                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .sizeIn(minWidth = 40.dp, minHeight = 40.dp)
                 .clip(RoundedCornerShape(visuals.corner))
                 .clickable(enabled = entry.enabled, role = Role.Button, onClick = entry.open)
-                .padding(horizontal = visuals.spacingExtraSmall, vertical = visuals.spacingExtraSmall),
+                .padding(horizontal = visuals.spacingExtraSmall, vertical = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {

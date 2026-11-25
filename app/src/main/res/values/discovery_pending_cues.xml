@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_pending_cues_scope_summary">Generic video webpage search · on-device local verification · unverified pages can still open in the built-in browser to play and detect media</string>
+    <string name="discovery_pending_reason_budget_exhausted">Pending: automatic verification limit reached for this page</string>
+    <string name="discovery_pending_reason_no_static_evidence">No video found on static page; open in browser to play and detect</string>
+    <string name="discovery_pending_reason_root_redirect_collapse">Returned to pending: page redirected to site home or entry page</string>
+    <string name="discovery_pending_reason_keyword_drift">Returned to pending: verified content did not match search keywords</string>
+    <string name="discovery_pending_reason_verification_failed">Local page check could not confirm video; open in browser to inspect</string>
+    <string name="discovery_pending_cues_header">Unverified cues:</string>
+    <string name="discovery_pending_cue_keyword_matched">Matches keywords</string>
+    <string name="discovery_pending_cue_video_url">Video webpage link</string>
+    <string name="discovery_pending_cue_duration">Duration reported</string>
+    <string name="discovery_pending_cue_duration_ms">Duration %1$d:%2$02d</string>
+    <string name="discovery_pending_cue_duration_hms">Duration %1$d:%2$02d:%3$02d</string>
+    <string name="discovery_pending_cue_thumbnail">Preview image reported</string>
+</resources>

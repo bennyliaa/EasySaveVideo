@@ -74,7 +74,7 @@ class LocalVerificationEngineTest {
         java.util.zip.GZIPOutputStream(out).use { it.write(html.toByteArray()) }
         val gz = out.toByteArray()
         val bombOut = java.io.ByteArrayOutputStream()
-        java.util.zip.GZIPOutputStream(bombOut).use { it.write((html + "x".repeat(20_000)).toByteArray()) }
+        java.util.zip.GZIPOutputStream(bombOut).use { it.write(("<html><body>" + "x".repeat(20_000) + html + "</body></html>").toByteArray()) }
         val bombGz = bombOut.toByteArray()
 
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)

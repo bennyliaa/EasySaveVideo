@@ -1,6 +1,6 @@
 # EasySaveVideo（ESV）
 
-视频发现、浏览、保存（① Direct / ② Stream / ③ Record）与私密管理工具。Android 先行：`com.easysavevideo.app`，Android 12 / API31 起，手机与平板，Kotlin + Compose + SystemWebView。
+视频发现、浏览、保存（① Direct / ② Stream / ③ Record）与私密管理工具。Android 先行：`com.easysavevideo.app`，Android 12 / API31 起，手机与平板，Kotlin + Compose + Mozilla GeckoView 153 (`arm64-v8a`)。
 
 - 正式开发目录 `D:/CodexProjects/EasySaveVideo`，本地只用 `main`；远端 `github.com/bennyliaa/EasySaveVideo`（private）。
 - 执行边界以 [AGENTS.md](AGENTS.md) 为准；接手先读 [开发交接](docs/handover/ESV_开发交接_2026-11-01.md)。
@@ -24,7 +24,7 @@
 
 | 路径 | 职责 |
 |---|---|
-| `app/` | Android 组合根：SystemWebView 浏览器、UI、保存/录制/编辑/媒体库/Vault 平台适配、存储 |
+| `app/` | Android 组合根：GeckoView 153 浏览器（含内置 `esv-gecko-bridge` WebExtension）、UI、保存/录制/编辑/媒体库/Vault 平台适配、存储 |
 | `modules/core-model/`、`modules/core-domain/` | 平台无关模型、命令、权益与状态机（不得引入 Android/Store/Provider 类型） |
 | `modules/ui-theme/` | ESV 视觉默认值与快照适配（运行时依赖已授权的 SkinKit Contract/Default 1.0.0 二进制） |
 | `modules/discovery/` | Provider 调度、候选验证、结果池、进度与 Seen History |
@@ -47,8 +47,8 @@
 
 | 路径 | 说明 |
 |---|---|
-| `vendor/` | 精确离线 Maven 构件：`maven/`（SkinKit 授权构件）、`media3-maven/`、`webkit-maven/`、`coil-maven/`、`tink-maven/` |
-| `third_party/` | `admitted-runtime.tsv`（95 项运行时准入）、各依赖许可证/NOTICE 与候选审查证据 |
+| `vendor/` | 精确离线 Maven 构件：`maven/`（SkinKit 授权构件）、`media3-maven/`、`coil-maven/`、`tink-maven/`（GeckoView 经 `maven.mozilla.org` + `verification-metadata.xml` SHA-256 严格核验接入，原 `webkit-maven/` 已删除） |
+| `third_party/` | `admitted-runtime.tsv`（96 项运行时准入）、`geckoview-153/`（MPL-2.0 与许可审查）、各依赖许可证/NOTICE 与候选审查证据 |
 
 ### 文档（可增补）
 
