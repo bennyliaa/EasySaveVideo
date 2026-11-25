@@ -81,8 +81,12 @@ class PrivateTaskActionsSourceContractTest {
         assertFalse(Regex("""R\.string\.flow_savetaskscreen_2\b""").containsMatchIn(screen))
         assertFalse(Regex("""R\.string\.ordinary_destination_history_title\b""").containsMatchIn(screen))
         val onClickCount = Regex("onClick = ").findAll(screen).count()
-        assertTrue(onClickCount >= 18)
+        assertTrue(onClickCount >= 17)
         assertEquals(onClickCount, Regex("onClick = \\{\\s*actions\\.run").findAll(screen).count())
+        assertTrue(screen.contains("onPrevious = { actions.run"))
+        assertTrue(screen.contains("onNext = { actions.run"))
+        assertTrue(screen.contains("onSelectPage = { page -> actions.run"))
+        assertTrue(screen.contains("onSelectPageSize = { size -> actions.run"))
         // List card tap & long-press selection must also stay inside the captured scope.
         assertEquals(1, Regex("onSelect = ").findAll(screen).count())
         assertEquals(1, Regex("onSelect = \\{\\s*actions\\.run").findAll(screen).count())

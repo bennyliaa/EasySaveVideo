@@ -179,6 +179,14 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     val focus = LocalFocusManager.current
     // The visit owns text; this attempt's epoch/revision changes only retire its callbacks.
     var addressText by remember(addressVisit) { mutableStateOf(controller.rememberedAddressDraft) }
+    LaunchedEffect(siteSearchMode, mode2State.restoredEntryUrl) {
+        val restored = mode2State.restoredEntryUrl
+        if (siteSearchMode && addressText.isBlank() && !restored.isNullOrBlank() && restored != controller.lastAutoRestoredMode2Url) {
+            addressText = restored
+            controller.updateRememberedAddressDraft(restored)
+            controller.markMode2AutoRestored(restored)
+        }
+    }
     var addressFeedback by remember(addressVisit) { mutableStateOf<DiscoveryAddressFeedback?>(null) }
     val addressInput = remember(addressAction) { DiscoveryAddressInput() }
     var addressToken by remember(addressInput) { mutableStateOf(addressInput.gate.token) }
@@ -205,6 +213,17 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
         }
     }
     val grid = rememberLazyGridState()
+    val pendingGrid = rememberLazyGridState()
+    val mode2Grid = rememberLazyGridState()
+    val newTabScroll = rememberScrollState()
+    val emptyBodyScroll = rememberScrollState()
+    var lastPendingQueryKey by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.profile.queryKey) {
+        if (lastPendingQueryKey != null && lastPendingQueryKey != state.profile.queryKey) {
+            pendingGrid.scrollToItem(0)
+        }
+        lastPendingQueryKey = state.profile.queryKey
+    }
     LaunchedEffect(options, state.controlTarget) {
         if (options && state.controlTarget != null) controller.refreshHistoryStatistics(state.controlTarget)
     }
@@ -226,7 +245,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     }
     fun search(): Boolean {
         if (siteSearchMode) {
-            val accepted = controller.mode2SiteController.searchKeyword(draft.query)
+            val accepted = controller.mode2SiteController.searchKeyword(draft.query, renderedAddress)
             if (accepted) { focus.clearFocus(); headerExpandedFor = null }
             return accepted
         }
@@ -790,80 +809,51 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
         }
     }
     val pagerContent: @Composable () -> Unit = {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            val pillShape = RoundedCornerShape(v.corner)
+        Column(
+            Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+        ) {
             val prevEnabled = state.ready && !state.storageUnavailable && state.pageIndex > 0
             val nextEnabled = state.ready && !state.storageUnavailable && !state.nextPagePending && DiscoveryPagerPolicy.canAdvance(state.pageIndex, state.materializedPages, state.status)
-            DiscoveryPagerRow(state.pageIndex, state.materializedPages,
-                enabled = state.ready && !state.storageUnavailable && !state.nextPagePending, slots = if (paneLayout.split) 7 else 5,
-                previous = {
-                    if (paneLayout.split) {
-                        IconButton(onClick = { controller.movePage(-1, state.controlTarget, state.pageIndex) }, enabled = prevEnabled,
-                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
-                            Icon(EsvGlyphs.chevronStart, contentDescription = stringResource(R.string.flow_discoveryscreen_17))
-                        }
-                    } else {
-                        Box(
-                            Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .clip(pillShape)
-                                .clickable(enabled = prevEnabled, role = Role.Button) {
-                                    controller.movePage(-1, state.controlTarget, state.pageIndex)
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                Modifier.heightIn(min = 36.dp)
-                                    .background(if (prevEnabled) v.colors.surface else v.colors.elevated, pillShape)
-                                    .border(v.borderWidth, esvCardBorderColor(), pillShape)
-                                    .padding(horizontal = v.spacingSmall),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                EsvText(stringResource(R.string.flow_discoveryscreen_17), style = esvChipStyle(), color = if (prevEnabled) v.colors.text else v.colors.muted, maxLines = 1)
-                            }
-                        }
-                    }
-                },
-                next = {
-                    if (paneLayout.split) {
-                        IconButton(onClick = { controller.movePage(1, state.controlTarget, state.pageIndex) }, enabled = nextEnabled,
-                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
-                            Icon(EsvGlyphs.chevron, contentDescription = stringResource(R.string.flow_discoveryscreen_19))
-                        }
-                    } else {
-                        Box(
-                            Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .clip(pillShape)
-                                .clickable(enabled = nextEnabled, role = Role.Button) {
-                                    controller.movePage(1, state.controlTarget, state.pageIndex)
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                Modifier.heightIn(min = 36.dp)
-                                    .background(if (nextEnabled) v.colors.surface else v.colors.elevated, pillShape)
-                                    .border(v.borderWidth, esvCardBorderColor(), pillShape)
-                                    .padding(horizontal = v.spacingSmall),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                EsvText(stringResource(R.string.flow_discoveryscreen_19), style = esvChipStyle(), color = if (nextEnabled) v.colors.text else v.colors.muted, maxLines = 1)
-                            }
-                        }
-                    }
-                },
-                onPage = { index ->
-                    when (index) {
-                        state.pageIndex - 1 -> controller.movePage(-1, state.controlTarget, state.pageIndex)
-                        state.pageIndex + 1 -> controller.movePage(1, state.controlTarget, state.pageIndex)
-                        else -> controller.showMaterializedPage(index, state.controlTarget, state.pageIndex)
-                    }
-                })
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall, Alignment.CenterHorizontally)) {
-                EsvText(if (state.materializedPages == 0) stringResource(R.string.discovery_pages_none)
-                    else stringResource(R.string.discovery_pages_materialized, state.pageIndex + 1, state.materializedPages), style = v.captionTextStyle,
-                    color = v.colors.muted, modifier = Modifier.align(Alignment.CenterVertically))
-                TextButton(onClick = controller::retry, enabled = state.ready && !state.storageUnavailable && !state.nextPagePending && !DiscoveryPagerPolicy.sourcesExhausted(state.status),
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.flow_discoveryscreen_20)) }
+            val pagerEnabled = state.ready && !state.storageUnavailable && !state.nextPagePending
+            val pageSummary = if (state.materializedPages == 0) {
+                stringResource(R.string.discovery_pages_none)
+            } else {
+                stringResource(R.string.discovery_pages_materialized, state.pageIndex + 1, state.materializedPages)
             }
+            if (state.materializedPages > 0) {
+                EsvPaginationBar(
+                    currentPage = state.pageIndex,
+                    totalPages = state.materializedPages,
+                    pageSize = settings.pageSize,
+                    enabled = pagerEnabled,
+                    prevEnabled = prevEnabled,
+                    nextEnabled = nextEnabled,
+                    onPrevious = { controller.movePage(-1, state.controlTarget, state.pageIndex) },
+                    onNext = { controller.movePage(1, state.controlTarget, state.pageIndex) },
+                    onSelectPage = { index ->
+                        when (index) {
+                            state.pageIndex - 1 -> controller.movePage(-1, state.controlTarget, state.pageIndex)
+                            state.pageIndex + 1 -> controller.movePage(1, state.controlTarget, state.pageIndex)
+                            else -> controller.showMaterializedPage(index, state.controlTarget, state.pageIndex)
+                        }
+                    },
+                    pageSizeChoices = ESV_PAGER_PAGE_SIZE_CHOICES,
+                    onSelectPageSize = if (settingsEditable) ({ onSettings(SettingsEdit.DiscoveryPageSizeSet(it)) }) else null,
+                    prevDescription = stringResource(R.string.flow_discoveryscreen_17),
+                    nextDescription = stringResource(R.string.flow_discoveryscreen_19),
+                    summaryDescription = pageSummary,
+                )
+            } else {
+                EsvText(pageSummary, style = v.captionTextStyle, color = v.colors.muted)
+            }
+            TextButton(
+                onClick = controller::retry,
+                enabled = state.ready && !state.storageUnavailable && !state.nextPagePending && !DiscoveryPagerPolicy.sourcesExhausted(state.status),
+                modifier = Modifier.heightIn(min = 36.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+            ) { Text(stringResource(R.string.flow_discoveryscreen_20)) }
         }
     }
     // PPT 8 tablet filter sidebar: the four exact policies, source and page size. It reuses the same
@@ -961,7 +951,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     }
     EsvBackdrop(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize().imePadding().padding(horizontal = if (paneLayout.split) v.spacingMedium else v.spacingCompact, vertical = v.spacingSmall), horizontalArrangement = Arrangement.spacedBy(v.spacingCompact)) {
-        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(if (paneLayout.split) v.spacingSmall else v.spacingExtraSmall)) {
+        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(if (paneLayout.split) v.spacingSmall else 4.dp)) {
             // The new-tab hero (brand, address, search) gets a larger but still finite viewport.
             val headerMaxHeight = if (newTab) (screenMaxHeight * .6f).coerceAtLeast(paneLayout.headerMaxHeightDp.dp) else paneLayout.headerMaxHeightDp.dp
             val headerMode = discoveryHeaderMode(measuredInputHeight, headerMaxHeight.value,
@@ -976,7 +966,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             DisposableEffect(Unit) { onDispose { headerInputFocused = false } }
             Column(Modifier.fillMaxWidth().onFocusChanged { headerInputFocused = it.hasFocus }
                 .onSizeChanged { size -> measuredInputHeight = with(density) { size.height.toDp().value } },
-                verticalArrangement = Arrangement.spacedBy(if (paneLayout.split) v.spacingSmall else v.spacingExtraSmall)) {
+                verticalArrangement = Arrangement.spacedBy(if (paneLayout.split) v.spacingSmall else 4.dp)) {
 
             // Narrow Discover: brand (new tab) and the Settings entry share one row; no lone gear row.
             if (newTab && !siteSearchMode) Box(Modifier.fillMaxWidth()) {
@@ -1009,23 +999,26 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                         }
                     }, enabled = addressActionCurrent(),
                         modifier = modifier.semantics { contentDescription = addressDescription },
-                        leadingIcon = { DiscoveryGlyph(EsvGlyphs.link, Modifier.size(18.dp)) },
+                        leadingIcon = { DiscoveryGlyph(EsvGlyphs.link, Modifier.size(16.dp)) },
                         placeholder = stringResource(if (siteSearchMode) R.string.discovery_site_mode_address_hint else R.string.discovery_visual_address_hint),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = { openAddress() }),
                         trailing = if (renderedAddress.isEmpty() && addressLayout.stackSearch) null else {
                             {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (renderedAddress.isNotEmpty()) InputClearButton(R.string.input_clear_address,
-                                        enabled = renderedAddress.isNotEmpty() && addressActionCurrent(), onClear = {
-                                            addressInput.clear(renderedAddressToken, addressActionCurrent(), renderedAddress.isNotEmpty()) { token ->
-                                                addressToken = token; addressText = ""; controller.clearRememberedAddressDraft(); addressFeedback = null
-                                            }
-                                        })
+                                    if (renderedAddress.isNotEmpty()) Box(Modifier.height(30.dp), contentAlignment = Alignment.Center) {
+                                        InputClearButton(R.string.input_clear_address,
+                                            enabled = renderedAddress.isNotEmpty() && addressActionCurrent(), onClear = {
+                                                addressInput.clear(renderedAddressToken, addressActionCurrent(), renderedAddress.isNotEmpty()) { token ->
+                                                    addressToken = token; addressText = ""; controller.clearRememberedAddressDraft(); addressFeedback = null
+                                                }
+                                            })
+                                    }
                                     if (!addressLayout.stackSearch) CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
                                         IconButton(onClick = openAddress, enabled = renderedAddress.isNotEmpty() && addressActionCurrent(),
-                                            modifier = Modifier.sizeIn(minWidth = 38.dp, minHeight = 38.dp)) {
+                                            modifier = Modifier.size(32.dp)) {
                                             Icon(EsvGlyphs.chevron, contentDescription = openLabel,
+                                                modifier = Modifier.size(18.dp),
                                                 tint = if (renderedAddress.isNotEmpty() && addressActionCurrent()) v.colors.accent else v.colors.muted)
                                         }
                                     }
@@ -1058,16 +1051,18 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                 DiscoveryCompactInputField(draft.query, onValueChange = { editText(DiscoveryFilterTextField.QUERY, it) },
                     enabled = editable,
                     modifier = modifier.semantics { contentDescription = queryDescription },
-                    leadingIcon = { DiscoveryGlyph(EsvGlyphs.search, Modifier.size(18.dp)) },
+                    leadingIcon = { DiscoveryGlyph(EsvGlyphs.search, Modifier.size(16.dp)) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { search() }),
                     trailing = if (draft.query.isEmpty()) null else {
                         {
-                            InputClearButton(R.string.input_clear_discovery,
-                                enabled = editable && draft.query.isNotEmpty() && currentQueryClearInteractive(),
-                                onClear = { if (currentQueryClearInteractive()) {
-                                    editClaim?.let { controller.clearFilterQuery(it, queryClearLifecycle) }
-                                } })
+                            Box(Modifier.height(30.dp), contentAlignment = Alignment.Center) {
+                                InputClearButton(R.string.input_clear_discovery,
+                                    enabled = editable && draft.query.isNotEmpty() && currentQueryClearInteractive(),
+                                    onClear = { if (currentQueryClearInteractive()) {
+                                        editClaim?.let { controller.clearFilterQuery(it, queryClearLifecycle) }
+                                    } })
+                            }
                         }
                     },
                     placeholder = stringResource(if (siteSearchMode) R.string.discovery_site_mode_query_hint else R.string.flow_discoveryscreen_4))
@@ -1095,8 +1090,8 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                                 disabledContainerColor = v.buttonDisabled.background,
                                 disabledContentColor = v.buttonDisabled.foreground,
                             ),
-                            contentPadding = PaddingValues(horizontal = v.spacingCompact, vertical = 6.dp),
-                            modifier = Modifier.heightIn(min = 38.dp),
+                            contentPadding = PaddingValues(horizontal = v.spacingCompact, vertical = 2.dp),
+                            modifier = Modifier.height(32.dp),
                         ) {
                             Text(
                                 text = searchLabel,
@@ -1184,6 +1179,9 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                             }
                             controller.mode2SiteController.clearResults()
                         },
+                        onClearScanRecord = {
+                            controller.mode2SiteController.clearCurrentScanRecord()
+                        },
                         onOpenItem = { item ->
                             if (mode2Interactive && !controller.blacklistStore.isBlockedUrl(item.pageUrl)) {
                                 onLink(item.pageUrl)
@@ -1195,12 +1193,41 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                         thumbnailFor = controller.mode2SiteController::thumbnailFor,
                         hasInputsToClear = renderedAddress.isNotEmpty() || draft.query.isNotBlank(),
                         onSelectPage = controller.mode2SiteController::goToPage,
+                        pageSizeChoices = ESV_PAGER_PAGE_SIZE_CHOICES,
+                        onSelectPageSize = controller.mode2SiteController::updatePageSize,
                         onContinueScan = { controller.mode2SiteController.continueScan() },
+                        onOpenChallengeInBrowser = { url ->
+                            if (mode2Interactive && !controller.blacklistStore.isBlockedUrl(url)) {
+                                onLink(url)
+                            }
+                        },
+                        onRetryChallengeScan = {
+                            if (mode2Interactive) {
+                                val target = (mode2State.challengeUrl ?: mode2State.restoredEntryUrl ?: renderedAddress).trim()
+                                if (target.isNotEmpty()) {
+                                    focus.clearFocus()
+                                    if (mode2State.activeKeyword.isNotBlank()) {
+                                        controller.mode2SiteController.searchKeyword(mode2State.activeKeyword, target)
+                                    } else {
+                                        controller.mode2SiteController.startSiteCrawl(target)
+                                    }
+                                }
+                            }
+                        },
+                        onBlacklistChallengeHost = { host ->
+                            if (mode2Interactive && host.isNotBlank()) {
+                                requestBlacklistConfirm(host, null)
+                            }
+                        },
+                        gridState = mode2Grid,
                     )
                 } else if (bodyState == DiscoveryBodyState.PENDING_CANDIDATES) {
                     // Candidate cards own their scrolling; the status area sits directly above them.
                     statusArea(columns)
-                    CompositionLocalProvider(LocalPendingCandidateFooter provides evaluationControls) {
+                    CompositionLocalProvider(
+                        LocalPendingCandidateFooter provides evaluationControls,
+                        LocalPendingCandidateGridState provides pendingGrid,
+                    ) {
                         PendingCandidateCards(state.pendingCandidates, columns, admission = state.pendingAdmission,
                             onEvaluate = onEvaluateCandidate?.let { action -> { candidate -> action(state.controlTarget, candidate, cardNavigationLifecycle) } }, onVerify = { candidate ->
                             controller.verifyCandidate(state.controlTarget, candidate) }, onLongClick = { candidate ->
@@ -1208,7 +1235,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                             controller.candidateUrl(state.controlTarget, candidate)?.let(onLink)
                         }
                     }
-                } else if (newTab) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                } else if (newTab) Column(Modifier.fillMaxSize().verticalScroll(newTabScroll),
                     verticalArrangement = Arrangement.spacedBy(if (paneLayout.split) v.spacingCompact else v.spacingSmall)) {
                     statusArea(null)
                     // PPT 6: quick entries and session-only recent searches. Startup/zero-source facts stay visible.
@@ -1232,7 +1259,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                     }
                     evaluationControls()
                 } else if (bodyState != DiscoveryBodyState.CONTENT) Column(
-                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(
+                    Modifier.fillMaxSize().verticalScroll(emptyBodyScroll).padding(
                         horizontal = if (paneLayout.split) v.spacingCompact else v.spacingSmall,
                         vertical = if (paneLayout.split) v.spacingCompact else v.spacingExtraSmall,
                     ),
@@ -1586,15 +1613,15 @@ private fun DiscoveryCompactInputField(
     }
     Row(
         modifier = modifier
-            .heightIn(min = 38.dp)
+            .heightIn(min = 32.dp)
             .background(if (enabled) v.colors.surface else v.colors.elevated, shape)
             .border(v.borderWidth, borderColor, shape)
-            .padding(start = v.spacingSmall, end = if (trailing != null) 2.dp else v.spacingSmall, top = 2.dp, bottom = 2.dp),
+            .padding(start = v.spacingSmall, end = if (trailing != null) 2.dp else v.spacingSmall, top = 1.dp, bottom = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
     ) {
         if (leadingIcon != null) leadingIcon()
-        Box(Modifier.weight(1f).padding(vertical = 4.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.weight(1f).padding(vertical = 2.dp), contentAlignment = Alignment.CenterStart) {
             if (value.isEmpty() && placeholder.isNotEmpty()) {
                 Text(
                     text = placeholder,

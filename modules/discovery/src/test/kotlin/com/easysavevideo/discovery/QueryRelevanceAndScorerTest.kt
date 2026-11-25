@@ -29,6 +29,30 @@ class QueryRelevanceAndScorerTest {
         assertTrue(QueryRelevanceMatcher.countKeywordHits("神秘海底纪录", null, "https://site.example/v", cjkTerms) > 0)
     }
 
+    @Test fun compactMatchingAndContextCountingCatchPunctuationAndMetadataCuesWithoutShortFalseHits() {
+        val spiderTerms = QueryRelevanceMatcher.parseQueryTerms("spiderman")!!
+        assertTrue(QueryRelevanceMatcher.countKeywordHits("Spider-Man: No Way Home", null, "https://site.example/v/1", spiderTerms) > 0)
+        assertTrue(QueryRelevanceMatcher.scoreTitle("Spider-Man: No Way Home", spiderTerms) > 0)
+
+        val tomTerms = QueryRelevanceMatcher.parseQueryTerms("猫和老鼠")!!
+        assertTrue(QueryRelevanceMatcher.countKeywordHits("经典动画：猫·和·老鼠", null, "https://site.example/v/2", tomTerms) > 0)
+
+        val resTerms = QueryRelevanceMatcher.parseQueryTerms("4k风景")!!
+        assertTrue(QueryRelevanceMatcher.countKeywordHits("4K 风景 航拍合集", null, "https://site.example/v/3", resTerms) > 0)
+
+        // Extra page/card context matches episodic video pages whose own <title> is generic.
+        val animeTerms = QueryRelevanceMatcher.parseQueryTerms("进击的巨人")!!
+        assertTrue(
+            QueryRelevanceMatcher.countKeywordHitsWithContext(
+                titleRaw = "第01集 - 高清播放",
+                descriptionRaw = null,
+                pageUrl = "https://site.example/play/9911",
+                extraTexts = listOf("进击的巨人 最终季", "热血 奇幻 进击的巨人"),
+                terms = animeTerms,
+            ) > 0,
+        )
+    }
+
     @Test fun opaqueIdVideoPageWithGenericOrMissingTitlePassesGroundingAndBackfillsMetadata() {
         val opaqueGeneric = CandidateUrl(
             "https://video.example.org/w/12345",

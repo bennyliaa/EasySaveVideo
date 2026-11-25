@@ -11,4 +11,8 @@
     <string name="settings_mode2_timeout_label">Scan round timeout</string>
     <string name="settings_mode2_timeout_value">%1$d s</string>
     <string name="settings_mode2_timeout_change">Change scan round timeout, current %1$d seconds</string>
+    <string name="settings_mode2_clear_records_title">Site scan records</string>
+    <string name="settings_mode2_clear_records_count">Saved scan checkpoints: %1$d</string>
+    <string name="settings_mode2_clear_records_button">Clear all site scan records</string>
+    <string name="settings_mode2_clear_records_done">All site scan records cleared.</string>
 </resources>

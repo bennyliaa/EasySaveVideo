@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
@@ -41,8 +42,47 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.easysavevideo.app.R
 import com.easysavevideo.app.theme.*
+
+internal val ESV_PAGER_PAGE_SIZE_CHOICES = listOf(10, 20, 30)
+
+internal fun compactPageWindow(current: Int, totalPages: Int, maxButtons: Int = 5): List<Int> {
+    if (totalPages <= 0) return emptyList()
+    val width = maxButtons.coerceAtLeast(1)
+    if (totalPages <= width) return (0 until totalPages).toList()
+    val clamped = current.coerceIn(0, totalPages - 1)
+    val start = (clamped - width / 2).coerceIn(0, totalPages - width)
+    return (start until start + width).toList()
+}
+
+internal fun chooseAdaptivePagerButtonCount(
+    availableWidthDp: Float,
+    fixedChromeWidthDp: Float,
+    pageWidthsForCount: (Int) -> List<Float>,
+    spacingDp: Float = 2f,
+    totalPages: Int,
+    maxButtons: Int = 5,
+    safetyMarginDp: Float = 4f,
+): Int {
+    if (totalPages <= 0) return 0
+    val upper = minOf(maxButtons.coerceAtLeast(1), totalPages)
+    val budget = (availableWidthDp - safetyMarginDp).coerceAtLeast(0f)
+    for (count in upper downTo 1) {
+        val widths = pageWidthsForCount(count)
+        // Outer Row has 6 fixed items (First, <, >, Last, [N]/Total, PerPage) plus widths.size page pills.
+        val totalWidth = fixedChromeWidthDp + widths.sum() + (5 + widths.size) * spacingDp
+        if (totalWidth <= budget) return count
+    }
+    return 1
+}
+
+internal fun parsePageJumpTarget(input: String, totalPages: Int): Int? {
+    if (totalPages <= 0) return null
+    val parsed = input.trim().toIntOrNull() ?: return null
+    return parsed.coerceIn(1, totalPages) - 1
+}
 
 /**
  * Pager slots for already materialized pages only (PPT 7: an unknown total never shows a fake last page).
@@ -328,6 +368,387 @@ internal fun DiscoveryPagerRow(pageIndex: Int, materializedPages: Int, enabled: 
     }
 }
 
+/** Unified compact single-row pagination bar: 首页 < 1 2 3 4 5 > 尾页  1/30  20/页 */
+@Composable
+internal fun EsvPaginationBar(
+    currentPage: Int,
+    totalPages: Int,
+    pageSize: Int,
+    enabled: Boolean,
+    onSelectPage: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    onPrevious: () -> Unit = { onSelectPage(currentPage - 1) },
+    onNext: () -> Unit = { onSelectPage(currentPage + 1) },
+    prevEnabled: Boolean = enabled && currentPage > 0,
+    nextEnabled: Boolean = enabled && totalPages > 1 && currentPage + 1 < totalPages,
+    pageSizeChoices: List<Int> = ESV_PAGER_PAGE_SIZE_CHOICES,
+    onSelectPageSize: ((Int) -> Unit)? = null,
+    prevDescription: String? = null,
+    nextDescription: String? = null,
+    summaryDescription: String? = null,
+) {
+    val safeTotal = totalPages.coerceAtLeast(1)
+    val clamped = currentPage.coerceIn(0, safeTotal - 1)
+    val v = LocalEsvVisuals.current
+    val pillShape = RoundedCornerShape(v.corner)
+    val pagerTextStyle = esvChipStyle().copy(fontSize = 13.sp, lineHeight = 16.sp)
+    val pagerSelectedStyle = pagerTextStyle.copy(fontWeight = FontWeight.SemiBold)
+    val pagerMenuStyle = esvCompactBodyStyle()
+    val controlHeightDp = 38
+    val firstLastMinWidthDp = 30
+    val navArrowMinWidthDp = 20
+    val pageNumMinWidthDp = 22
+    val perPageMinWidthDp = 36
+    val navHPaddingDp = 3
+    val labelHPaddingDp = 3
+    val spacingDp = 2f
+    val firstEnabled = enabled && clamped > 0
+    val lastEnabled = enabled && safeTotal > 1 && clamped < safeTotal - 1
+    val sizeMenuOpen = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val pageInput = androidx.compose.runtime.remember {
+        val text = (clamped + 1).toString()
+        androidx.compose.runtime.mutableStateOf(
+            androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length)),
+        )
+    }
+    val pageInputFocused = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val jumpDesc = stringResource(R.string.pager_jump_input_desc, safeTotal)
+    val firstLabel = stringResource(R.string.pager_first)
+    val lastLabel = stringResource(R.string.pager_last)
+    val perPageLabel = stringResource(R.string.pager_per_page, pageSize)
+    val totalSuffix = "/$safeTotal"
+    val hasPageSizeMenu = onSelectPageSize != null && pageSizeChoices.isNotEmpty()
+    val textMeasurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val digits = maxOf(pageInput.value.text.length, safeTotal.toString().length).coerceIn(1, 4)
+    val inputWidthDp = ((8f + digits * 8f) * density.fontScale.coerceAtLeast(1f)).coerceAtLeast(22f)
+
+    fun measureTextDp(text: String, style: androidx.compose.ui.text.TextStyle): Float {
+        val widthPx = textMeasurer.measure(
+            text = androidx.compose.ui.text.AnnotatedString(text),
+            style = style,
+            maxLines = 1,
+            softWrap = false,
+        ).size.width
+        return with(density) { widthPx.toDp().value }
+    }
+
+    fun pillWidthDp(text: String, minWidthDp: Int, hPaddingDp: Int, style: androidx.compose.ui.text.TextStyle): Float =
+        maxOf(minWidthDp.toFloat(), measureTextDp(text, style) + hPaddingDp * 2f)
+
+    androidx.compose.runtime.LaunchedEffect(clamped, safeTotal) {
+        if (!pageInputFocused.value) {
+            val text = (clamped + 1).toString()
+            pageInput.value = androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))
+        }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(pageInputFocused.value) {
+        if (pageInputFocused.value) {
+            val text = pageInput.value.text
+            pageInput.value = pageInput.value.copy(selection = androidx.compose.ui.text.TextRange(0, text.length))
+        }
+    }
+
+    fun submitPageJump(clearFocus: Boolean) {
+        val target = parsePageJumpTarget(pageInput.value.text, safeTotal)
+        if (target != null && enabled && safeTotal > 1 && target != clamped) {
+            val text = (target + 1).toString()
+            pageInput.value = androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))
+            onSelectPage(target)
+        } else {
+            val text = (clamped + 1).toString()
+            pageInput.value = androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))
+        }
+        if (clearFocus) focusManager.clearFocus()
+    }
+
+    BoxWithConstraints(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
+        val fixedChromeWidthDp =
+            pillWidthDp(firstLabel, firstLastMinWidthDp, labelHPaddingDp, pagerTextStyle) +
+                pillWidthDp("<", navArrowMinWidthDp, navHPaddingDp, pagerTextStyle) +
+                pillWidthDp(">", navArrowMinWidthDp, navHPaddingDp, pagerTextStyle) +
+                pillWidthDp(lastLabel, firstLastMinWidthDp, labelHPaddingDp, pagerTextStyle) +
+                (inputWidthDp + 1f + measureTextDp(totalSuffix, pagerTextStyle) + 1f) +
+                if (hasPageSizeMenu) {
+                    pillWidthDp(perPageLabel, perPageMinWidthDp, labelHPaddingDp, pagerTextStyle)
+                } else {
+                    measureTextDp(perPageLabel, pagerTextStyle)
+                }
+        val visibleButtonCount = chooseAdaptivePagerButtonCount(
+            availableWidthDp = maxWidth.value,
+            fixedChromeWidthDp = fixedChromeWidthDp,
+            pageWidthsForCount = { count ->
+                compactPageWindow(clamped, safeTotal, maxButtons = count).map { page ->
+                    val style = if (page == clamped) pagerSelectedStyle else pagerTextStyle
+                    pillWidthDp("${page + 1}", pageNumMinWidthDp, navHPaddingDp, style)
+                }
+            },
+            spacingDp = spacingDp,
+            totalPages = safeTotal,
+            maxButtons = 5,
+            safetyMarginDp = 3f,
+        )
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(spacingDp.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PagerPillButton(
+                text = firstLabel,
+                enabled = firstEnabled,
+                selected = false,
+                contentDescriptionText = null,
+                textStyle = pagerTextStyle,
+                minWidthDp = firstLastMinWidthDp,
+                minHeightDp = controlHeightDp,
+                horizontalPaddingDp = labelHPaddingDp,
+                onClick = { onSelectPage(0) },
+            )
+            PagerPillButton(
+                text = "<",
+                enabled = prevEnabled,
+                selected = false,
+                contentDescriptionText = prevDescription,
+                textStyle = pagerTextStyle,
+                minWidthDp = navArrowMinWidthDp,
+                minHeightDp = controlHeightDp,
+                horizontalPaddingDp = navHPaddingDp,
+                onClick = onPrevious,
+            )
+            compactPageWindow(clamped, safeTotal, maxButtons = visibleButtonCount).forEach { page ->
+                val current = page == clamped
+                val pageCd = stringResource(
+                    if (current) R.string.discovery_visual_page_current else R.string.discovery_visual_page_number,
+                    page + 1,
+                )
+                PagerPillButton(
+                    text = "${page + 1}",
+                    enabled = enabled && !current,
+                    selected = current,
+                    contentDescriptionText = pageCd,
+                    textStyle = pagerTextStyle,
+                    minWidthDp = pageNumMinWidthDp,
+                    minHeightDp = controlHeightDp,
+                    horizontalPaddingDp = navHPaddingDp,
+                    onClick = { onSelectPage(page) },
+                )
+            }
+            PagerPillButton(
+                text = ">",
+                enabled = nextEnabled,
+                selected = false,
+                contentDescriptionText = nextDescription,
+                textStyle = pagerTextStyle,
+                minWidthDp = navArrowMinWidthDp,
+                minHeightDp = controlHeightDp,
+                horizontalPaddingDp = navHPaddingDp,
+                onClick = onNext,
+            )
+            PagerPillButton(
+                text = lastLabel,
+                enabled = lastEnabled,
+                selected = false,
+                contentDescriptionText = null,
+                textStyle = pagerTextStyle,
+                minWidthDp = firstLastMinWidthDp,
+                minHeightDp = controlHeightDp,
+                horizontalPaddingDp = labelHPaddingDp,
+                onClick = { onSelectPage(safeTotal - 1) },
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(1.dp),
+                modifier = if (summaryDescription != null) {
+                    Modifier.semantics { contentDescription = summaryDescription }
+                } else {
+                    Modifier
+                },
+            ) {
+                Box(
+                    Modifier
+                        .width(inputWidthDp.dp)
+                        .height(controlHeightDp.dp)
+                        .clip(pillShape)
+                        .background(if (enabled) v.colors.surface else v.colors.elevated, pillShape)
+                        .border(
+                            v.borderWidth,
+                            if (pageInputFocused.value) v.colors.accent else esvCardBorderColor(),
+                            pillShape,
+                        )
+                        .padding(horizontal = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = pageInput.value,
+                        onValueChange = { raw ->
+                            val filtered = raw.text.filter { it.isDigit() }.take(5)
+                            pageInput.value = raw.copy(
+                                text = filtered,
+                                selection = androidx.compose.ui.text.TextRange(
+                                    raw.selection.start.coerceIn(0, filtered.length),
+                                    raw.selection.end.coerceIn(0, filtered.length),
+                                ),
+                            )
+                        },
+                        enabled = enabled,
+                        singleLine = true,
+                        textStyle = pagerTextStyle.copy(
+                            color = if (enabled) v.colors.text else v.colors.muted,
+                            textAlign = TextAlign.Center,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(v.colors.accent),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Go,
+                        ),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onGo = { submitPageJump(clearFocus = true) },
+                            onDone = { submitPageJump(clearFocus = true) },
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = jumpDesc }
+                            .onFocusChanged { state ->
+                                val nowFocused = state.isFocused
+                                if (nowFocused && !pageInputFocused.value) {
+                                    pageInputFocused.value = true
+                                    val t = pageInput.value.text
+                                    pageInput.value = pageInput.value.copy(selection = androidx.compose.ui.text.TextRange(0, t.length))
+                                } else if (pageInputFocused.value && !nowFocused) {
+                                    pageInputFocused.value = false
+                                    submitPageJump(clearFocus = false)
+                                } else {
+                                    pageInputFocused.value = nowFocused
+                                }
+                            },
+                    )
+                }
+                Text(
+                    text = totalSuffix,
+                    style = pagerTextStyle.copy(color = v.colors.muted),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            if (hasPageSizeMenu) {
+                Box {
+                    Box(
+                        Modifier
+                            .sizeIn(minWidth = perPageMinWidthDp.dp, minHeight = controlHeightDp.dp)
+                            .clip(pillShape)
+                            .background(if (enabled) v.colors.surface else v.colors.elevated, pillShape)
+                            .border(v.borderWidth, esvCardBorderColor(), pillShape)
+                            .clickable(enabled = enabled, role = Role.Button) { sizeMenuOpen.value = true }
+                            .padding(horizontal = labelHPaddingDp.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = perPageLabel,
+                            style = pagerTextStyle.copy(color = if (enabled) v.colors.text else v.colors.muted),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    androidx.compose.material3.DropdownMenu(
+                        expanded = sizeMenuOpen.value && enabled, onDismissRequest = { sizeMenuOpen.value = false },
+                        modifier = Modifier.background(v.colors.elevated)) { com.easysavevideo.app.ui.shell.EsvWindowLocale {
+                            pageSizeChoices.distinct().forEach { choice ->
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(R.string.pager_per_page, choice),
+                                            style = pagerMenuStyle.copy(
+                                                color = if (choice == pageSize) v.colors.accent else v.colors.text,
+                                                fontWeight = if (choice == pageSize) FontWeight.SemiBold else FontWeight.Normal,
+                                            ),
+                                        )
+                                    },
+                                    onClick = {
+                                        sizeMenuOpen.value = false
+                                        if (choice != pageSize) onSelectPageSize?.invoke(choice)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = perPageLabel,
+                    style = pagerTextStyle.copy(color = v.colors.muted),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PagerPillButton(
+    text: String,
+    enabled: Boolean,
+    selected: Boolean,
+    contentDescriptionText: String?,
+    textStyle: androidx.compose.ui.text.TextStyle,
+    minWidthDp: Int = 24,
+    minHeightDp: Int = 38,
+    horizontalPaddingDp: Int = 4,
+    onClick: () -> Unit,
+) {
+    val v = LocalEsvVisuals.current
+    val pillShape = RoundedCornerShape(v.corner)
+    val bgColor = when {
+        selected -> v.colors.accent
+        enabled -> v.colors.surface
+        else -> v.colors.elevated
+    }
+    val borderColor = if (selected) v.colors.accent else esvCardBorderColor()
+    val fgColor = when {
+        selected -> v.colors.onAccent
+        enabled -> v.colors.text
+        else -> v.colors.muted
+    }
+    Box(
+        modifier = Modifier
+            .sizeIn(minWidth = minWidthDp.dp, minHeight = minHeightDp.dp)
+            .clip(pillShape)
+            .background(bgColor, pillShape)
+            .border(v.borderWidth, borderColor, pillShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .then(
+                if (contentDescriptionText != null) {
+                    Modifier.semantics {
+                        contentDescription = contentDescriptionText
+                        if (selected) this.selected = true
+                    }
+                } else {
+                    Modifier.semantics {
+                        if (selected) this.selected = true
+                    }
+                },
+            )
+            .padding(horizontal = horizontalPaddingDp.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = textStyle.copy(
+                color = fgColor,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            ),
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
 /** Compact filter capsule bar under the phone search row (PPT 7); fits on one line at 360dp and wraps at 2x font. */
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
@@ -558,12 +979,16 @@ internal fun DiscoverySettingsButton(showLabel: Boolean = false) {
     val label = stringResource(R.string.ui_settings)
     val visuals = LocalEsvVisuals.current
     if (!showLabel) {
-        androidx.compose.material3.IconButton(
-            onClick = entry.open,
-            enabled = entry.enabled,
-            modifier = Modifier.sizeIn(minWidth = 40.dp, minHeight = 40.dp),
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.material3.LocalMinimumInteractiveComponentSize provides androidx.compose.ui.unit.Dp.Unspecified,
         ) {
-            Icon(Icons.Default.Settings, contentDescription = label, tint = visuals.colors.text)
+            androidx.compose.material3.IconButton(
+                onClick = entry.open,
+                enabled = entry.enabled,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(Icons.Default.Settings, contentDescription = label, modifier = Modifier.size(18.dp), tint = visuals.colors.text)
+            }
         }
     } else {
         Column(

@@ -354,6 +354,49 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
         urls
     }
 
+    internal fun libraryItemIdsForTasks(taskIds: Collection<String>): List<String> = dbCall {
+        val cleanIds = taskIds.asSequence()
+            .map { it.trim() }
+            .filter { it.length in 1..128 }
+            .distinct()
+            .toList()
+        if (cleanIds.isEmpty()) return@dbCall emptyList()
+        val db = helper.readableDatabase
+        val itemIds = LinkedHashSet<String>()
+        for (taskId in cleanIds) {
+            db.rawQuery(
+                """SELECT i.item_id FROM library_item i
+                   JOIN save_tasks t ON t.commit_id=i.origin_commit_id
+                   WHERE t.task_id=?""",
+                arrayOf(taskId),
+            ).use { c ->
+                while (c.moveToNext()) {
+                    c.getString(0)?.takeIf { it.isNotBlank() }?.let(itemIds::add)
+                }
+            }
+            db.rawQuery(
+                """SELECT m.media_id FROM save_media m
+                   JOIN save_tasks t ON t.commit_id=m.commit_id
+                   WHERE t.task_id=?""",
+                arrayOf(taskId),
+            ).use { c ->
+                while (c.moveToNext()) {
+                    c.getString(0)?.takeIf { it.isNotBlank() }?.let(itemIds::add)
+                }
+            }
+            db.rawQuery(
+                """SELECT inc.item_id FROM library_item_incomplete inc
+                   WHERE inc.failed_task_id=?""",
+                arrayOf(taskId),
+            ).use { c ->
+                while (c.moveToNext()) {
+                    c.getString(0)?.takeIf { it.isNotBlank() }?.let(itemIds::add)
+                }
+            }
+        }
+        itemIds.toList()
+    }
+
     internal fun readTaskDisplayNames(records: List<SaveRecord>): Map<String, String> = dbCall {
         if (records.isEmpty()) return@dbCall emptyMap()
         val db = helper.readableDatabase

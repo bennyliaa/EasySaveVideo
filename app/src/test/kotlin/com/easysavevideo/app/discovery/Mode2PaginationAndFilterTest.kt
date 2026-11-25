@@ -34,12 +34,10 @@ class Mode2PaginationAndFilterTest {
         server.start()
 
         val blacklistStore = SiteBlacklistStore.inMemoryForTest()
-        val hiddenStore = HiddenSiteSourceStore.inMemoryForTest()
         val crawler = BoundedSiteVideoCrawler(allowLoopbackForDebug = true)
         val executor = Executors.newSingleThreadExecutor()
         val controller = Mode2SiteDiscoveryController(
             blacklistStore = blacklistStore,
-            hiddenSourceStore = hiddenStore,
             crawler = crawler,
             dispatchToMain = { it() },
             executor = executor,
@@ -83,6 +81,196 @@ class Mode2PaginationAndFilterTest {
         } finally {
             controller.close()
             server.stop(0)
+        }
+    }
+
+    @Test fun stopMidScanPreservesContinuationSoContinueScanResumesRelayRound() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+
+        server.createContext("/robots.txt") { ex ->
+            ex.sendResponseHeaders(404, -1)
+            ex.close()
+        }
+        server.createContext("/") { ex ->
+            val links = (1..20).joinToString("") { "<a href=\"/video/BV100$it\">Relay Clip $it</a>" }
+            val html = "<html><body>$links</body></html>".toByteArray()
+            ex.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+            ex.sendResponseHeaders(200, html.size.toLong())
+            ex.responseBody.use { it.write(html) }
+        }
+        for (i in 1..20) {
+            server.createContext("/video/BV100$i") { ex ->
+                Thread.sleep(80L)
+                val html = "<html><head><title>Relay Clip $i</title></head><body><video src='https://cdn.example.org/$i.mp4'></video></body></html>".toByteArray()
+                ex.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+                ex.sendResponseHeaders(200, html.size.toLong())
+                ex.responseBody.use { it.write(html) }
+            }
+        }
+        server.start()
+
+        val blacklistStore = SiteBlacklistStore.inMemoryForTest()
+        val crawler = BoundedSiteVideoCrawler(allowLoopbackForDebug = true)
+        val executor = Executors.newSingleThreadExecutor()
+        val controller = Mode2SiteDiscoveryController(
+            blacklistStore = blacklistStore,
+            crawler = crawler,
+            dispatchToMain = { it() },
+            executor = executor,
+            ownsCrawler = true,
+        )
+
+        try {
+            controller.updateCrawlBudget(maxPages = 24, maxMainSitePages = 16, roundTimeoutSeconds = 20)
+            assertTrue(controller.startSiteCrawl("http://127.0.0.1:$port/"))
+            awaitState(controller) { it.items.isNotEmpty() }
+
+            controller.stop()
+            awaitState(controller) { !it.searching && it.canContinueScan }
+            assertEquals(Mode2StatusKind.STOPPED, controller.state.statusMessageKey)
+            assertEquals(1, controller.state.scanRound)
+            assertTrue(controller.state.remainingQueueCount > 0)
+            val stoppedItemCount = controller.state.items.size
+            assertTrue(stoppedItemCount in 1..19)
+
+            assertTrue(controller.continueScan())
+            awaitState(controller) { !it.searching && it.scanRound == 2 && it.statusMessageKey == Mode2StatusKind.COMPLETED }
+            assertEquals(20, controller.state.items.size)
+            assertFalse(controller.state.canContinueScan)
+            assertEquals(0, controller.state.remainingQueueCount)
+        } finally {
+            controller.close()
+            server.stop(0)
+        }
+    }
+
+    @Test fun challengeBlockedOnEntryAndMidScanRetainsTargetUrlWithoutEmptyCheckpoint() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        var serveChallenge = true
+
+        server.createContext("/robots.txt") { ex ->
+            ex.sendResponseHeaders(404, -1)
+            ex.close()
+        }
+        server.createContext("/") { ex ->
+            if (serveChallenge) {
+                val body = "<html><head><title>Just a moment...</title></head><body>Verify you are human</body></html>".toByteArray()
+                ex.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+                ex.responseHeaders.add("cf-mitigated", "challenge")
+                ex.sendResponseHeaders(403, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            } else {
+                val body = "<html><body><a href=\"/watch/v1\">OK Clip</a><a href=\"/watch/v2\">Blocked Clip</a></body></html>".toByteArray()
+                ex.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+        }
+        server.createContext("/watch/v1") { ex ->
+            val html = "<html><head><title>OK Clip</title></head><body><video src='https://cdn.example.org/ok.mp4'></video></body></html>".toByteArray()
+            ex.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+            ex.sendResponseHeaders(200, html.size.toLong())
+            ex.responseBody.use { it.write(html) }
+        }
+        server.createContext("/watch/v2") { ex ->
+            val body = "<html><body>Challenge gate</body></html>".toByteArray()
+            ex.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+            ex.responseHeaders.add("cf-mitigated", "challenge")
+            ex.sendResponseHeaders(403, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        server.start()
+
+        val blacklistStore = SiteBlacklistStore.inMemoryForTest()
+        val crawler = BoundedSiteVideoCrawler(allowLoopbackForDebug = true)
+        val executor = Executors.newSingleThreadExecutor()
+        val controller = Mode2SiteDiscoveryController(
+            blacklistStore = blacklistStore,
+            crawler = crawler,
+            dispatchToMain = { it() },
+            executor = executor,
+            ownsCrawler = true,
+            checkpointStore = Mode2ScanCheckpointStore.inMemoryForTest(),
+        )
+
+        try {
+            val targetUrl = "http://127.0.0.1:$port/"
+            assertTrue(controller.startSiteCrawl(targetUrl))
+            awaitState(controller) { !it.searching && it.statusMessageKey == Mode2StatusKind.CHALLENGE_BLOCKED }
+            assertEquals(targetUrl, controller.state.challengeUrl)
+            assertEquals("127.0.0.1", controller.state.challengeHost)
+            assertEquals(0, controller.state.savedCheckpointCount)
+
+            // Mid-scan challenge retains partial video results while reporting the challenge target URL.
+            serveChallenge = false
+            assertTrue(controller.startSiteCrawl(targetUrl))
+            awaitState(controller) { !it.searching && it.statusMessageKey == Mode2StatusKind.COMPLETED }
+            assertEquals(1, controller.state.items.size)
+            assertEquals("127.0.0.1", controller.state.challengeHost)
+            assertEquals(targetUrl, controller.state.challengeUrl)
+
+            controller.clearResults()
+            assertNull(controller.state.challengeUrl)
+            assertNull(controller.state.challengeHost)
+        } finally {
+            controller.close()
+            server.stop(0)
+        }
+    }
+
+    @Test fun clearRestoredEntryUrlPreventsReRestoringClearedUrlAcrossUiVisits() {
+        val blacklistStore = SiteBlacklistStore.inMemoryForTest()
+        val crawler = BoundedSiteVideoCrawler(allowLoopbackForDebug = true)
+        val executor = Executors.newSingleThreadExecutor()
+        val backing = InMemoryStringBacking()
+        val store = Mode2ScanCheckpointStore(backing)
+        store.put(
+            Mode2ScanCheckpoint(
+                key = "site|example.org/",
+                entryUrl = "https://example.org/",
+                siteHost = "example.org",
+                keyword = "",
+                crawlFriendLinks = true,
+                scanRound = 1,
+                pagesScanned = 4,
+                pageBudget = 24,
+                updatedAtMillis = 1234L,
+                items = listOf(
+                    SiteVideoItem(
+                        id = "vid-1",
+                        pageUrl = "https://example.org/watch/1",
+                        title = "Demo",
+                        host = "example.org",
+                        originHost = "example.org",
+                        thumbnailUrl = null,
+                        durationMs = null,
+                        description = null,
+                        verified = true,
+                        fromFriendLink = false,
+                        keywordMatched = false,
+                        relevanceScore = 20,
+                    ),
+                ),
+                continuation = null,
+            ),
+        )
+        val controller = Mode2SiteDiscoveryController(
+            blacklistStore = blacklistStore,
+            crawler = crawler,
+            dispatchToMain = { it() },
+            executor = executor,
+            ownsCrawler = true,
+            checkpointStore = store,
+        )
+        try {
+            assertEquals("https://example.org/", controller.state.restoredEntryUrl)
+            controller.clearRestoredEntryUrl()
+            assertNull(controller.state.restoredEntryUrl)
+            assertEquals(1, controller.state.items.size)
+        } finally {
+            controller.close()
         }
     }
 

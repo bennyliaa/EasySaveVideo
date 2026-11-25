@@ -22,6 +22,10 @@
     <string name="discovery_visual_card_rights">License</string>
     <string name="discovery_visual_page_number">Page %1$d</string>
     <string name="discovery_visual_page_current">Page %1$d, current page</string>
+    <string name="pager_first">First</string>
+    <string name="pager_last">Last</string>
+    <string name="pager_per_page">%1$d/pg</string>
+    <string name="pager_jump_input_desc">Current page number, enter 1 to %1$d to jump</string>
     <string name="discovery_visual_status_details">Status details</string>
     <string name="discovery_visual_status_hide">Hide status details</string>
     <string name="discovery_clear_results">Clear results</string>

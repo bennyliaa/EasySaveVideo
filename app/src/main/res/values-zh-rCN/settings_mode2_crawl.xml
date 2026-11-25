@@ -11,4 +11,8 @@
     <string name="settings_mode2_timeout_label">单轮扫描超时</string>
     <string name="settings_mode2_timeout_value">%1$d 秒</string>
     <string name="settings_mode2_timeout_change">修改单轮扫描超时，当前 %1$d 秒</string>
+    <string name="settings_mode2_clear_records_title">网站扫描记录</string>
+    <string name="settings_mode2_clear_records_count">已保存网站扫描记录：%1$d 条</string>
+    <string name="settings_mode2_clear_records_button">一键清除所有网站扫描记录</string>
+    <string name="settings_mode2_clear_records_done">已清除所有网站扫描记录。</string>
 </resources>

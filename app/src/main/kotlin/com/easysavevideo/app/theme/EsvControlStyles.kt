@@ -297,7 +297,7 @@ fun EsvSegmentedTabs(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .sizeIn(minWidth = 48.dp, minHeight = if (compact) 36.dp else 48.dp)
+                        .sizeIn(minWidth = 48.dp, minHeight = if (compact) 32.dp else 48.dp)
                         .selectable(
                             selected = selected,
                             enabled = enabled,

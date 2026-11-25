@@ -65,33 +65,7 @@ class BlacklistAndMode2ControllerTest {
         sub.close()
     }
 
-    @Test fun hiddenSiteSourceStorePersistsCapsAt32FiltersBlacklistAndIsAbsentFromVisibleProviders() {
-        val backing = InMemoryStringBacking()
-        var now = 1000L
-        val store = HiddenSiteSourceStore(backing) { ++now }
-
-        val first = store.addOrTouchSite("https://www.alpha.example/watch/1")!!
-        assertEquals("alpha.example", first.host)
-        assertEquals("https://www.alpha.example/", first.siteRootUrl)
-
-        store.addOrTouchSite("https://beta.example/")
-        val reloaded = HiddenSiteSourceStore(backing) { ++now }
-        assertEquals(listOf("beta.example", "alpha.example"), reloaded.sites().map { it.host })
-        assertEquals(listOf("beta.example"), reloaded.sites(setOf("alpha.example")).map { it.host })
-        assertTrue(reloaded.removeSite("beta.example"))
-        assertEquals(listOf("alpha.example"), reloaded.sites().map { it.host })
-
-        // Verify cap of 32 evicts least-recently-crawled.
-        val capStore = HiddenSiteSourceStore.inMemoryForTest { ++now }
-        for (i in 1..35) {
-            capStore.addOrTouchSite("https://site$i.example/")
-        }
-        val listed = capStore.sites()
-        assertEquals(32, listed.size)
-        assertFalse(listed.any { it.host == "site1.example" })
-        assertTrue(listed.any { it.host == "site35.example" })
-
-        // Visible OpenVideoProvidersRegistration & BuildDiscovery never expose hidden site sources.
+    @Test fun visibleProvidersStayIsolatedFromMode2ArbitraryUrls() {
         val visibleIds = OpenVideoProvidersRegistration.providersForConfig().map { it.descriptor.id }
         assertFalse(visibleIds.any { "alpha" in it || "hidden" in it || "mode2" in it })
     }
@@ -177,27 +151,37 @@ class BlacklistAndMode2ControllerTest {
         mainServer.start()
         friendServer.start()
         val blacklistStore = SiteBlacklistStore.inMemoryForTest()
-        val hiddenStore = HiddenSiteSourceStore.inMemoryForTest()
         val crawler = BoundedSiteVideoCrawler(allowLoopbackForDebug = true)
         val executor = Executors.newSingleThreadExecutor()
         val controller = Mode2SiteDiscoveryController(
             blacklistStore = blacklistStore,
-            hiddenSourceStore = hiddenStore,
             crawler = crawler,
             dispatchToMain = { it() },
             executor = executor,
             ownsCrawler = true,
         )
         try {
-            // Invalid URL
+            val mainUrl = "http://127.0.0.1:$mainPort/"
+
+            // Keyword search requires an explicit URL first.
+            assertFalse(controller.searchKeyword("nebula", ""))
+            assertEquals(Mode2StatusKind.MISSING_SITE_URL, controller.state.statusMessageKey)
+            assertFalse(controller.searchKeyword("nebula", "javascript:alert(1)"))
+            assertEquals(Mode2StatusKind.INVALID_URL, controller.state.statusMessageKey)
+
+            // Keyword search works directly on an entered URL even before scanning the homepage.
+            assertTrue(controller.searchKeyword("nebula", mainUrl))
+            awaitState(controller) { !it.searching && it.items.isNotEmpty() }
+            assertEquals(listOf("Nebula Explorer"), controller.state.items.map { it.title })
+
+            // Invalid URL crawl
             assertFalse(controller.startSiteCrawl("javascript:alert(1)"))
             assertEquals(Mode2StatusKind.INVALID_URL, controller.state.statusMessageKey)
 
             // Valid crawl (main + friend link)
-            assertTrue(controller.startSiteCrawl("http://127.0.0.1:$mainPort/"))
+            assertTrue(controller.startSiteCrawl(mainUrl))
             awaitState(controller) { !it.searching && it.statusMessageKey == Mode2StatusKind.COMPLETED }
 
-            assertEquals(1, controller.state.hiddenSiteCount)
             assertEquals(3, controller.state.items.size)
             assertEquals(2, controller.state.directSiteCount)
             assertEquals(1, controller.state.friendLinkCount)
@@ -212,13 +196,8 @@ class BlacklistAndMode2ControllerTest {
             assertTrue(controller.state.items.any { it.pageUrl.endsWith("/watch/galaxy") && it.verified && !it.fromFriendLink })
             assertTrue(controller.state.items.any { it.pageUrl.endsWith("/play/friend-galaxy") && !it.verified && it.fromFriendLink })
 
-            // Keyword search matching cached + form results, excluding unrelated cooking clip!
-            assertTrue(controller.searchKeyword("nebula"))
-            awaitState(controller) { !it.searching }
-            assertEquals(listOf("Nebula Explorer"), controller.state.items.map { it.title })
-
             // Keyword search matching cached main + friend galaxy items
-            assertTrue(controller.searchKeyword("galaxy"))
+            assertTrue(controller.searchKeyword("galaxy", mainUrl))
             awaitState(controller) { !it.searching }
             assertEquals(2, controller.state.items.size)
             assertTrue(controller.state.items.none { it.title == "Daily Cooking" })
@@ -231,7 +210,7 @@ class BlacklistAndMode2ControllerTest {
             // Blacklisting 127.0.0.1 stops and blocks crawl
             blacklistStore.addDomain("127.0.0.1")
             assertTrue(controller.state.items.isEmpty())
-            assertFalse(controller.startSiteCrawl("http://127.0.0.1:$mainPort/"))
+            assertFalse(controller.startSiteCrawl(mainUrl))
             assertEquals(Mode2StatusKind.SITE_BLACKLISTED, controller.state.statusMessageKey)
 
             controller.clearResults()
@@ -290,7 +269,6 @@ class BlacklistAndMode2ControllerTest {
 
     @Test fun mode2ThumbnailForDeduplicatesCachesRespectsBlacklistAndClears() {
         val blacklistStore = SiteBlacklistStore.inMemoryForTest()
-        val hiddenStore = HiddenSiteSourceStore.inMemoryForTest()
         val crawler = BoundedSiteVideoCrawler(allowLoopbackForDebug = true)
         val executor = Executors.newSingleThreadExecutor()
         val thumbExecutor = Executors.newSingleThreadExecutor()
@@ -312,7 +290,6 @@ class BlacklistAndMode2ControllerTest {
         val latch = CountDownLatch(1)
         val controller = Mode2SiteDiscoveryController(
             blacklistStore = blacklistStore,
-            hiddenSourceStore = hiddenStore,
             crawler = crawler,
             dispatchToMain = { it() },
             executor = executor,

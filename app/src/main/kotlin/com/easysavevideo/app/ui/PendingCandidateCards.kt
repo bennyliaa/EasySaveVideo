@@ -8,6 +8,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
@@ -37,6 +39,9 @@ import com.easysavevideo.discovery.SourceAdmissionStatus
 /** Optional footer slot supplied by DiscoveryScreen without altering [PendingCandidateCards]'s call signature. */
 internal val LocalPendingCandidateFooter = staticCompositionLocalOf<@Composable () -> Unit> { {} }
 
+/** Optional hoisted grid scroll state supplied by DiscoveryScreen without changing [PendingCandidateCards]'s signature. */
+internal val LocalPendingCandidateGridState = staticCompositionLocalOf<LazyGridState?> { null }
+
 /** Visual placeholder cards without any network fetch: no image, page, media, or metadata request occurs here. */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -48,11 +53,10 @@ fun PendingCandidateCards(candidates: List<PendingVideoCandidate>, columns: Int,
     onOpen: (PendingVideoCandidate) -> Unit) {
     val v = LocalEsvVisuals.current
     val footer = LocalPendingCandidateFooter.current
+    val hoistedGridState = LocalPendingCandidateGridState.current
     val descLineSp = if (v.captionTextStyle.lineHeight.isSp) v.captionTextStyle.lineHeight.value else 16f
     val maxDescHeight = (descLineSp * LocalDensity.current.fontScale * 2.2f).dp
-    LazyVerticalGrid(GridCells.Fixed(columns), modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = v.spacingSmall),
-        horizontalArrangement = Arrangement.spacedBy(v.spacingSmall), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+    val gridContent: LazyGridScope.() -> Unit = {
         item(key = "pending-notice", span = { GridItemSpan(maxLineSpan) }) {
             Column(
                 Modifier.fillMaxWidth()
@@ -257,5 +261,25 @@ fun PendingCandidateCards(candidates: List<PendingVideoCandidate>, columns: Int,
         item(key = "pending-footer", span = { GridItemSpan(maxLineSpan) }) {
             footer()
         }
+    }
+    if (hoistedGridState != null) {
+        LazyVerticalGrid(
+            GridCells.Fixed(columns),
+            state = hoistedGridState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = v.spacingSmall),
+            horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
+            verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
+            content = gridContent,
+        )
+    } else {
+        LazyVerticalGrid(
+            GridCells.Fixed(columns),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = v.spacingSmall),
+            horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
+            verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
+            content = gridContent,
+        )
     }
 }

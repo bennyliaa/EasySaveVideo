@@ -25,6 +25,7 @@ import java.io.InputStream
 import java.net.InetAddress
 import java.net.Proxy
 import java.net.URI
+import java.net.URLEncoder
 import java.net.UnknownHostException
 import java.nio.charset.Charset
 import java.security.MessageDigest
@@ -95,6 +96,28 @@ internal data class BoundedCrawlTask(
     val thumbnailHint: String? = null,
 )
 
+data class SiteCrawlTaskSnapshot(
+    val url: String,
+    val kind: String,
+    val originKey: String,
+    val priority: Int,
+    val sequence: Long,
+    val fromFriendLink: Boolean,
+    val originHost: String,
+    val anchorHint: String? = null,
+    val thumbnailHint: String? = null,
+)
+
+data class SiteCrawlContinuationSnapshot(
+    val remainingTasks: List<SiteCrawlTaskSnapshot>,
+    val scheduledUrls: List<String>,
+    val primaryOriginKeys: List<String>,
+    val crawlFriendLinks: Boolean,
+    val keyword: String,
+    val refusedOrigins: List<String>,
+    val totalPagesScannedSoFar: Int,
+)
+
 class SiteCrawlContinuation internal constructor(
     internal val remainingTasks: List<BoundedCrawlTask>,
     internal val scheduledUrls: Set<String>,
@@ -104,7 +127,69 @@ class SiteCrawlContinuation internal constructor(
     internal val preParsedTerms: QueryTerms?,
     internal val refusedOrigins: Set<String>,
     internal val totalPagesScannedSoFar: Int,
-)
+) {
+    val remainingQueueCount: Int get() = remainingTasks.size
+
+    fun toSnapshot(): SiteCrawlContinuationSnapshot = SiteCrawlContinuationSnapshot(
+        remainingTasks = remainingTasks.map {
+            SiteCrawlTaskSnapshot(
+                url = it.url,
+                kind = it.kind.name,
+                originKey = it.originKey,
+                priority = it.priority,
+                sequence = it.sequence,
+                fromFriendLink = it.fromFriendLink,
+                originHost = it.originHost,
+                anchorHint = it.anchorHint,
+                thumbnailHint = it.thumbnailHint,
+            )
+        },
+        scheduledUrls = scheduledUrls.toList(),
+        primaryOriginKeys = primaryOriginKeys.toList(),
+        crawlFriendLinks = crawlFriendLinks,
+        keyword = keyword,
+        refusedOrigins = refusedOrigins.toList(),
+        totalPagesScannedSoFar = totalPagesScannedSoFar,
+    )
+
+    companion object {
+        fun fromSnapshot(
+            snapshot: SiteCrawlContinuationSnapshot,
+            overrideCrawlFriendLinks: Boolean? = null,
+        ): SiteCrawlContinuation? {
+            val tasks = snapshot.remainingTasks.mapNotNull { t ->
+                val url = t.url.trim().takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return@mapNotNull null
+                val kind = try { CrawlTaskKind.valueOf(t.kind) } catch (_: Exception) { return@mapNotNull null }
+                val origin = t.originKey.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val host = t.originHost.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                BoundedCrawlTask(
+                    url = url,
+                    kind = kind,
+                    originKey = origin,
+                    priority = t.priority,
+                    sequence = t.sequence,
+                    fromFriendLink = t.fromFriendLink,
+                    originHost = host,
+                    anchorHint = t.anchorHint,
+                    thumbnailHint = t.thumbnailHint,
+                )
+            }
+            if (tasks.isEmpty()) return null
+            val trimmedKeyword = snapshot.keyword.trim()
+            val terms = if (trimmedKeyword.isNotBlank()) QueryRelevanceMatcher.parseQueryTerms(trimmedKeyword) else null
+            return SiteCrawlContinuation(
+                remainingTasks = tasks,
+                scheduledUrls = snapshot.scheduledUrls.filterTo(LinkedHashSet()) { it.isNotBlank() },
+                primaryOriginKeys = snapshot.primaryOriginKeys.filterTo(LinkedHashSet()) { it.isNotBlank() },
+                crawlFriendLinks = overrideCrawlFriendLinks ?: snapshot.crawlFriendLinks,
+                keyword = trimmedKeyword,
+                preParsedTerms = terms,
+                refusedOrigins = snapshot.refusedOrigins.filterTo(LinkedHashSet()) { it.isNotBlank() },
+                totalPagesScannedSoFar = snapshot.totalPagesScannedSoFar.coerceAtLeast(0),
+            )
+        }
+    }
+}
 
 data class SiteCrawlSummary(
     val outcome: SiteCrawlOutcome,
@@ -114,8 +199,11 @@ data class SiteCrawlSummary(
     val errorHost: String? = null,
     val hasMorePages: Boolean = false,
     val continuation: SiteCrawlContinuation? = null,
+    val remainingQueueCount: Int = continuation?.remainingTasks?.size ?: 0,
+    val challengeBlockedHost: String? = null,
 ) {
-    override fun toString(): String = "SiteCrawlSummary(outcome=$outcome,pages=$pagesScanned/$pageBudget,items=${items.size},more=$hasMorePages)"
+    override fun toString(): String =
+        "SiteCrawlSummary(outcome=$outcome,pages=$pagesScanned/$pageBudget,items=${items.size},more=$hasMorePages,queued=$remainingQueueCount)"
 }
 
 data class SiteSearchForm(
@@ -410,7 +498,8 @@ class BoundedSiteVideoCrawler private constructor(
                     ).lowercase(Locale.ROOT)
                 val inputLooksSearch = type == "search" ||
                     "search" in inputCue || "keyword" in inputCue || "query" in inputCue ||
-                    "搜" in inputCue || "关键词" in inputCue
+                    "搜" in inputCue || "关键词" in inputCue ||
+                    "查找" in inputCue || "检索" in inputCue || "片名" in inputCue || "视频" in inputCue
 
                 val rank = when {
                     paramIndex >= 0 -> 100 - paramIndex + if (type == "search") 20 else 0
@@ -442,6 +531,101 @@ class BoundedSiteVideoCrawler private constructor(
         return builder.build().toString()
     }
 
+    /**
+     * Discovers up to 3 read-only same-origin GET search result URLs via HTML <form>,
+     * JSON-LD SearchAction templates, read-only POST search forms, search page links,
+     * and (only when nothing on the entry page already matches) a lightweight /search?q= probe.
+     */
+    private fun extractSearchCandidateUrls(
+        document: Document,
+        pageUrl: String,
+        keyword: String,
+        blockedDomains: Set<String>,
+        includeGenericFallback: Boolean,
+    ): List<String> {
+        val baseUri = try { URI(pageUrl) } catch (_: Exception) { return emptyList() }
+        val baseOrigin = normalizeTargetHttpUrl(pageUrl)?.let(::originKey) ?: return emptyList()
+        val seen = linkedSetOf<String>()
+        fun addCandidate(rawUrl: String?) {
+            if (seen.size >= 3 || rawUrl.isNullOrBlank()) return
+            val http = normalizeTargetHttpUrl(rawUrl) ?: return
+            if (originKey(http) != baseOrigin) return
+            if (SiteBlacklistPolicy.isBlocked(http.toString(), blockedDomains)) return
+            seen += http.toString()
+        }
+
+        for (form in extractSearchForms(document, pageUrl, blockedDomains)) {
+            addCandidate(buildSearchUrl(form, keyword))
+            if (seen.size >= 3) return seen.toList()
+        }
+
+        val encodedKeyword = URLEncoder.encode(keyword, Charsets.UTF_8.name())
+        for (script in document.select("script[type=application/ld+json]").take(8)) {
+            if (seen.size >= 3) break
+            val data = script.data()
+            if ("SearchAction" !in data) continue
+            for (match in JSON_LD_SEARCH_TARGET_REGEX.findAll(data)) {
+                val template = match.groupValues[1].replace("\\/", "/")
+                val filled = SEARCH_TEMPLATE_PLACEHOLDER_REGEX.replace(template, encodedKeyword)
+                val resolved = try { baseUri.resolve(filled).toString() } catch (_: Exception) { continue }
+                addCandidate(resolved)
+            }
+        }
+
+        if (seen.isEmpty()) {
+            for (form in document.select("form").take(12)) {
+                if (seen.size >= 2) break
+                val method = form.attr("method").trim().lowercase(Locale.ROOT)
+                if (method != "post" || form.selectFirst("input[type=password]") != null) continue
+                val rawAction = form.attr("action").trim()
+                val actionLower = rawAction.lowercase(Locale.ROOT)
+                if ("login" in actionLower || "signin" in actionLower || "register" in actionLower) continue
+                val resolvedAction = if (rawAction.isEmpty()) pageUrl else {
+                    try { baseUri.resolve(rawAction).toString() } catch (_: Exception) { continue }
+                }
+                val actionHttp = normalizeTargetHttpUrl(resolvedAction) ?: continue
+                if (originKey(actionHttp) != baseOrigin) continue
+                val queryInput = form.select("input[name]").firstOrNull { input ->
+                    !input.hasAttr("disabled") &&
+                        input.attr("type").trim().lowercase(Locale.ROOT) in setOf("", "text", "search") &&
+                        input.attr("name").trim().lowercase(Locale.ROOT) in SEARCH_PARAM_PRIORITY
+                } ?: continue
+                val param = queryInput.attr("name").trim()
+                if (param.isNotEmpty()) {
+                    val getProbe = actionHttp.newBuilder().fragment(null).setQueryParameter(param, keyword).build().toString()
+                    addCandidate(getProbe)
+                }
+            }
+        }
+
+        if (seen.isEmpty()) {
+            for (anchor in document.select("a[href]").take(120)) {
+                val rawHref = anchor.attr("href").trim()
+                if (rawHref.isEmpty() || rawHref.startsWith("#")) continue
+                val resolved = try { baseUri.resolve(rawHref).toString().substringBefore('#') } catch (_: Exception) { continue }
+                val http = normalizeTargetHttpUrl(resolved) ?: continue
+                if (originKey(http) != baseOrigin) continue
+                val pathLower = http.encodedPath.lowercase(Locale.ROOT)
+                if (SEARCH_LINK_PATH_REGEX.containsMatchIn(pathLower)) {
+                    val param = if ("vod" in pathLower || pathLower.endsWith("/so") || "/so/" in pathLower) "wd" else "q"
+                    val probe = http.newBuilder().setQueryParameter(param, keyword).build().toString()
+                    addCandidate(probe)
+                    break
+                }
+            }
+        }
+
+        if (seen.isEmpty() && includeGenericFallback) {
+            val baseHttp = normalizeTargetHttpUrl(pageUrl)
+            if (baseHttp != null) {
+                val fallback = baseHttp.newBuilder().encodedPath("/search").query(null).fragment(null)
+                    .setQueryParameter("q", keyword).build().toString()
+                addCandidate(fallback)
+            }
+        }
+        return seen.toList()
+    }
+
     private fun runBoundedCrawl(
         seeds: List<BoundedCrawlTask>,
         primaryOriginKeys: Set<String>,
@@ -463,10 +647,13 @@ class BoundedSiteVideoCrawler private constructor(
         val totalBudget = baseScanned + roundMaxPages
         val lock = Object()
         val queue = PriorityQueue<BoundedCrawlTask>(compareByDescending<BoundedCrawlTask> { it.priority }.thenBy { it.sequence })
+        val deferredTasks = mutableListOf<BoundedCrawlTask>()
         val scheduledUrls = hashSetOf<String>()
+        val scheduledDedupKeys = hashSetOf<String>()
         var nextSequence = seeds.size.toLong()
         var inFlight = 0
         var totalReserved = 0
+        var mainSiteCapExpanded = false
         val perMainOriginReserved = hashMapOf<String, Int>()
         val friendOriginOrder = linkedSetOf<String>()
         val perFriendOriginReserved = hashMapOf<String, Int>()
@@ -482,6 +669,9 @@ class BoundedSiteVideoCrawler private constructor(
         synchronized(lock) {
             if (initialContinuation != null) {
                 scheduledUrls.addAll(initialContinuation.scheduledUrls)
+                initialContinuation.scheduledUrls.forEach { url ->
+                    canonicalDedupKey(url)?.let { scheduledDedupKeys.add(it) }
+                }
                 refusedOrigins.addAll(initialContinuation.refusedOrigins)
                 initialContinuation.remainingTasks.forEach { task ->
                     queue.add(task)
@@ -489,7 +679,11 @@ class BoundedSiteVideoCrawler private constructor(
                 }
             }
             seeds.forEach { seed ->
-                if (scheduledUrls.add(seed.url)) queue.add(seed)
+                val dedupKey = canonicalDedupKey(seed.url) ?: seed.url
+                if (scheduledDedupKeys.add(dedupKey)) {
+                    scheduledUrls.add(seed.url)
+                    queue.add(seed)
+                }
             }
         }
 
@@ -498,7 +692,9 @@ class BoundedSiteVideoCrawler private constructor(
                 if (shouldStop()) return
                 if (SiteBlacklistPolicy.isBlocked(task.url, blockedDomains())) return
                 if (task.originKey in refusedOrigins) return
-                if (!scheduledUrls.add(task.url)) return
+                val dedupKey = canonicalDedupKey(task.url) ?: task.url
+                if (!scheduledDedupKeys.add(dedupKey)) return
+                scheduledUrls.add(task.url)
                 queue.add(task)
                 lock.notifyAll()
             }
@@ -507,6 +703,7 @@ class BoundedSiteVideoCrawler private constructor(
         fun tryReserveTask(): BoundedCrawlTask? = synchronized(lock) {
             while (!shouldStop()) {
                 if (totalReserved >= roundMaxPages) return@synchronized null
+                val effectiveMainSiteCap = if (!crawlFriendLinks || mainSiteCapExpanded) roundMaxPages else roundMaxMainSitePages
                 var picked: BoundedCrawlTask? = null
                 while (queue.isNotEmpty()) {
                     val candidate = queue.poll()
@@ -516,7 +713,10 @@ class BoundedSiteVideoCrawler private constructor(
                     }
                     if (!candidate.fromFriendLink) {
                         val mainCount = perMainOriginReserved[candidate.originKey] ?: 0
-                        if (mainCount >= roundMaxMainSitePages) continue
+                        if (mainCount >= effectiveMainSiteCap) {
+                            deferredTasks += candidate
+                            continue
+                        }
                         perMainOriginReserved[candidate.originKey] = mainCount + 1
                         totalReserved++
                         picked = candidate
@@ -524,9 +724,15 @@ class BoundedSiteVideoCrawler private constructor(
                     } else {
                         if (!crawlFriendLinks) continue
                         val knownFriend = candidate.originKey in friendOriginOrder
-                        if (!knownFriend && friendOriginOrder.size >= MAX_FRIEND_SITES) continue
+                        if (!knownFriend && friendOriginOrder.size >= MAX_FRIEND_SITES) {
+                            deferredTasks += candidate
+                            continue
+                        }
                         val friendCount = perFriendOriginReserved[candidate.originKey] ?: 0
-                        if (friendCount >= MAX_FRIEND_SITE_PAGES) continue
+                        if (friendCount >= MAX_FRIEND_SITE_PAGES) {
+                            deferredTasks += candidate
+                            continue
+                        }
                         friendOriginOrder += candidate.originKey
                         perFriendOriginReserved[candidate.originKey] = friendCount + 1
                         totalReserved++
@@ -538,7 +744,23 @@ class BoundedSiteVideoCrawler private constructor(
                     inFlight++
                     return@synchronized picked
                 }
-                if (inFlight == 0) return@synchronized null
+                if (inFlight == 0) {
+                    if (crawlFriendLinks &&
+                        !mainSiteCapExpanded &&
+                        totalReserved < roundMaxPages &&
+                        friendOriginOrder.isEmpty() &&
+                        deferredTasks.any { !it.fromFriendLink } &&
+                        deferredTasks.none { it.fromFriendLink }
+                    ) {
+                        // No friend-link targets exist anywhere in the frontier, so re-allocate unused round budget to main site.
+                        mainSiteCapExpanded = true
+                        deferredTasks.forEach { queue.add(it) }
+                        deferredTasks.clear()
+                        lock.notifyAll()
+                        continue
+                    }
+                    return@synchronized null
+                }
                 val waitMs = minOf(50L, (deadlineMs - monotonicMillis()).coerceAtLeast(1L))
                 try {
                     lock.wait(waitMs)
@@ -563,6 +785,12 @@ class BoundedSiteVideoCrawler private constructor(
                         sessionCalls = sessionCalls,
                         cancelled = cancelled,
                     )
+                    if (outcome is FetchOutcome.Stopped && outcome.reason == FailureReason.CANCELLED) {
+                        if (!closed.get()) {
+                            synchronized(lock) { deferredTasks += task }
+                        }
+                        continue
+                    }
                     val scanned = pagesScanned.incrementAndGet()
                     safeInvoke { onProgress(SiteCrawlProgress(baseScanned + scanned, totalBudget, taskHost)) }
 
@@ -628,11 +856,37 @@ class BoundedSiteVideoCrawler private constructor(
                             }
                             var localSeq = currentSeqStart
 
-                            // If keyword search & entry page, discover GET <form> search endpoints.
+                            // Extract same-origin video / navigation links first so keyword search knows if entry links match directly.
+                            val sameSiteLinks = if (task.kind != CrawlTaskKind.FRIEND_PAGE || videoItem == null) {
+                                val sameSiteLimit = when {
+                                    task.fromFriendLink -> 8
+                                    videoItem == null -> 80
+                                    else -> 32
+                                }
+                                extractSameSiteLinks(
+                                    document = doc,
+                                    basePageUrl = finalUrl,
+                                    expectedOriginKey = task.originKey,
+                                    terms = preParsedTerms,
+                                    fromSearchForm = task.kind == CrawlTaskKind.SEARCH_RESULTS,
+                                    blockedDomains = blockedDomains(),
+                                    limit = sameSiteLimit,
+                                )
+                            } else {
+                                emptyList()
+                            }
+
+                            // If keyword search & entry page, discover GET <form>, JSON-LD SearchAction, POST->GET, or search-link endpoints.
                             if (preParsedTerms != null && task.kind == CrawlTaskKind.ENTRY && !task.fromFriendLink) {
-                                val forms = extractSearchForms(doc, finalUrl, blockedDomains())
-                                for (form in forms.take(2)) {
-                                    val searchUrl = buildSearchUrl(form, keyword) ?: continue
+                                val hasEntryKeywordMatch = sameSiteLinks.any { it.keywordHit }
+                                val searchUrls = extractSearchCandidateUrls(
+                                    document = doc,
+                                    pageUrl = finalUrl,
+                                    keyword = keyword,
+                                    blockedDomains = blockedDomains(),
+                                    includeGenericFallback = !hasEntryKeywordMatch,
+                                )
+                                for (searchUrl in searchUrls) {
                                     val searchHttp = normalizeTargetHttpUrl(searchUrl) ?: continue
                                     tryEnqueue(
                                         BoundedCrawlTask(
@@ -648,37 +902,30 @@ class BoundedSiteVideoCrawler private constructor(
                                 }
                             }
 
-                            // Extract same-origin video / navigation links.
-                            if (task.kind != CrawlTaskKind.FRIEND_PAGE || videoItem == null) {
-                                val sameSiteLinks = extractSameSiteLinks(
-                                    document = doc,
-                                    basePageUrl = finalUrl,
-                                    expectedOriginKey = task.originKey,
-                                    terms = preParsedTerms,
-                                    fromSearchForm = task.kind == CrawlTaskKind.SEARCH_RESULTS,
-                                    blockedDomains = blockedDomains(),
-                                    limit = if (task.fromFriendLink) 4 else 24,
-                                )
-                                for (link in sameSiteLinks) {
-                                    val basePriority = when {
-                                        task.kind == CrawlTaskKind.SEARCH_RESULTS -> 8_000
-                                        task.fromFriendLink -> 1_500
-                                        else -> 4_000
-                                    }
-                                    tryEnqueue(
-                                        BoundedCrawlTask(
-                                            url = link.url,
-                                            kind = if (task.fromFriendLink) CrawlTaskKind.FRIEND_PAGE else CrawlTaskKind.SITE_PAGE,
-                                            originKey = task.originKey,
-                                            priority = basePriority + link.score,
-                                            sequence = localSeq++,
-                                            fromFriendLink = task.fromFriendLink,
-                                            originHost = task.originHost,
-                                            anchorHint = link.anchorHint,
-                                            thumbnailHint = link.thumbnailHint,
-                                        ),
-                                    )
+                            for (link in sameSiteLinks) {
+                                val basePriority = when {
+                                    task.kind == CrawlTaskKind.SEARCH_RESULTS -> 8_000
+                                    task.fromFriendLink -> 1_500
+                                    else -> 4_000
                                 }
+                                val childKind = when {
+                                    task.fromFriendLink -> CrawlTaskKind.FRIEND_PAGE
+                                    task.kind == CrawlTaskKind.SEARCH_RESULTS && link.isPagination -> CrawlTaskKind.SEARCH_RESULTS
+                                    else -> CrawlTaskKind.SITE_PAGE
+                                }
+                                tryEnqueue(
+                                    BoundedCrawlTask(
+                                        url = link.url,
+                                        kind = childKind,
+                                        originKey = task.originKey,
+                                        priority = basePriority + link.score,
+                                        sequence = localSeq++,
+                                        fromFriendLink = task.fromFriendLink,
+                                        originHost = task.originHost,
+                                        anchorHint = link.anchorHint,
+                                        thumbnailHint = link.thumbnailHint,
+                                    ),
+                                )
                             }
 
                             // Extract friend links (1 hop from main site only, never recursively from friend sites).
@@ -740,9 +987,8 @@ class BoundedSiteVideoCrawler private constructor(
         }
         futures.forEach { future ->
             try {
-                val remainingMs = (deadlineMs - monotonicMillis()).coerceAtLeast(50L) + 500L
-                if (shouldStop()) future.cancel(true)
-                else future.get(remainingMs, TimeUnit.MILLISECONDS)
+                val remainingMs = if (shouldStop()) 150L else (deadlineMs - monotonicMillis()).coerceAtLeast(50L) + 500L
+                future.get(remainingMs, TimeUnit.MILLISECONDS)
             } catch (_: Exception) {
                 future.cancel(true)
             }
@@ -764,21 +1010,26 @@ class BoundedSiteVideoCrawler private constructor(
                 )
         }
         val totalScanned = baseScanned + pagesScanned.get()
-        val nextContinuation = if (!cancelled() && !closed.get()) {
+        val nextContinuation = if (!closed.get()) {
             synchronized(lock) {
-                val remaining = buildList {
-                    while (queue.isNotEmpty()) {
-                        val candidate = queue.poll()
-                        if (SiteBlacklistPolicy.isBlocked(candidate.url, finalBlocked) ||
-                            candidate.originKey in refusedOrigins ||
-                            (candidate.fromFriendLink && !crawlFriendLinks)
-                        ) {
-                            continue
-                        }
-                        add(candidate)
-                        if (size >= MAX_CONTINUATION_FRONTIER) break
+                val combined = linkedMapOf<String, BoundedCrawlTask>()
+                fun collectCandidate(candidate: BoundedCrawlTask) {
+                    if (SiteBlacklistPolicy.isBlocked(candidate.url, finalBlocked) ||
+                        candidate.originKey in refusedOrigins ||
+                        (candidate.fromFriendLink && !crawlFriendLinks)
+                    ) {
+                        return
                     }
+                    val dedupKey = canonicalDedupKey(candidate.url) ?: candidate.url
+                    combined.putIfAbsent(dedupKey, candidate)
                 }
+                while (queue.isNotEmpty()) {
+                    collectCandidate(queue.poll())
+                }
+                deferredTasks.forEach(::collectCandidate)
+                val remaining = combined.values
+                    .sortedWith(compareByDescending<BoundedCrawlTask> { it.priority }.thenBy { it.sequence })
+                    .take(MAX_CONTINUATION_FRONTIER)
                 if (remaining.isEmpty()) null else SiteCrawlContinuation(
                     remainingTasks = remaining,
                     scheduledUrls = scheduledUrls.toSet(),
@@ -817,6 +1068,8 @@ class BoundedSiteVideoCrawler private constructor(
             errorHost = if (outcome in setOf(SiteCrawlOutcome.ROBOTS_DENIED, SiteCrawlOutcome.CHALLENGE_BLOCKED, SiteCrawlOutcome.FAILED)) primaryErrorHost else null,
             hasMorePages = nextContinuation != null,
             continuation = nextContinuation,
+            remainingQueueCount = nextContinuation?.remainingTasks?.size ?: 0,
+            challengeBlockedHost = if (primaryChallengeBlocked) primaryErrorHost else null,
         )
     }
 
@@ -835,7 +1088,8 @@ class BoundedSiteVideoCrawler private constructor(
         if (raw != null && raw.videoConfirmed) {
             val effectiveTitle = resolveTitle(raw.title, document, finalUrl, anchorHint)
             val description = raw.description
-            val scoreAndHit = scoreForKeyword(effectiveTitle, description, finalUrl, terms)
+            val pageKeywordContext = if (terms != null) extractPageKeywordContext(document) else null
+            val scoreAndHit = scoreForKeyword(effectiveTitle, description, finalUrl, anchorHint, pageKeywordContext, terms)
             if (terms != null && !scoreAndHit.first) return null
             val relevance = scoreAndHit.second + 20 + if (!fromFriendLink) 5 else 0
             val resolvedThumb = raw.thumbnailUrl?.takeIf { it.isNotBlank() }
@@ -862,7 +1116,8 @@ class BoundedSiteVideoCrawler private constructor(
         val description = extractMetaDescription(document)
         val thumbnailUrl = extractOgThumbnail(document, finalUrl) ?: thumbnailHint
         val durationMs = extractOgDurationMs(document)
-        val scoreAndHit = scoreForKeyword(title, description, finalUrl, terms)
+        val pageKeywordContext = if (terms != null) extractPageKeywordContext(document) else null
+        val scoreAndHit = scoreForKeyword(title, description, finalUrl, anchorHint, pageKeywordContext, terms)
         if (terms != null && !scoreAndHit.first) return null
         val relevance = scoreAndHit.second + if (!fromFriendLink) 5 else 0
         return CrawledSiteVideo(
@@ -894,28 +1149,41 @@ class BoundedSiteVideoCrawler private constructor(
             val v = param.substringAfter('=', "")
             k in VIDEO_QUERY_KEYS && v.isNotEmpty()
         }
+        val hasPaginationQuery = query.split('&').any { param ->
+            val k = param.substringBefore('=')
+            val v = param.substringAfter('=', "")
+            k in PAGINATION_QUERY_KEYS && v.isNotEmpty()
+        }
+        val hasPaginationPath = PAGE_SEGMENT_REGEX.containsMatchIn(path)
+        if ((hasPaginationQuery || hasPaginationPath) && !hasVideoQueryId) return false
+
         val isRoot = path.isEmpty() || path == "/" || path in HOME_INDEX_PATHS
         if (isRoot && !hasVideoQueryId) return false
 
-        val hasWatchPath = (segments.size >= 2 && segments.any { it in WATCH_PATH_SEGMENTS }) ||
+        val hasWatchPattern = (segments.size >= 2 && segments.any { it in WATCH_PATH_SEGMENTS }) ||
             (segments.size == 1 && hasVideoQueryId && segments.first() in WATCH_PATH_SEGMENTS) ||
+            WATCH_ID_PATH_REGEX.containsMatchIn(path) ||
             hasVideoQueryId
         val hasPlayerContainer = document.selectFirst(PLAYER_CONTAINER_SELECTOR) != null
         val ogType = document.selectFirst("meta[property=og:type]")?.attr("content")?.trim()?.lowercase(Locale.ROOT).orEmpty()
         val hasOgVideo = ogType.startsWith("video")
         val hasOgThumb = document.selectFirst("meta[property=og:image], meta[property=og:image:secure_url], meta[name=twitter:image]") != null
         val hasTitle = !extractDocumentTitle(document).isNullOrBlank()
+        val hasInlinePlayerConfig = document.select("script:not([src])").take(12).any { script ->
+            val data = script.data()
+            data.isNotBlank() && INLINE_PLAYER_CONFIG_REGEX.containsMatchIn(data)
+        }
 
         // Guard against directory/index pages masquerading as watch pages.
         val watchLinksCount = document.select("a[href]").take(60).count { a ->
             val href = a.attr("href").lowercase(Locale.ROOT)
-            WATCH_URL_HINTS.any { it in href }
+            isWatchUrlPathOrQuery(href)
         }
         val looksLikeListing = watchLinksCount >= 6 && !hasPlayerContainer
 
         if (looksLikeListing) return false
-        if (hasWatchPath && (hasPlayerContainer || hasOgVideo || (hasOgThumb && hasTitle))) return true
-        if (hasPlayerContainer && hasTitle && !isRoot) return true
+        if (hasWatchPattern && (hasPlayerContainer || hasOgVideo || hasInlinePlayerConfig || (hasOgThumb && hasTitle))) return true
+        if ((hasPlayerContainer || hasInlinePlayerConfig) && hasTitle && !isRoot) return true
         return false
     }
 
@@ -1037,16 +1305,61 @@ class BoundedSiteVideoCrawler private constructor(
         return (seconds * 1000.0).toLong().takeIf { it > 0L }
     }
 
+    private fun extractPageKeywordContext(document: Document): String? {
+        val parts = linkedSetOf<String>()
+        document.selectFirst("meta[name=keywords]")?.attr("content")?.trim()?.takeIf { it.isNotEmpty() }?.let(parts::add)
+        document.selectFirst("meta[property=video:tag]")?.attr("content")?.trim()?.takeIf { it.isNotEmpty() }?.let(parts::add)
+        document.selectFirst("meta[property=article:tag]")?.attr("content")?.trim()?.takeIf { it.isNotEmpty() }?.let(parts::add)
+        document.selectFirst("main h1, h1")?.text()?.trim()?.takeIf { it.isNotEmpty() }?.let(parts::add)
+        for (tag in document.select("[rel=tag], .tags a, .video-tags a, [class*=tag] a").take(12)) {
+            tag.text().trim().takeIf { it.length in 1..48 }?.let(parts::add)
+        }
+        for (script in document.select("script[type=application/ld+json]").take(6)) {
+            JSON_LD_KEYWORD_REGEX.findAll(script.data()).forEach { m ->
+                m.groupValues[1].trim().takeIf { it.isNotEmpty() }?.let(parts::add)
+            }
+        }
+        if (parts.isEmpty()) return null
+        return parts.joinToString(" ").replace(WHITESPACE_COLLAPSE_REGEX, " ").trim().take(512).ifEmpty { null }
+    }
+
+    private fun extractAnchorHint(anchor: Element): String? {
+        val anchorText = anchor.text().trim().replace(WHITESPACE_COLLAPSE_REGEX, " ").take(120)
+        if (anchorText.isNotEmpty()) return anchorText
+        val titleAttr = anchor.attr("title").trim().replace(WHITESPACE_COLLAPSE_REGEX, " ").take(120)
+        if (titleAttr.isNotEmpty()) return titleAttr
+        val ariaLabel = anchor.attr("aria-label").trim().replace(WHITESPACE_COLLAPSE_REGEX, " ").take(120)
+        if (ariaLabel.isNotEmpty()) return ariaLabel
+        val imgAlt = anchor.selectFirst("img[alt]")?.attr("alt")?.trim()?.replace(WHITESPACE_COLLAPSE_REGEX, " ")?.take(120).orEmpty()
+        if (imgAlt.isNotEmpty()) return imgAlt
+        val imgTitle = anchor.selectFirst("img[title]")?.attr("title")?.trim()?.replace(WHITESPACE_COLLAPSE_REGEX, " ")?.take(120).orEmpty()
+        if (imgTitle.isNotEmpty()) return imgTitle
+        val parent = anchor.parent()
+        if (parent != null && parent.select("a[href]").size <= 3) {
+            val heading = parent.selectFirst("h2, h3, h4, [class*=title], [class*=name]")?.text()?.trim()
+                ?.replace(WHITESPACE_COLLAPSE_REGEX, " ")?.take(120).orEmpty()
+            if (heading.isNotEmpty()) return heading
+        }
+        return null
+    }
+
     private fun scoreForKeyword(
         title: String?,
         description: String?,
         pageUrl: String,
+        anchorHint: String?,
+        pageKeywordContext: String?,
         terms: QueryTerms?,
     ): Pair<Boolean, Int> {
         if (terms == null) return false to 0
-        val hits = QueryRelevanceMatcher.countKeywordHits(title, description, pageUrl, terms)
+        val extra = listOfNotNull(anchorHint, pageKeywordContext)
+        val hits = QueryRelevanceMatcher.countKeywordHitsWithContext(title, description, pageUrl, extra, terms)
+        val anchorScore = if (!anchorHint.isNullOrBlank()) minOf(120, QueryRelevanceMatcher.scoreTitle(anchorHint, terms) / 2) else 0
+        val contextScore = if (!pageKeywordContext.isNullOrBlank()) minOf(80, QueryRelevanceMatcher.scoreDescription(pageKeywordContext, terms) * 2) else 0
         val score = QueryRelevanceMatcher.scoreTitleAndDescription(title, description, terms) +
-            QueryRelevanceMatcher.scoreUrlSlug(pageUrl, terms)
+            QueryRelevanceMatcher.scoreUrlSlug(pageUrl, terms) +
+            anchorScore +
+            contextScore
         return (hits > 0 && score > 0) to score
     }
 
@@ -1055,7 +1368,12 @@ class BoundedSiteVideoCrawler private constructor(
         val score: Int,
         val anchorHint: String?,
         val thumbnailHint: String? = null,
+        val isPagination: Boolean = false,
+        val keywordHit: Boolean = false,
     )
+
+    private fun isWatchUrlPathOrQuery(lowerPathOrHref: String): Boolean =
+        WATCH_URL_HINTS.any { it in lowerPathOrHref } || WATCH_ID_PATH_REGEX.containsMatchIn(lowerPathOrHref.substringBefore('?'))
 
     private fun extractSameSiteLinks(
         document: Document,
@@ -1067,15 +1385,18 @@ class BoundedSiteVideoCrawler private constructor(
         limit: Int,
     ): List<ScoredLink> {
         val baseUri = try { URI(basePageUrl) } catch (_: Exception) { return emptyList() }
+        val baseDedupKey = canonicalDedupKey(basePageUrl) ?: basePageUrl
         val seen = linkedMapOf<String, ScoredLink>()
-        for (anchor in document.select("a[href]").take(256)) {
+        for (anchor in document.select("a[href]").take(600)) {
             val rawHref = anchor.attr("href").trim()
             if (rawHref.isEmpty() || rawHref.startsWith("#")) continue
             val resolved = try { baseUri.resolve(rawHref).toString().substringBefore('#') } catch (_: Exception) { continue }
-            val http = normalizeTargetHttpUrl(resolved) ?: continue
-            if (originKey(http) != expectedOriginKey) continue
-            val normalizedUrl = http.newBuilder().fragment(null).build().toString()
-            if (normalizedUrl == basePageUrl) continue
+            val rawHttp = normalizeTargetHttpUrl(resolved) ?: continue
+            if (originKey(rawHttp) != expectedOriginKey) continue
+            val http = stripTrackingQueryParams(rawHttp)
+            val normalizedUrl = http.toString()
+            val dedupKey = canonicalDedupKey(normalizedUrl) ?: normalizedUrl
+            if (dedupKey == baseDedupKey) continue
             if (SiteBlacklistPolicy.isBlocked(normalizedUrl, blockedDomains)) continue
 
             val path = http.encodedPath.lowercase(Locale.ROOT)
@@ -1083,39 +1404,198 @@ class BoundedSiteVideoCrawler private constructor(
             val segments = path.split('/').filter { it.isNotEmpty() }
             if (segments.any { it in LINK_SKIP_SEGMENTS }) continue
 
-            val anchorText = anchor.text().trim().replace(Regex("\\s+"), " ").take(120)
-            val titleAttr = anchor.attr("title").trim().replace(Regex("\\s+"), " ").take(120)
-            val hint = anchorText.ifEmpty { titleAttr.ifEmpty { null } }
+            val anchorText = anchor.text().trim().replace(WHITESPACE_COLLAPSE_REGEX, " ").take(120)
+            val hint = extractAnchorHint(anchor)
             val thumbHint = extractAnchorThumbnailHint(anchor, baseUri)
-            val hasWatchPattern = WATCH_URL_HINTS.any { it in path } ||
+            val hasWatchPattern = isWatchUrlPathOrQuery(path) ||
                 http.queryParameterNames.any { it.lowercase(Locale.ROOT) in VIDEO_QUERY_KEYS }
+            val isPagination = !hasWatchPattern && isPaginationLink(anchor, path, http, anchorText)
 
             var score = 0
             if (hasWatchPattern) score += 250
+            if (thumbHint != null) score += 140
+            if (isPagination) score += 120
+            var kwHit = false
             if (terms != null) {
                 val kwScore = QueryRelevanceMatcher.scoreTitle(hint, terms) +
                     QueryRelevanceMatcher.scoreUrlSlug(normalizedUrl, terms)
                 val kwHits = QueryRelevanceMatcher.countKeywordHits(hint, null, normalizedUrl, terms)
-                if (kwHits > 0) score += 500 + kwScore
-                else if (fromSearchForm && !hasWatchPattern) continue
+                if (kwHits > 0) {
+                    kwHit = true
+                    score += 500 + kwScore
+                } else if (fromSearchForm && !hasWatchPattern && !isPagination) {
+                    continue
+                }
             }
-            if (!fromSearchForm && !hasWatchPattern && segments.size > 2) continue
+            if (!fromSearchForm && !kwHit && !hasWatchPattern && !isPagination && thumbHint == null && segments.size > 2) continue
+            if (!fromSearchForm && !kwHit && !hasWatchPattern && !isPagination && segments.size > 4) continue
 
-            val existing = seen[normalizedUrl]
+            val existing = seen[dedupKey]
             if (existing == null) {
-                seen[normalizedUrl] = ScoredLink(normalizedUrl, score, hint, thumbHint)
+                seen[dedupKey] = ScoredLink(normalizedUrl, score, hint, thumbHint, isPagination = isPagination, keywordHit = kwHit)
             } else if (score > existing.score) {
-                seen[normalizedUrl] = ScoredLink(
+                seen[dedupKey] = ScoredLink(
                     normalizedUrl,
                     score,
                     hint ?: existing.anchorHint,
                     thumbHint ?: existing.thumbnailHint,
+                    isPagination = existing.isPagination || isPagination,
+                    keywordHit = existing.keywordHit || kwHit,
                 )
             } else if (existing.thumbnailHint == null && thumbHint != null) {
-                seen[normalizedUrl] = existing.copy(thumbnailHint = thumbHint)
+                seen[dedupKey] = existing.copy(
+                    thumbnailHint = thumbHint,
+                    anchorHint = existing.anchorHint ?: hint,
+                    isPagination = existing.isPagination || isPagination,
+                    keywordHit = existing.keywordHit || kwHit,
+                )
             }
         }
+        if (seen.size < limit) {
+            extractEmbeddedScriptWatchLinks(
+                document = document,
+                baseUri = baseUri,
+                baseDedupKey = baseDedupKey,
+                expectedOriginKey = expectedOriginKey,
+                terms = terms,
+                fromSearchForm = fromSearchForm,
+                blockedDomains = blockedDomains,
+                seen = seen,
+                maxTotal = limit * 2,
+            )
+        }
         return seen.values.sortedByDescending { it.score }.take(limit)
+    }
+
+    private fun isPaginationLink(
+        anchor: Element,
+        path: String,
+        http: HttpUrl,
+        anchorText: String,
+    ): Boolean {
+        val relTokens = anchor.attr("rel").lowercase(Locale.ROOT).split(Regex("\\s+"))
+        if ("next" in relTokens) return true
+        if (PAGE_SEGMENT_REGEX.containsMatchIn(path)) return true
+        val hasVideoParam = http.queryParameterNames.any { it.lowercase(Locale.ROOT) in VIDEO_QUERY_KEYS }
+        if (!hasVideoParam) {
+            for (i in 0 until http.querySize) {
+                val key = http.queryParameterName(i).lowercase(Locale.ROOT)
+                val value = http.queryParameterValue(i)?.trim().orEmpty()
+                if (key in PAGINATION_QUERY_KEYS && value.toIntOrNull()?.let { it in 2..1000 } == true) {
+                    return true
+                }
+            }
+        }
+        val lowerText = anchorText.lowercase(Locale.ROOT).trim()
+        return lowerText.length in 1..24 && lowerText in PAGINATION_TEXT_TOKENS
+    }
+
+    private fun extractEmbeddedScriptWatchLinks(
+        document: Document,
+        baseUri: URI,
+        baseDedupKey: String,
+        expectedOriginKey: String,
+        terms: QueryTerms?,
+        fromSearchForm: Boolean,
+        blockedDomains: Set<String>,
+        seen: LinkedHashMap<String, ScoredLink>,
+        maxTotal: Int,
+    ) {
+        if (seen.size >= maxTotal) return
+        var remainingChars = MAX_EMBEDDED_SCRIPT_SCAN_CHARS
+        for (script in document.select(EMBEDDED_SCRIPT_SELECTOR).take(24)) {
+            if (remainingChars <= 0 || seen.size >= maxTotal) break
+            val rawData = script.data()
+            if (rawData.isBlank()) continue
+            val chunk = rawData.take(remainingChars)
+            remainingChars -= chunk.length
+            val normalizedText = if ("\\/" in chunk) chunk.replace("\\/", "/") else chunk
+
+            for (match in EMBEDDED_URL_OR_PATH_REGEX.findAll(normalizedText)) {
+                val rawUrl = match.groupValues[1].ifEmpty { match.groupValues[2] }
+                if (rawUrl.isEmpty() || rawUrl.length > 512) continue
+                val resolved = try { baseUri.resolve(rawUrl).toString().substringBefore('#') } catch (_: Exception) { continue }
+                val rawHttp = normalizeTargetHttpUrl(resolved) ?: continue
+                if (originKey(rawHttp) != expectedOriginKey) continue
+                val cleanedHttp = stripTrackingQueryParams(rawHttp)
+                val normalizedUrl = cleanedHttp.toString()
+                val dedupKey = canonicalDedupKey(normalizedUrl) ?: normalizedUrl
+                if (dedupKey == baseDedupKey || dedupKey in seen) continue
+                if (SiteBlacklistPolicy.isBlocked(normalizedUrl, blockedDomains)) continue
+
+                val path = cleanedHttp.encodedPath.lowercase(Locale.ROOT)
+                if (EXCLUDED_ASSET_EXTENSIONS.any { path.endsWith(it) } ||
+                    EXCLUDED_MEDIA_EXTENSIONS.any { path.endsWith(it) }
+                ) {
+                    continue
+                }
+                val segments = path.split('/').filter { it.isNotEmpty() }
+                if (segments.isEmpty() || segments.any { it in LINK_SKIP_SEGMENTS || it in SCRIPT_NOISE_SEGMENTS }) {
+                    continue
+                }
+                val hasVideoParam = cleanedHttp.queryParameterNames.any { it.lowercase(Locale.ROOT) in VIDEO_QUERY_KEYS }
+                val hasWatchPattern = isWatchUrlPathOrQuery(path) || hasVideoParam
+                if (!hasWatchPattern) continue
+                if (segments.size < 2 && !hasVideoParam && !WATCH_ID_PATH_REGEX.containsMatchIn(path)) continue
+
+                val windowStart = (match.range.first - 140).coerceAtLeast(0)
+                val windowEnd = (match.range.last + 220).coerceAtMost(normalizedText.length)
+                val nearbySnippet = normalizedText.substring(windowStart, windowEnd)
+                val scriptTitleHint = EMBEDDED_TITLE_REGEX.find(nearbySnippet)
+                    ?.let { m -> m.groupValues[1].ifEmpty { m.groupValues[2] } }
+                    ?.let(::decodeSimpleJsonEscapes)
+                    ?.trim()
+                    ?.takeIf { it.length in 2..120 && !it.startsWith("http", ignoreCase = true) }
+
+                var score = 220
+                var kwHit = false
+                if (terms != null) {
+                    val kwHits = QueryRelevanceMatcher.countKeywordHits(scriptTitleHint, null, normalizedUrl, terms)
+                    if (kwHits > 0) {
+                        kwHit = true
+                        score += 450 + QueryRelevanceMatcher.scoreTitle(scriptTitleHint, terms) +
+                            QueryRelevanceMatcher.scoreUrlSlug(normalizedUrl, terms)
+                    } else if (fromSearchForm) {
+                        continue
+                    }
+                }
+                seen[dedupKey] = ScoredLink(
+                    url = normalizedUrl,
+                    score = score,
+                    anchorHint = scriptTitleHint,
+                    thumbnailHint = null,
+                    keywordHit = kwHit,
+                )
+                if (seen.size >= maxTotal) break
+            }
+        }
+    }
+
+    private fun decodeSimpleJsonEscapes(raw: String): String {
+        if ('\\' !in raw) return raw
+        val out = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            val c = raw[i]
+            if (c == '\\' && i + 1 < raw.length) {
+                val next = raw[i + 1]
+                when (next) {
+                    'u' -> if (i + 5 < raw.length) {
+                        val hex = raw.substring(i + 2, i + 6).toIntOrNull(16)
+                        if (hex != null) {
+                            out.append(hex.toChar())
+                            i += 6
+                            continue
+                        }
+                    }
+                    '"', '\\', '/' -> { out.append(next); i += 2; continue }
+                    'n', 'r', 't' -> { out.append(' '); i += 2; continue }
+                }
+            }
+            out.append(c)
+            i++
+        }
+        return out.toString()
     }
 
     private fun fetchHtml(
@@ -1532,6 +2012,35 @@ class BoundedSiteVideoCrawler private constructor(
         return parsed.newBuilder().fragment(null).build()
     }
 
+    private fun stripTrackingQueryParams(http: HttpUrl): HttpUrl {
+        if (http.querySize == 0) return http.newBuilder().fragment(null).build()
+        val builder = http.newBuilder().fragment(null).query(null)
+        for (i in 0 until http.querySize) {
+            val name = http.queryParameterName(i)
+            val lower = name.lowercase(Locale.ROOT)
+            if (lower in TRACKING_QUERY_PARAMS || lower.startsWith("utm_")) continue
+            builder.addQueryParameter(name, http.queryParameterValue(i))
+        }
+        return builder.build()
+    }
+
+    private fun canonicalDedupKey(rawUrl: String): String? {
+        val http = normalizeTargetHttpUrl(rawUrl) ?: return null
+        val cleaned = stripTrackingQueryParams(http)
+        val normalizedHost = SiteBlacklistPolicy.normalizeHost(cleaned.toString()) ?: cleaned.host.lowercase(Locale.ROOT)
+        val rawPath = cleaned.encodedPath
+        val trimmedPath = if (rawPath.length > 1 && rawPath.endsWith('/')) rawPath.trimEnd('/') else rawPath
+        val query = if (cleaned.querySize == 0) {
+            ""
+        } else {
+            (0 until cleaned.querySize)
+                .map { i -> cleaned.queryParameterName(i) to cleaned.queryParameterValue(i).orEmpty() }
+                .sortedWith(compareBy({ it.first }, { it.second }))
+                .joinToString("&", prefix = "?") { (k, v) -> "$k=$v" }
+        }
+        return "${cleaned.scheme}://$normalizedHost:${cleaned.port}$trimmedPath$query"
+    }
+
     private fun originKey(url: HttpUrl): String {
         val normalizedHost = SiteBlacklistPolicy.normalizeHost(url.toString()) ?: url.host.lowercase(Locale.ROOT)
         return "${url.scheme}://$normalizedHost:${url.port}"
@@ -1590,31 +2099,72 @@ class BoundedSiteVideoCrawler private constructor(
         const val ROUND_TIMEOUT_MS = 25_000L
         const val CONCURRENCY = 3
 
-        private const val MAX_CONTINUATION_FRONTIER = 256
+        private const val MAX_CONTINUATION_FRONTIER = 512
+        private const val MAX_EMBEDDED_SCRIPT_SCAN_CHARS = 262_144
         private const val MAX_KEYWORD_SITES = 5
         private const val MAX_REDIRECTS = 2
         private const val MAX_HEADER_BYTES = 16_384
         private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
         private val NUMERIC_HOST_REGEX = Regex("[0-9.]+")
+        private val PAGE_SEGMENT_REGEX = Regex("""/(?:page|pages|p)/\d+(?:/|$)""")
+        private val WHITESPACE_COLLAPSE_REGEX = Regex("""\s+""")
+        private val EMBEDDED_URL_OR_PATH_REGEX = Regex("""(https?://[^\s"'<>\\`]+)|"(/[^"\s<>\\`]{4,240})"""")
+        private val EMBEDDED_TITLE_REGEX = Regex(""""(?:title|name|vod_name)"\s*:\s*"([^"\\]{2,120}(?:\\.[^"\\]{0,60})*)"|'(?:title|name)'\s*:\s*'([^']{2,120})'""")
+        private val JSON_LD_SEARCH_TARGET_REGEX = Regex(""""(?:urlTemplate|target)"\s*:\s*"([^"]{4,512})"""")
+        private val SEARCH_TEMPLATE_PLACEHOLDER_REGEX = Regex("""\{(?:search_term_string|query|keyword|q)\}""", RegexOption.IGNORE_CASE)
+        private val SEARCH_LINK_PATH_REGEX = Regex("""/(?:vodsearch|index\.php/vod/search|search|so)(?:/|$|\.html?|\.php)""")
+        private val JSON_LD_KEYWORD_REGEX = Regex(""""(?:keywords|headline)"\s*:\s*"([^"\\]{2,200})"""")
+        private val WATCH_ID_PATH_REGEX = Regex("""/(?:video|play|watch|vod|vodplay|voddetail|v|av|mv|clip|film|movie|anime|ep)[-_]?[a-z0-9]{2,}(?:\.html?)?$""")
+        private val INLINE_PLAYER_CONFIG_REGEX = Regex("""(?:player_aaaa|DPlayer|Artplayer|videojs\(|xgplayer|new\s+Hls\(|\.m3u8\b|\.mpd\b)""", RegexOption.IGNORE_CASE)
+        private const val EMBEDDED_SCRIPT_SELECTOR =
+            "script[type=application/ld+json], script#__NEXT_DATA__, script#__NUXT_DATA__, script:not([src])"
 
         private val SEARCH_PARAM_PRIORITY = listOf(
             "q", "s", "wd", "keyword", "key", "query", "search", "k", "kw", "searchword", "word", "term",
+            "text", "title", "name", "str", "keys", "search_query", "search_term",
         )
 
         private val WATCH_PATH_SEGMENTS = setOf(
             "watch", "video", "videos", "play", "vodplay", "player", "v", "clip", "clips", "embed",
+            "talks", "talk", "movie", "movies", "vod", "voddetail", "av", "shorts", "short",
+            "reel", "episode", "detail", "view", "media", "show", "mv",
+            "vplay", "anime", "bangumi", "film", "films", "tv", "ep", "playvideo",
         )
 
         private val WATCH_URL_HINTS = listOf(
-            "/watch", "/video/", "/play/", "/vodplay/", "/player/", "/clip/", "/v/",
+            "/watch", "/video/", "/videos/", "/play/", "/vodplay/", "/vod-play", "/vod-detail",
+            "/vplay/", "/play-", "/video-", "/watch-", "/view_video", "/viewkey", "/player/",
+            "/clip/", "/v/", "/talks/", "/talk/", "/movie/", "/movies/", "/vod/", "/voddetail/",
+            "/av/", "/shorts/", "/short/", "/reel/", "/episode/", "/detail/", "/view/",
+            "/media/", "/show/", "/mv/", "/anime/", "/bangumi/", "/film/", "/films/",
+            "/tv/", "/ep/", "/v_show/", "/playvideo",
         )
 
-        private val VIDEO_QUERY_KEYS = setOf("v", "id", "vid", "video", "clip", "watch", "play")
+        private val VIDEO_QUERY_KEYS = setOf(
+            "v", "id", "vid", "video", "clip", "watch", "play",
+            "viewkey", "vod", "mid", "aid", "bvid", "cid", "ep", "episode", "playid",
+        )
+
+        private val PAGINATION_QUERY_KEYS = setOf("page", "p", "pg", "pn")
+
+        private val PAGINATION_TEXT_TOKENS = setOf(
+            "next", "next page", "more", "load more", "下一页", "下页", "加载更多", "查看更多",
+        )
+
+        private val TRACKING_QUERY_PARAMS = setOf(
+            "spm_id_from", "spm", "vd_source", "fbclid", "gclid", "yclid", "mc_cid", "mc_eid", "_hsenc", "_hsmi",
+        )
+
+        private val SCRIPT_NOISE_SEGMENTS = setOf(
+            "api", "static", "assets", "_next", "cdn-cgi", "graphql", "wp-json",
+        )
 
         private val LISTING_OR_NON_VIDEO_SEGMENTS = setOf(
             "search", "tag", "tags", "category", "categories", "channel", "channels",
-            "list", "catalog", "directory", "login", "signin", "sign-in", "register",
-            "signup", "about", "privacy", "terms", "contact", "faq", "help", "friends", "links",
+            "list", "catalog", "directory", "page", "pages", "archive", "archives",
+            "topics", "playlists", "series",
+            "login", "signin", "sign-in", "register", "signup",
+            "about", "privacy", "terms", "contact", "faq", "help", "friends", "links",
         )
 
         private val HOME_INDEX_PATHS = setOf(
@@ -1626,13 +2176,17 @@ class BoundedSiteVideoCrawler private constructor(
             ".css", ".js", ".mjs", ".pdf", ".zip", ".apk", ".ipa", ".xml", ".json",
         )
 
+        private val EXCLUDED_MEDIA_EXTENSIONS = setOf(
+            ".mp4", ".m3u8", ".mpd", ".webm", ".mkv", ".flv", ".ts", ".mov", ".mp3",
+        )
+
         private val LINK_SKIP_SEGMENTS = setOf(
             "login", "signin", "sign-in", "register", "signup", "logout",
             "privacy", "terms", "tos", "dmca", "contact", "about", "faq", "help",
         )
 
         private const val PLAYER_CONTAINER_SELECTOR =
-            "#player, .player, .video-player, #video-player, .dplayer, .artplayer, .jwplayer, .plyr, .video-js, video-js, xg-player, [data-player], video"
+            "#player, .player, .video-player, #video-player, .dplayer, .artplayer, .jwplayer, .plyr, .video-js, video-js, xg-player, [data-player], iframe[allowfullscreen], iframe[src*=player], iframe[src*=embed], .play-box, video"
 
         private val GENERIC_TITLES = setOf(
             "video", "watch", "player", "video player", "play", "untitled", "loading", "视频", "播放", "播放器",

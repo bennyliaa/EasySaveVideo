@@ -55,7 +55,7 @@ class DiscoveryBlacklistAndSiteModeContractTest {
     @Test fun controllerBindsBlacklistPipelineCoordinatorImmediateRemovalAndMode2Lifecycle() {
         val controller = mainSource("discovery/AndroidDiscoveryController.kt")
         assertTrue(controller.contains("val blacklistStore = SiteBlacklistStore(appContext)"))
-        assertTrue(controller.contains("val mode2SiteController = Mode2SiteDiscoveryController(appContext, blacklistStore, hiddenSiteSourceStore)"))
+        assertTrue(controller.contains("val mode2SiteController = Mode2SiteDiscoveryController(appContext, blacklistStore)"))
         assertTrue(controller.contains("blacklistedDomains = { blacklistStore.blockedDomains }"))
         assertTrue(controller.contains("c.applyBlacklist(blacklistStore.blockedDomains)"))
         assertTrue(controller.contains("c.applyBlacklist(currentBlocked)"))
@@ -87,7 +87,7 @@ class DiscoveryBlacklistAndSiteModeContractTest {
         // Mode 1 vs Mode 2 switcher, address submission, and keyword search.
         assertTrue(screen.contains("controller.setSiteSearchMode(index == 1)"))
         assertTrue(screen.contains("controller.mode2SiteController.startSiteCrawl(renderedAddress)"))
-        assertTrue(screen.contains("controller.mode2SiteController.searchKeyword(draft.query)"))
+        assertTrue(screen.contains("controller.mode2SiteController.searchKeyword(draft.query, renderedAddress)"))
         assertTrue(screen.contains("DiscoverySiteModePanel("))
     }
 

@@ -111,6 +111,10 @@ fun BrowserScreen(
     resumeAfterConfiguration: Boolean = false,
     onResumeHandled: () -> Unit = {},
     onPresentationLayout: () -> Unit = {},
+    fullscreenLandscape: Boolean = false,
+    onToggleFullscreenLandscape: () -> Unit = {},
+    onFullscreenSave: () -> Unit = onSave,
+    onNavigateBack: (() -> Unit)? = null,
 ) {
     val visuals = LocalEsvVisuals.current
     val addressDescription = stringResource(R.string.flow_address_description)
@@ -296,10 +300,11 @@ fun BrowserScreen(
         onResumeHandled()
     }
     val backSelection = saveRuntime?.currentSelectionPresentationIdentity
-    BackHandler(enabled = (saveRuntime?.selection != null || historyOpen || bookmarksOpen || settingsOpen || browser.fullScreenView != null || browser.selectedCanGoBack())) {
+    val interactiveSaveSelection = saveRuntime?.selection != null && saveRuntime.backgroundSaveInFlight == false
+    BackHandler(enabled = (interactiveSaveSelection || historyOpen || bookmarksOpen || settingsOpen || browser.fullScreenView != null || browser.selectedCanGoBack())) {
         if (!rootActionAllowed()) return@BackHandler
-        if (saveRuntime?.selection != null) {
-            if (saveRuntime.currentSelectionPresentationIdentity === backSelection) saveRuntime.dismissSelection()
+        if (interactiveSaveSelection) {
+            if (saveRuntime?.currentSelectionPresentationIdentity === backSelection) saveRuntime.dismissSelection()
         }
         else if (historyOpen) { closeHistory(); focus.clearFocus() }
         else if (bookmarksOpen) { bookmarksOpen = false; focus.clearFocus() } else if (settingsOpen) settingsOpen = false else browser.back()
@@ -322,6 +327,13 @@ fun BrowserScreen(
     var webZoomScale by remember { mutableFloatStateOf(1f) }
     var primaryGestureLayout by remember { mutableStateOf<FullscreenVideoGestureLayout?>(null) }
     var overlayGestureLayout by remember { mutableStateOf<FullscreenVideoGestureLayout?>(null) }
+    var fullscreenControlsVisible by remember { mutableStateOf(true) }
+    var fullscreenControlsNonce by remember { mutableIntStateOf(0) }
+    val handleFullscreenVideoTap: (Float) -> Unit = { yFraction ->
+        val next = FullscreenControlsOverlayPolicy.nextVisibilityOnTap(fullscreenControlsVisible, yFraction)
+        fullscreenControlsVisible = next
+        if (next) fullscreenControlsNonce++
+    }
     LaunchedEffect(webGestureFeedback) {
         if (webGestureFeedback != null) {
             delay(900)
@@ -335,20 +347,63 @@ fun BrowserScreen(
             val wide = pane.split
             val isFullscreen = browser.fullScreenView != null
             LaunchedEffect(isFullscreen) {
-                if (!isFullscreen) {
+                if (isFullscreen) {
+                    fullscreenControlsVisible = true
+                    fullscreenControlsNonce++
+                } else {
+                    fullscreenControlsVisible = true
                     webGestureFeedback = null
                     webZoomScale = 1f
                     overlayGestureLayout = null
                 }
             }
-            val inspector = browserInspectorLayout(pane, saveRuntime?.selection != null,
-                saveRuntime?.preparingStream == true || saveRuntime?.hlsPreparation != null, settingsOpen || bookmarksOpen || historyOpen)
+            LaunchedEffect(browser.fullscreenMediaControlPulse) {
+                if (isFullscreen && browser.fullscreenMediaControlPulse > 0) {
+                    if (browser.fullscreenMediaPaused) {
+                        fullscreenControlsVisible = true
+                        fullscreenControlsNonce++
+                    } else if (fullscreenControlsVisible) {
+                        fullscreenControlsNonce++
+                    }
+                }
+            }
+            LaunchedEffect(isFullscreen, fullscreenControlsVisible, fullscreenControlsNonce, browser.fullscreenMediaPaused) {
+                if (isFullscreen && fullscreenControlsVisible && !browser.fullscreenMediaPaused) {
+                    delay(FullscreenControlsOverlayPolicy.AUTO_HIDE_DELAY_MS)
+                    fullscreenControlsVisible = false
+                }
+            }
+            LaunchedEffect(isFullscreen, saveNotice) {
+                if (isFullscreen && saveNotice != null) {
+                    delay(3_000L)
+                    onDismissSaveNotice()
+                }
+            }
+            val inspector = browserInspectorLayout(
+                pane,
+                saveRuntime?.selection != null && saveRuntime.backgroundSaveInFlight == false,
+                (saveRuntime?.preparingStream == true || saveRuntime?.hlsPreparation != null) && saveRuntime.backgroundSaveInFlight == false,
+                settingsOpen || bookmarksOpen || historyOpen,
+            )
             Column(Modifier.fillMaxSize()) {
                 // PPT 9: one compact bar (back, forward, address, reload/stop, tab count, menu). The former
                 // header actions live in the inline menu below; it is not a popup window (private mode safe).
                 if (!isFullscreen) Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) visuals.spacingSmall else visuals.spacingExtraSmall, vertical = visuals.spacingExtraSmall),
                     verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { if (rootActionAllowed()) browser.back() }, enabled = selected?.canGoBack == true && browser.selectedView() != null) {
+                    val canGoBackInTab = (selected?.canGoBack == true || browser.selectedCanGoBack()) && browser.selectedView() != null
+                    val canNavigateBack = canGoBackInTab || (!privateMode && onNavigateBack != null)
+                    IconButton(
+                        onClick = {
+                            if (rootActionAllowed()) {
+                                if (canGoBackInTab) {
+                                    if (!browser.back() && !privateMode) onNavigateBack?.invoke()
+                                } else if (!privateMode) {
+                                    onNavigateBack?.invoke()
+                                }
+                            }
+                        },
+                        enabled = canNavigateBack,
+                    ) {
                         Icon(EsvGlyphs.chevronStart, contentDescription = stringResource(R.string.flow_browserscreen_11))
                     }
                     if (wide) IconButton(onClick = { if (rootActionAllowed()) browser.forward() }, enabled = selected?.canGoForward == true && browser.selectedView() != null) {
@@ -609,12 +664,14 @@ fun BrowserScreen(
                                     setFullscreenActive(isFullscreen)
                                     onFeedback = { webGestureFeedback = it }
                                     onZoomChanged = { webZoomScale = it }
+                                    onFullscreenTap = handleFullscreenVideoTap
                                     primaryGestureLayout = this
                                 }
                             }, update = { container ->
                                 container.setFullscreenActive(isFullscreen)
                                 container.onFeedback = { webGestureFeedback = it }
                                 container.onZoomChanged = { webZoomScale = it }
+                                container.onFullscreenTap = handleFullscreenVideoTap
                                 primaryGestureLayout = container
                             }, modifier = Modifier.fillMaxSize())
                         }
@@ -769,12 +826,14 @@ fun BrowserScreen(
                                     setFullscreenActive(true)
                                     onFeedback = { webGestureFeedback = it }
                                     onZoomChanged = { webZoomScale = it }
+                                    onFullscreenTap = handleFullscreenVideoTap
                                     overlayGestureLayout = this
                                 }
                             }, update = { container ->
                                 container.setFullscreenActive(true)
                                 container.onFeedback = { webGestureFeedback = it }
                                 container.onZoomChanged = { webZoomScale = it }
+                                container.onFullscreenTap = handleFullscreenVideoTap
                                 overlayGestureLayout = container
                             }, modifier = Modifier.fillMaxSize())
                         }
@@ -797,23 +856,69 @@ fun BrowserScreen(
                             EsvText(label, style = esvCompactBodyStyle(), color = esvDurationPillFg(), maxLines = 1)
                         }
                     }
-                    Row(
-                        Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(visuals.spacingMedium),
-                        horizontalArrangement = Arrangement.spacedBy(visuals.spacingSmall),
-                        verticalAlignment = Alignment.CenterVertically,
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = fullscreenControlsVisible,
+                        enter = androidx.compose.animation.fadeIn(),
+                        exit = androidx.compose.animation.fadeOut(),
+                        modifier = Modifier.align(Alignment.TopEnd),
                     ) {
-                        if (webZoomScale > VideoZoomTransformState.ZOOM_ACTIVE_THRESHOLD) {
+                        Row(
+                            Modifier.statusBarsPadding().padding(visuals.spacingCompact),
+                            horizontalArrangement = Arrangement.spacedBy(visuals.spacingSmall),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (webZoomScale > VideoZoomTransformState.ZOOM_ACTIVE_THRESHOLD) {
+                                EsvSecondaryButton(
+                                    stringResource(R.string.player_zoom_reset),
+                                    onClick = {
+                                        if (rootActionAllowed() && browser.fullScreenView === view) {
+                                            fullscreenControlsNonce++
+                                            val activeHost = if (view === browser.selectedView()) primaryGestureLayout else overlayGestureLayout
+                                            activeHost?.resetZoom()
+                                        }
+                                    },
+                                )
+                            }
+                            val fullscreenSaveBusy = saveScanning || saveRuntime?.backgroundSaveInFlight == true
+                            val fullscreenSaveEnabled = selected?.address != null && browserInspectEnabled(
+                                pageReady = selected.loadState == BrowserLoadState.READY,
+                                scanning = fullscreenSaveBusy,
+                                hasCandidates = saveRuntime?.selection != null,
+                                streamSelection = saveRuntime?.preparingStream == true || saveRuntime?.hlsPreparation != null,
+                            )
                             EsvSecondaryButton(
-                                stringResource(R.string.player_zoom_reset),
+                                stringResource(if (fullscreenSaveBusy) R.string.flow_inspecting else R.string.browser_v2_save_video),
                                 onClick = {
                                     if (rootActionAllowed() && browser.fullScreenView === view) {
-                                        val activeHost = if (view === browser.selectedView()) primaryGestureLayout else overlayGestureLayout
-                                        activeHost?.resetZoom()
+                                        fullscreenControlsNonce++
+                                        onFullscreenSave()
+                                    }
+                                },
+                                enabled = fullscreenSaveEnabled,
+                            )
+                            EsvSecondaryButton(
+                                stringResource(if (fullscreenLandscape) R.string.player_rotate_portrait else R.string.player_rotate_landscape),
+                                onClick = {
+                                    if (rootActionAllowed() && browser.fullScreenView === view) {
+                                        fullscreenControlsNonce++
+                                        onToggleFullscreenLandscape()
                                     }
                                 },
                             )
+                            EsvButton(stringResource(R.string.flow_browserscreen_22), onClick = { if (rootActionAllowed() && browser.fullScreenView === view) browser.hideFullscreen() })
                         }
-                        EsvButton(stringResource(R.string.flow_browserscreen_22), onClick = { if (rootActionAllowed() && browser.fullScreenView === view) browser.hideFullscreen() })
+                    }
+                    saveNotice?.let { message ->
+                        Box(
+                            Modifier.align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(horizontal = visuals.spacingMedium, vertical = visuals.spacingLarge)
+                                .clip(RoundedCornerShape(visuals.sheetCorner))
+                                .background(esvDurationPillBg(), RoundedCornerShape(visuals.sheetCorner))
+                                .padding(horizontal = visuals.spacingMedium, vertical = visuals.spacingSmall),
+                        ) {
+                            EsvText(message, style = esvCompactBodyStyle(), color = esvDurationPillFg(), maxLines = 2)
+                        }
                     }
                 }
             }

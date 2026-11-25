@@ -141,7 +141,7 @@ internal fun LibraryFolderTile(folder: LibraryFolder, enabled: Boolean, manageEn
 /** PPT 18 media tile: clean 4:3 rounded thumbnail with duration badge, borderless title and caption below. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun LibraryMediaTile(name: String, duration: String, caption: String, multi: Boolean, checked: Boolean,
+internal fun LibraryMediaTile(name: String, duration: String, sizeAndResolution: String, savedTime: String, multi: Boolean, checked: Boolean,
     enabled: Boolean, onClick: () -> Unit, onLongClick: (() -> Unit)?, thumbnail: @Composable (Modifier) -> Unit,
     modifier: Modifier = Modifier, incomplete: Boolean = false) {
     val v = LocalEsvVisuals.current
@@ -188,20 +188,21 @@ internal fun LibraryMediaTile(name: String, duration: String, caption: String, m
         Column(Modifier.fillMaxWidth().padding(top = 4.dp, start = 2.dp, end = 2.dp, bottom = 2.dp),
             verticalArrangement = Arrangement.spacedBy(1.dp)) {
             EsvText(name, style = esvChipStyle(), color = if (incomplete) v.colors.error else v.colors.text, maxLines = 1)
-            val subtitle = if (incomplete) "$caption · ${stringResource(R.string.lib5_incomplete_download)}" else caption
-            EsvText(subtitle, style = metaStyle, color = if (incomplete) v.colors.error else v.colors.muted, maxLines = 1)
+            val metaLine = if (incomplete) "$sizeAndResolution · ${stringResource(R.string.lib5_incomplete_download)}" else sizeAndResolution
+            EsvText(metaLine, style = metaStyle, color = if (incomplete) v.colors.error else v.colors.muted, maxLines = 1)
+            EsvText(savedTime, style = metaStyle, color = v.colors.muted, maxLines = 1)
         }
     }
 }
 
-/** Horizontal media list row with 16:9 thumbnail, duration badge, title, size/date and resolution. */
+/** Horizontal media list row with 16:9 thumbnail, duration badge, title, size/resolution and saved time. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun LibraryMediaListRow(
     name: String,
     duration: String,
-    caption: String,
-    resolution: String,
+    sizeAndResolution: String,
+    savedTime: String,
     multi: Boolean,
     checked: Boolean,
     enabled: Boolean,
@@ -261,12 +262,10 @@ internal fun LibraryMediaListRow(
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            EsvText(name, style = esvCompactBodyStyle().copy(fontWeight = FontWeight.Medium), color = if (incomplete) v.colors.error else v.colors.text, maxLines = 2)
-            val subtitle = if (incomplete) "$caption · ${stringResource(R.string.lib5_incomplete_download)}" else caption
-            EsvText(subtitle, style = v.captionTextStyle, color = if (incomplete) v.colors.error else v.colors.muted, maxLines = 1)
-            if (resolution.isNotBlank()) {
-                EsvText(resolution, style = v.captionTextStyle, color = v.colors.muted, maxLines = 1)
-            }
+            EsvText(name, style = esvCompactBodyStyle().copy(fontWeight = FontWeight.Medium), color = if (incomplete) v.colors.error else v.colors.text, maxLines = 1)
+            val metaLine = if (incomplete) "$sizeAndResolution · ${stringResource(R.string.lib5_incomplete_download)}" else sizeAndResolution
+            EsvText(metaLine, style = v.captionTextStyle, color = if (incomplete) v.colors.error else v.colors.muted, maxLines = 1)
+            EsvText(savedTime, style = v.captionTextStyle, color = v.colors.muted, maxLines = 1)
         }
         if (multi) {
             Box(

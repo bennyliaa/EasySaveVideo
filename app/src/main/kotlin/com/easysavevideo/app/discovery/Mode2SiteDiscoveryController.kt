@@ -21,8 +21,12 @@ import com.easysavevideo.verification.local.BoundedSiteVideoCrawler
 import com.easysavevideo.verification.local.CrawledSiteVideo
 import com.easysavevideo.verification.local.SiteCrawlBudget
 import com.easysavevideo.verification.local.SiteCrawlContinuation
+import com.easysavevideo.verification.local.SiteCrawlContinuationSnapshot
 import com.easysavevideo.verification.local.SiteCrawlOutcome
+import com.easysavevideo.verification.local.SiteCrawlTaskSnapshot
 import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -51,7 +55,7 @@ enum class Mode2StatusKind {
     SEARCHING_SITE,
     COMPLETED,
     NO_MATCHES,
-    NO_HIDDEN_SITES,
+    MISSING_SITE_URL,
     INVALID_URL,
     INVALID_KEYWORD,
     SITE_BLACKLISTED,
@@ -74,13 +78,20 @@ data class Mode2SiteState(
     val pageBudget: Int = BoundedSiteVideoCrawler.MAX_PAGES,
     val activeSiteHost: String? = null,
     val activeKeyword: String = "",
-    val hiddenSiteCount: Int = 0,
     val items: List<SiteVideoItem> = emptyList(),
     val statusMessageKey: Mode2StatusKind? = null,
     val errorHost: String? = null,
     val pageIndex: Int = 0,
     val pageSize: Int = DEFAULT_PAGE_SIZE,
     val canContinueScan: Boolean = false,
+    val scanRound: Int = 0,
+    val remainingQueueCount: Int = 0,
+    val currentCheckpointKey: String? = null,
+    val hasCurrentCheckpoint: Boolean = false,
+    val savedCheckpointCount: Int = 0,
+    val restoredEntryUrl: String? = null,
+    val challengeUrl: String? = null,
+    val challengeHost: String? = null,
 ) {
     val directSiteCount: Int
         get() = items.count { !it.fromFriendLink }
@@ -110,7 +121,7 @@ data class Mode2SiteState(
     override fun toString(): String = "Mode2SiteState([redacted])"
 
     companion object {
-        const val DEFAULT_PAGE_SIZE = 12
+        const val DEFAULT_PAGE_SIZE = 20
     }
 }
 
@@ -120,7 +131,6 @@ data class Mode2SiteState(
  */
 class Mode2SiteDiscoveryController internal constructor(
     private val blacklistStore: SiteBlacklistStore,
-    private val hiddenSourceStore: HiddenSiteSourceStore,
     private val crawler: BoundedSiteVideoCrawler,
     private val dispatchToMain: (() -> Unit) -> Unit,
     private val executor: ExecutorService,
@@ -128,14 +138,13 @@ class Mode2SiteDiscoveryController internal constructor(
     private val thumbnailFetcher: ((String, DiscoveryCancellation) -> ImageBitmap?)? = null,
     private val thumbnailExecutor: ExecutorService? = null,
     private val ownsThumbnailExecutor: Boolean = false,
+    private val checkpointStore: Mode2ScanCheckpointStore = Mode2ScanCheckpointStore.inMemoryForTest(),
 ) : AutoCloseable {
     constructor(
         context: Context,
         blacklistStore: SiteBlacklistStore,
-        hiddenSourceStore: HiddenSiteSourceStore,
     ) : this(
         blacklistStore = blacklistStore,
-        hiddenSourceStore = hiddenSourceStore,
         crawler = BoundedSiteVideoCrawler(allowLoopbackForDebug = BuildConfig.DEBUG),
         dispatchToMain = mainThreadDispatcher(),
         executor = Executors.newSingleThreadExecutor { r ->
@@ -147,6 +156,7 @@ class Mode2SiteDiscoveryController internal constructor(
             Thread(r, "esv-mode2-thumb").apply { isDaemon = true }
         },
         ownsThumbnailExecutor = true,
+        checkpointStore = Mode2ScanCheckpointStore(context),
     )
 
     private val lock = Any()
@@ -160,15 +170,65 @@ class Mode2SiteDiscoveryController internal constructor(
     private var generation = 0L
     private var currentCancelFlag = AtomicBoolean(false)
     private var lastCrawledRootUrl: String? = null
+    private var currentEntryUrl: String? = null
     private var crawlBudget = SiteCrawlBudget()
     private var lastContinuation: SiteCrawlContinuation? = null
     @Volatile private var downloadedPageUrls: Set<String> = emptySet()
     private val cachedItems = linkedMapOf<String, SiteVideoItem>()
     private val displayedItems = linkedMapOf<String, SiteVideoItem>()
-    private var currentStateSnapshot = Mode2SiteState(
-        hiddenSiteCount = hiddenSourceStore.sites(blacklistStore.blockedDomains).size,
-        statusMessageKey = Mode2StatusKind.IDLE,
-    )
+    private var currentStateSnapshot = buildInitialState()
+
+    private fun buildInitialState(): Mode2SiteState {
+        val blocked = blacklistStore.blockedDomains
+        val latest = checkpointStore.mostRecent()?.takeIf { cp ->
+            val hostOk = cp.siteHost.isNullOrBlank() || !SiteBlacklistPolicy.isBlocked(cp.siteHost, blocked)
+            val entryOk = cp.entryUrl.isNullOrBlank() || !SiteBlacklistPolicy.isBlocked(cp.entryUrl, blocked)
+            hostOk && entryOk
+        }
+        val cpCount = checkpointStore.count()
+        if (latest == null) {
+            return Mode2SiteState(
+                statusMessageKey = Mode2StatusKind.IDLE,
+                savedCheckpointCount = cpCount,
+            )
+        }
+        val restoredItems = latest.items.filterNot {
+            SiteBlacklistPolicy.isBlocked(it.pageUrl, blocked) || SiteBlacklistPolicy.isBlocked(it.host, blocked)
+        }
+        val restoredCont = latest.continuation?.let { SiteCrawlContinuation.fromSnapshot(it) }
+        if (restoredItems.isEmpty() && restoredCont == null) {
+            return Mode2SiteState(
+                statusMessageKey = Mode2StatusKind.IDLE,
+                savedCheckpointCount = cpCount,
+            )
+        }
+        restoredItems.forEach { item ->
+            cachedItems[item.id] = item
+            displayedItems[item.id] = item
+        }
+        lastContinuation = restoredCont
+        lastCrawledRootUrl = latest.entryUrl?.let(::normalizeSiteRootOrNull) ?: lastCrawledRootUrl
+        currentEntryUrl = latest.entryUrl
+        val isKeyword = latest.keyword.isNotBlank()
+        val sortedItems = if (isKeyword) sortKeywordItems(displayedItems.values) else sortCrawlItems(displayedItems.values)
+        return Mode2SiteState(
+            crawlFriendLinks = latest.crawlFriendLinks,
+            searching = false,
+            pagesScanned = latest.pagesScanned,
+            pageBudget = maxOf(latest.pageBudget, latest.pagesScanned),
+            activeSiteHost = latest.siteHost,
+            activeKeyword = latest.keyword,
+            items = sortedItems,
+            statusMessageKey = if (sortedItems.isNotEmpty()) Mode2StatusKind.COMPLETED else Mode2StatusKind.IDLE,
+            canContinueScan = restoredCont != null,
+            scanRound = latest.scanRound,
+            remainingQueueCount = restoredCont?.remainingQueueCount ?: 0,
+            currentCheckpointKey = latest.key,
+            hasCurrentCheckpoint = true,
+            savedCheckpointCount = cpCount,
+            restoredEntryUrl = latest.entryUrl,
+        )
+    }
 
     var state by mutableStateOf(currentStateSnapshot)
         private set
@@ -272,11 +332,17 @@ class Mode2SiteDiscoveryController internal constructor(
                     searching = false,
                     pagesScanned = 0,
                     activeKeyword = "",
-                    hiddenSiteCount = hiddenSourceStore.sites(blacklistStore.blockedDomains).size,
                     statusMessageKey = Mode2StatusKind.INVALID_URL,
                     errorHost = null,
                     pageIndex = 0,
                     canContinueScan = false,
+                    scanRound = 0,
+                    remainingQueueCount = 0,
+                    currentCheckpointKey = null,
+                    hasCurrentCheckpoint = false,
+                    restoredEntryUrl = null,
+                    challengeUrl = null,
+                    challengeHost = null,
                 )
                 currentStateSnapshot
             }
@@ -295,11 +361,17 @@ class Mode2SiteDiscoveryController internal constructor(
                     searching = false,
                     pagesScanned = 0,
                     activeKeyword = "",
-                    hiddenSiteCount = hiddenSourceStore.sites(blocked).size,
                     statusMessageKey = Mode2StatusKind.SITE_BLACKLISTED,
                     errorHost = normalizedHost,
                     pageIndex = 0,
                     canContinueScan = false,
+                    scanRound = 0,
+                    remainingQueueCount = 0,
+                    currentCheckpointKey = null,
+                    hasCurrentCheckpoint = false,
+                    restoredEntryUrl = null,
+                    challengeUrl = null,
+                    challengeHost = null,
                 )
                 currentStateSnapshot
             }
@@ -307,69 +379,117 @@ class Mode2SiteDiscoveryController internal constructor(
             return false
         }
 
-        val hiddenSource = hiddenSourceStore.addOrTouchSite(entryUrl)
+        val cpKey = buildCheckpointKey(entryUrl, "")
+        val savedCheckpoint = checkpointStore.get(cpKey)
         clearThumbnails()
         val gen: Long
         val cancelFlag: AtomicBoolean
         val crawlFriends: Boolean
         val budgetNow: SiteCrawlBudget
+        val resumeCont: SiteCrawlContinuation?
         val initialSnapshot: Mode2SiteState
         synchronized(lock) {
             if (closed) return false
             cancelActiveLocked()
             lastContinuation = null
+            lastCrawledRootUrl = normalizeSiteRootOrNull(entryUrl) ?: entryUrl
+            currentEntryUrl = entryUrl
+            crawlFriends = currentStateSnapshot.crawlFriendLinks
+            budgetNow = crawlBudget
+            val finalDownloaded = downloadedPageUrls
+            val restoredItems = savedCheckpoint?.items.orEmpty().filterNot {
+                SiteBlacklistPolicy.isBlocked(it.pageUrl, blocked) ||
+                    SiteBlacklistPolicy.isBlocked(it.host, blocked) ||
+                    DownloadedPageUrlNormalizer.matches(it.pageUrl, finalDownloaded)
+            }
+            val parsedCont = savedCheckpoint?.continuation?.let {
+                SiteCrawlContinuation.fromSnapshot(it, overrideCrawlFriendLinks = crawlFriends)
+            }
+            displayedItems.clear()
+            if (savedCheckpoint != null && parsedCont == null && restoredItems.isNotEmpty()) {
+                restoredItems.forEach {
+                    putCachedItemLocked(it)
+                    displayedItems[it.id] = it
+                }
+                val sorted = sortCrawlItems(displayedItems.values)
+                currentStateSnapshot = currentStateSnapshot.copy(
+                    searching = false,
+                    pagesScanned = savedCheckpoint.pagesScanned,
+                    pageBudget = maxOf(savedCheckpoint.pageBudget, savedCheckpoint.pagesScanned),
+                    activeSiteHost = normalizedHost,
+                    activeKeyword = "",
+                    items = sorted,
+                    statusMessageKey = Mode2StatusKind.COMPLETED,
+                    errorHost = null,
+                    pageIndex = 0,
+                    canContinueScan = false,
+                    scanRound = savedCheckpoint.scanRound.coerceAtLeast(1),
+                    remainingQueueCount = 0,
+                    currentCheckpointKey = cpKey,
+                    hasCurrentCheckpoint = true,
+                    savedCheckpointCount = checkpointStore.count(),
+                    restoredEntryUrl = entryUrl,
+                    challengeUrl = null,
+                    challengeHost = null,
+                )
+                publishState(currentStateSnapshot)
+                return true
+            }
+            resumeCont = if (savedCheckpoint != null && parsedCont != null) parsedCont else null
+            if (resumeCont != null) {
+                restoredItems.forEach {
+                    putCachedItemLocked(it)
+                    displayedItems[it.id] = it
+                }
+            }
             gen = ++generation
             cancelFlag = AtomicBoolean(false)
             currentCancelFlag = cancelFlag
-            lastCrawledRootUrl = hiddenSource?.siteRootUrl ?: entryUrl
-            displayedItems.clear()
-            crawlFriends = currentStateSnapshot.crawlFriendLinks
-            budgetNow = crawlBudget
+            val baseScanned = if (resumeCont != null) savedCheckpoint!!.pagesScanned else 0
+            val nextRound = if (resumeCont != null) savedCheckpoint!!.scanRound.coerceAtLeast(1) + 1 else 1
+            val preItems = if (resumeCont != null) sortCrawlItems(displayedItems.values) else emptyList()
             initialSnapshot = currentStateSnapshot.copy(
                 searching = true,
-                pagesScanned = 0,
-                pageBudget = budgetNow.effectiveMaxPages,
+                pagesScanned = baseScanned,
+                pageBudget = baseScanned + budgetNow.effectiveMaxPages,
                 activeSiteHost = normalizedHost,
                 activeKeyword = "",
-                hiddenSiteCount = hiddenSourceStore.sites(blacklistStore.blockedDomains).size,
-                items = emptyList(),
+                items = preItems,
                 statusMessageKey = Mode2StatusKind.CRAWLING_SITE,
                 errorHost = null,
                 pageIndex = 0,
                 canContinueScan = false,
+                scanRound = nextRound,
+                remainingQueueCount = 0,
+                currentCheckpointKey = cpKey,
+                hasCurrentCheckpoint = savedCheckpoint != null,
+                restoredEntryUrl = entryUrl,
+                challengeUrl = null,
+                challengeHost = null,
             )
             currentStateSnapshot = initialSnapshot
         }
         publishState(initialSnapshot)
 
         submitTask {
-            val summary = crawler.crawlSite(
-                entryUrl = entryUrl,
-                crawlFriendLinks = crawlFriends,
-                blockedDomains = { blacklistStore.blockedDomains },
-                budget = budgetNow,
-                excludedPageUrls = { downloadedPageUrls },
-                cancelled = { cancelFlag.get() || closed },
-                onProgress = { progress ->
-                    val progressState = synchronized(lock) {
-                        if (closed || gen != generation || cancelFlag.get()) return@synchronized null
-                        currentStateSnapshot = currentStateSnapshot.copy(
-                            pagesScanned = progress.pagesScanned,
-                            pageBudget = progress.pageBudget,
-                            activeSiteHost = progress.activeHost ?: currentStateSnapshot.activeSiteHost,
-                        )
-                        currentStateSnapshot
-                    }
-                    if (progressState != null) publishState(progressState)
-                },
-                onItemFound = { rawItem ->
-                    val item = rawItem.toSiteVideoItem()
-                    val blockedNow = blacklistStore.blockedDomains
-                    if (SiteBlacklistPolicy.isBlocked(item.pageUrl, blockedNow) ||
-                        SiteBlacklistPolicy.isBlocked(item.host, blockedNow) ||
-                        DownloadedPageUrlNormalizer.matches(item.pageUrl, downloadedPageUrls)) {
-                        return@crawlSite
-                    }
+            val onProgressCb: (com.easysavevideo.verification.local.SiteCrawlProgress) -> Unit = { progress ->
+                val progressState = synchronized(lock) {
+                    if (closed || gen != generation || cancelFlag.get()) return@synchronized null
+                    currentStateSnapshot = currentStateSnapshot.copy(
+                        pagesScanned = progress.pagesScanned,
+                        pageBudget = progress.pageBudget,
+                        activeSiteHost = progress.activeHost ?: currentStateSnapshot.activeSiteHost,
+                    )
+                    currentStateSnapshot
+                }
+                if (progressState != null) publishState(progressState)
+            }
+            val onItemCb: (CrawledSiteVideo) -> Unit = { rawItem ->
+                val item = rawItem.toSiteVideoItem()
+                val blockedNow = blacklistStore.blockedDomains
+                if (!SiteBlacklistPolicy.isBlocked(item.pageUrl, blockedNow) &&
+                    !SiteBlacklistPolicy.isBlocked(item.host, blockedNow) &&
+                    !DownloadedPageUrlNormalizer.matches(item.pageUrl, downloadedPageUrls)) {
                     val updatedState = synchronized(lock) {
                         if (closed || gen != generation || cancelFlag.get()) return@synchronized null
                         putCachedItemLocked(item)
@@ -381,41 +501,39 @@ class Mode2SiteDiscoveryController internal constructor(
                         currentStateSnapshot
                     }
                     if (updatedState != null) publishState(updatedState)
-                },
-            )
-
-            val terminalState = synchronized(lock) {
-                if (closed || gen != generation) return@synchronized null
-                val finalBlocked = blacklistStore.blockedDomains
-                val finalDownloaded = downloadedPageUrls
-                summary.items.forEach { rawItem ->
-                    val mapped = rawItem.toSiteVideoItem()
-                    if (!SiteBlacklistPolicy.isBlocked(mapped.pageUrl, finalBlocked) &&
-                        !SiteBlacklistPolicy.isBlocked(mapped.host, finalBlocked) &&
-                        !DownloadedPageUrlNormalizer.matches(mapped.pageUrl, finalDownloaded)) {
-                        putCachedItemLocked(mapped)
-                        displayedItems[mapped.id] = mapped
-                    }
                 }
-                scrubDisplayedAndCachedLocked(finalBlocked)
-                scrubDownloadedLocked(finalDownloaded)
-                val finalItems = sortCrawlItems(displayedItems.values)
-                val status = mapCrawlOutcome(summary.outcome, finalItems.isNotEmpty(), cancelFlag.get())
-                val allowContinue = !cancelFlag.get() && summary.hasMorePages && summary.continuation != null
-                lastContinuation = if (allowContinue) summary.continuation else null
-                val updated = currentStateSnapshot.copy(
-                    searching = false,
-                    pagesScanned = summary.pagesScanned,
-                    pageBudget = summary.pageBudget,
-                    hiddenSiteCount = hiddenSourceStore.sites(finalBlocked).size,
-                    items = finalItems,
-                    statusMessageKey = status,
-                    errorHost = summary.errorHost,
-                    canContinueScan = allowContinue,
-                )
-                currentStateSnapshot = updated.copy(pageIndex = updated.clampedPageIndex)
-                currentStateSnapshot
             }
+            val summary = if (resumeCont != null) {
+                crawler.continueCrawl(
+                    continuation = resumeCont,
+                    blockedDomains = { blacklistStore.blockedDomains },
+                    budget = budgetNow,
+                    excludedPageUrls = { downloadedPageUrls },
+                    cancelled = { cancelFlag.get() || closed },
+                    onProgress = onProgressCb,
+                    onItemFound = onItemCb,
+                )
+            } else {
+                crawler.crawlSite(
+                    entryUrl = entryUrl,
+                    crawlFriendLinks = crawlFriends,
+                    blockedDomains = { blacklistStore.blockedDomains },
+                    budget = budgetNow,
+                    excludedPageUrls = { downloadedPageUrls },
+                    cancelled = { cancelFlag.get() || closed },
+                    onProgress = onProgressCb,
+                    onItemFound = onItemCb,
+                )
+            }
+
+            val terminalState = finalizeCrawlLocked(
+                gen = gen,
+                cancelFlag = cancelFlag,
+                summary = summary,
+                isKeyword = false,
+                entryUrlForCheckpoint = entryUrl,
+                checkpointKey = cpKey,
+            )
             if (terminalState != null) publishState(terminalState)
         }
         return true
@@ -426,6 +544,8 @@ class Mode2SiteDiscoveryController internal constructor(
         val gen: Long
         val cancelFlag: AtomicBoolean
         val budgetNow: SiteCrawlBudget
+        val activeEntryUrl: String?
+        val activeCpKey: String?
         val initialSnapshot: Mode2SiteState
         synchronized(lock) {
             if (closed || currentStateSnapshot.searching) return false
@@ -437,13 +557,21 @@ class Mode2SiteDiscoveryController internal constructor(
             cancelFlag = AtomicBoolean(false)
             currentCancelFlag = cancelFlag
             budgetNow = crawlBudget
+            activeEntryUrl = currentEntryUrl ?: currentStateSnapshot.restoredEntryUrl ?: lastCrawledRootUrl
             val isKeyword = currentStateSnapshot.activeKeyword.isNotBlank()
+            activeCpKey = currentStateSnapshot.currentCheckpointKey
+                ?: buildCheckpointKey(activeEntryUrl, currentStateSnapshot.activeKeyword)
             initialSnapshot = currentStateSnapshot.copy(
                 searching = true,
                 pageBudget = currentStateSnapshot.pagesScanned + budgetNow.effectiveMaxPages,
                 canContinueScan = false,
+                scanRound = currentStateSnapshot.scanRound.coerceAtLeast(1) + 1,
+                remainingQueueCount = 0,
                 statusMessageKey = if (isKeyword) Mode2StatusKind.SEARCHING_SITE else Mode2StatusKind.CRAWLING_SITE,
                 errorHost = null,
+                currentCheckpointKey = activeCpKey,
+                challengeUrl = null,
+                challengeHost = null,
             )
             currentStateSnapshot = initialSnapshot
         }
@@ -492,46 +620,20 @@ class Mode2SiteDiscoveryController internal constructor(
                 },
             )
 
-            val terminalState = synchronized(lock) {
-                if (closed || gen != generation) return@synchronized null
-                val finalBlocked = blacklistStore.blockedDomains
-                val finalDownloaded = downloadedPageUrls
-                summary.items.forEach { rawItem ->
-                    val mapped = rawItem.toSiteVideoItem().let { item ->
-                        if (isKeyword) item.copy(keywordMatched = true) else item
-                    }
-                    if (!SiteBlacklistPolicy.isBlocked(mapped.pageUrl, finalBlocked) &&
-                        !SiteBlacklistPolicy.isBlocked(mapped.host, finalBlocked) &&
-                        !DownloadedPageUrlNormalizer.matches(mapped.pageUrl, finalDownloaded)) {
-                        putCachedItemLocked(mapped)
-                        displayedItems[mapped.id] = mapped
-                    }
-                }
-                scrubDisplayedAndCachedLocked(finalBlocked)
-                scrubDownloadedLocked(finalDownloaded)
-                val finalItems = if (isKeyword) sortKeywordItems(displayedItems.values) else sortCrawlItems(displayedItems.values)
-                val status = mapCrawlOutcome(summary.outcome, finalItems.isNotEmpty(), cancelFlag.get())
-                val allowContinue = !cancelFlag.get() && summary.hasMorePages && summary.continuation != null
-                lastContinuation = if (allowContinue) summary.continuation else null
-                val updated = currentStateSnapshot.copy(
-                    searching = false,
-                    pagesScanned = summary.pagesScanned,
-                    pageBudget = summary.pageBudget,
-                    hiddenSiteCount = hiddenSourceStore.sites(finalBlocked).size,
-                    items = finalItems,
-                    statusMessageKey = status,
-                    errorHost = if (finalItems.isEmpty()) summary.errorHost else null,
-                    canContinueScan = allowContinue,
-                )
-                currentStateSnapshot = updated.copy(pageIndex = updated.clampedPageIndex)
-                currentStateSnapshot
-            }
+            val terminalState = finalizeCrawlLocked(
+                gen = gen,
+                cancelFlag = cancelFlag,
+                summary = summary,
+                isKeyword = isKeyword,
+                entryUrlForCheckpoint = activeEntryUrl,
+                checkpointKey = activeCpKey,
+            )
             if (terminalState != null) publishState(terminalState)
         }
         return true
     }
 
-    fun searchKeyword(keyword: String): Boolean {
+    fun searchKeyword(keyword: String, rawUrl: String): Boolean {
         val trimmed = keyword.trim()
         val terms = if (trimmed.length in 1..512 && trimmed.none { it.isISOControl() }) {
             QueryRelevanceMatcher.parseQueryTerms(trimmed)
@@ -545,11 +647,78 @@ class Mode2SiteDiscoveryController internal constructor(
                     searching = false,
                     pagesScanned = 0,
                     activeKeyword = trimmed.take(512),
-                    hiddenSiteCount = hiddenSourceStore.sites(blacklistStore.blockedDomains).size,
                     statusMessageKey = Mode2StatusKind.INVALID_KEYWORD,
                     errorHost = null,
                     pageIndex = 0,
                     canContinueScan = false,
+                    scanRound = 0,
+                    remainingQueueCount = 0,
+                    currentCheckpointKey = null,
+                    hasCurrentCheckpoint = false,
+                    restoredEntryUrl = null,
+                    challengeUrl = null,
+                    challengeHost = null,
+                )
+                currentStateSnapshot
+            }
+            publishState(next)
+            return false
+        }
+
+        if (rawUrl.trim().isEmpty()) {
+            val next = synchronized(lock) {
+                if (closed) return false
+                cancelActiveLocked()
+                lastContinuation = null
+                displayedItems.clear()
+                currentStateSnapshot = currentStateSnapshot.copy(
+                    searching = false,
+                    pagesScanned = 0,
+                    pageBudget = crawlBudget.effectiveMaxPages,
+                    activeKeyword = trimmed,
+                    items = emptyList(),
+                    statusMessageKey = Mode2StatusKind.MISSING_SITE_URL,
+                    errorHost = null,
+                    pageIndex = 0,
+                    canContinueScan = false,
+                    scanRound = 0,
+                    remainingQueueCount = 0,
+                    currentCheckpointKey = null,
+                    hasCurrentCheckpoint = false,
+                    restoredEntryUrl = null,
+                    challengeUrl = null,
+                    challengeHost = null,
+                )
+                currentStateSnapshot
+            }
+            publishState(next)
+            return false
+        }
+
+        val entryUrl = normalizeEntryUrl(rawUrl)
+        if (entryUrl == null) {
+            val next = synchronized(lock) {
+                if (closed) return false
+                cancelActiveLocked()
+                lastContinuation = null
+                displayedItems.clear()
+                currentStateSnapshot = currentStateSnapshot.copy(
+                    searching = false,
+                    pagesScanned = 0,
+                    pageBudget = crawlBudget.effectiveMaxPages,
+                    activeKeyword = trimmed,
+                    items = emptyList(),
+                    statusMessageKey = Mode2StatusKind.INVALID_URL,
+                    errorHost = null,
+                    pageIndex = 0,
+                    canContinueScan = false,
+                    scanRound = 0,
+                    remainingQueueCount = 0,
+                    currentCheckpointKey = null,
+                    hasCurrentCheckpoint = false,
+                    restoredEntryUrl = null,
+                    challengeUrl = null,
+                    challengeHost = null,
                 )
                 currentStateSnapshot
             }
@@ -558,151 +727,195 @@ class Mode2SiteDiscoveryController internal constructor(
         }
 
         val blocked = blacklistStore.blockedDomains
-        val hiddenSites = hiddenSourceStore.sites(blocked)
-        val orderedRoots = buildList {
-            val preferredRoot = synchronized(lock) { lastCrawledRootUrl }
-            val activeRoot = preferredRoot?.let { root ->
-                hiddenSites.firstOrNull { it.siteRootUrl == root }
+        val normalizedHost = SiteBlacklistPolicy.normalizeHost(entryUrl)
+        if (SiteBlacklistPolicy.isBlocked(entryUrl, blocked)) {
+            val next = synchronized(lock) {
+                if (closed) return false
+                cancelActiveLocked()
+                lastContinuation = null
+                displayedItems.clear()
+                currentStateSnapshot = currentStateSnapshot.copy(
+                    searching = false,
+                    pagesScanned = 0,
+                    pageBudget = crawlBudget.effectiveMaxPages,
+                    activeSiteHost = null,
+                    activeKeyword = trimmed,
+                    items = emptyList(),
+                    statusMessageKey = Mode2StatusKind.SITE_BLACKLISTED,
+                    errorHost = normalizedHost,
+                    pageIndex = 0,
+                    canContinueScan = false,
+                    scanRound = 0,
+                    remainingQueueCount = 0,
+                    currentCheckpointKey = null,
+                    hasCurrentCheckpoint = false,
+                    restoredEntryUrl = null,
+                    challengeUrl = null,
+                    challengeHost = null,
+                )
+                currentStateSnapshot
             }
-            if (activeRoot != null) add(activeRoot.siteRootUrl)
-            hiddenSites.forEach { site ->
-                if (site.siteRootUrl !in this) add(site.siteRootUrl)
-            }
+            publishState(next)
+            return false
         }
+
+        val targetRoot = normalizeSiteRootOrNull(entryUrl) ?: entryUrl
+        val cpKey = buildCheckpointKey(entryUrl, terms.normQuery)
+        val savedCheckpoint = checkpointStore.get(cpKey)
 
         val gen: Long
         val cancelFlag: AtomicBoolean
         val crawlFriends: Boolean
         val budgetNow: SiteCrawlBudget
-        val initialSnapshot: Mode2SiteState
+        val resumeCont: SiteCrawlContinuation?
         synchronized(lock) {
             if (closed) return false
             cancelActiveLocked()
             lastContinuation = null
+            currentEntryUrl = entryUrl
+            lastCrawledRootUrl = targetRoot
             scrubDisplayedAndCachedLocked(blocked)
             scrubDownloadedLocked(downloadedPageUrls)
-            val cacheMatches = matchCachedItemsLocked(terms, blocked, downloadedPageUrls)
+            val cacheMatches = matchCachedItemsLocked(terms, blocked, downloadedPageUrls, targetOriginHost = normalizedHost)
             displayedItems.clear()
             cacheMatches.forEach { displayedItems[it.id] = it }
             budgetNow = crawlBudget
 
-            if (orderedRoots.isEmpty()) {
-                val status = if (cacheMatches.isNotEmpty()) Mode2StatusKind.COMPLETED else Mode2StatusKind.NO_HIDDEN_SITES
+            crawlFriends = currentStateSnapshot.crawlFriendLinks
+            val savedItems = savedCheckpoint?.items.orEmpty().map { it.copy(keywordMatched = true) }.filterNot {
+                SiteBlacklistPolicy.isBlocked(it.pageUrl, blocked) ||
+                    SiteBlacklistPolicy.isBlocked(it.host, blocked) ||
+                    DownloadedPageUrlNormalizer.matches(it.pageUrl, downloadedPageUrls)
+            }
+            savedItems.forEach {
+                putCachedItemLocked(it)
+                displayedItems[it.id] = it
+            }
+            val parsedCont = savedCheckpoint?.continuation?.let {
+                SiteCrawlContinuation.fromSnapshot(it, overrideCrawlFriendLinks = crawlFriends)
+            }
+            if (savedCheckpoint != null && parsedCont == null && displayedItems.isNotEmpty()) {
+                val sorted = sortKeywordItems(displayedItems.values)
                 currentStateSnapshot = currentStateSnapshot.copy(
                     searching = false,
-                    pagesScanned = 0,
-                    pageBudget = budgetNow.effectiveMaxPages,
+                    pagesScanned = savedCheckpoint.pagesScanned,
+                    pageBudget = maxOf(savedCheckpoint.pageBudget, savedCheckpoint.pagesScanned),
+                    activeSiteHost = savedCheckpoint.siteHost ?: normalizedHost,
                     activeKeyword = trimmed,
-                    hiddenSiteCount = 0,
-                    items = cacheMatches,
-                    statusMessageKey = status,
+                    items = sorted,
+                    statusMessageKey = Mode2StatusKind.COMPLETED,
                     errorHost = null,
                     pageIndex = 0,
                     canContinueScan = false,
+                    scanRound = savedCheckpoint.scanRound.coerceAtLeast(1),
+                    remainingQueueCount = 0,
+                    currentCheckpointKey = cpKey,
+                    hasCurrentCheckpoint = true,
+                    savedCheckpointCount = checkpointStore.count(),
+                    restoredEntryUrl = entryUrl,
+                    challengeUrl = null,
+                    challengeHost = null,
                 )
-                initialSnapshot = currentStateSnapshot
-            } else {
-                gen = ++generation
-                cancelFlag = AtomicBoolean(false)
-                currentCancelFlag = cancelFlag
-                crawlFriends = currentStateSnapshot.crawlFriendLinks
-                currentStateSnapshot = currentStateSnapshot.copy(
-                    searching = true,
-                    pagesScanned = 0,
-                    pageBudget = budgetNow.effectiveMaxPages,
-                    activeKeyword = trimmed,
-                    hiddenSiteCount = hiddenSites.size,
-                    items = cacheMatches,
-                    statusMessageKey = Mode2StatusKind.SEARCHING_SITE,
-                    errorHost = null,
-                    pageIndex = 0,
-                    canContinueScan = false,
-                )
-                val snapshot = currentStateSnapshot
-                publishState(snapshot)
+                publishState(currentStateSnapshot)
+                return true
+            }
+            resumeCont = if (savedCheckpoint != null && parsedCont != null) parsedCont else null
+            gen = ++generation
+            cancelFlag = AtomicBoolean(false)
+            currentCancelFlag = cancelFlag
+            val baseScanned = if (resumeCont != null) savedCheckpoint!!.pagesScanned else 0
+            val nextRound = if (resumeCont != null) savedCheckpoint!!.scanRound.coerceAtLeast(1) + 1 else 1
+            val preItems = sortKeywordItems(displayedItems.values)
+            currentStateSnapshot = currentStateSnapshot.copy(
+                searching = true,
+                pagesScanned = baseScanned,
+                pageBudget = baseScanned + budgetNow.effectiveMaxPages,
+                activeSiteHost = normalizedHost,
+                activeKeyword = trimmed,
+                items = preItems,
+                statusMessageKey = Mode2StatusKind.SEARCHING_SITE,
+                errorHost = null,
+                pageIndex = 0,
+                canContinueScan = false,
+                scanRound = nextRound,
+                remainingQueueCount = 0,
+                currentCheckpointKey = cpKey,
+                hasCurrentCheckpoint = savedCheckpoint != null,
+                restoredEntryUrl = entryUrl,
+                challengeUrl = null,
+                challengeHost = null,
+            )
+            val snapshot = currentStateSnapshot
+            publishState(snapshot)
 
-                submitTask {
-                    val summary = crawler.searchSitesWithKeyword(
-                        siteRootUrls = orderedRoots,
-                        keyword = trimmed,
-                        crawlFriendLinks = crawlFriends,
+            submitTask {
+                val onProgressCb: (com.easysavevideo.verification.local.SiteCrawlProgress) -> Unit = { progress ->
+                    val progressState = synchronized(lock) {
+                        if (closed || gen != generation || cancelFlag.get()) return@synchronized null
+                        currentStateSnapshot = currentStateSnapshot.copy(
+                            pagesScanned = progress.pagesScanned,
+                            pageBudget = progress.pageBudget,
+                            activeSiteHost = progress.activeHost ?: currentStateSnapshot.activeSiteHost,
+                        )
+                        currentStateSnapshot
+                    }
+                    if (progressState != null) publishState(progressState)
+                }
+                val onItemCb: (CrawledSiteVideo) -> Unit = { rawItem ->
+                    val item = rawItem.toSiteVideoItem()
+                    val blockedNow = blacklistStore.blockedDomains
+                    if (!SiteBlacklistPolicy.isBlocked(item.pageUrl, blockedNow) &&
+                        !SiteBlacklistPolicy.isBlocked(item.host, blockedNow) &&
+                        !DownloadedPageUrlNormalizer.matches(item.pageUrl, downloadedPageUrls)) {
+                        val updatedState = synchronized(lock) {
+                            if (closed || gen != generation || cancelFlag.get()) return@synchronized null
+                            putCachedItemLocked(item)
+                            displayedItems[item.id] = item.copy(keywordMatched = true)
+                            val updated = currentStateSnapshot.copy(
+                                items = sortKeywordItems(displayedItems.values),
+                            )
+                            currentStateSnapshot = updated.copy(pageIndex = updated.clampedPageIndex)
+                            currentStateSnapshot
+                        }
+                        if (updatedState != null) publishState(updatedState)
+                    }
+                }
+                val summary = if (resumeCont != null) {
+                    crawler.continueCrawl(
+                        continuation = resumeCont,
                         blockedDomains = { blacklistStore.blockedDomains },
                         budget = budgetNow,
                         excludedPageUrls = { downloadedPageUrls },
                         cancelled = { cancelFlag.get() || closed },
-                        onProgress = { progress ->
-                            val progressState = synchronized(lock) {
-                                if (closed || gen != generation || cancelFlag.get()) return@synchronized null
-                                currentStateSnapshot = currentStateSnapshot.copy(
-                                    pagesScanned = progress.pagesScanned,
-                                    pageBudget = progress.pageBudget,
-                                    activeSiteHost = progress.activeHost ?: currentStateSnapshot.activeSiteHost,
-                                )
-                                currentStateSnapshot
-                            }
-                            if (progressState != null) publishState(progressState)
-                        },
-                        onItemFound = { rawItem ->
-                            val item = rawItem.toSiteVideoItem()
-                            val blockedNow = blacklistStore.blockedDomains
-                            if (SiteBlacklistPolicy.isBlocked(item.pageUrl, blockedNow) ||
-                                SiteBlacklistPolicy.isBlocked(item.host, blockedNow) ||
-                                DownloadedPageUrlNormalizer.matches(item.pageUrl, downloadedPageUrls)) {
-                                return@searchSitesWithKeyword
-                            }
-                            val updatedState = synchronized(lock) {
-                                if (closed || gen != generation || cancelFlag.get()) return@synchronized null
-                                putCachedItemLocked(item)
-                                displayedItems[item.id] = item.copy(keywordMatched = true)
-                                val updated = currentStateSnapshot.copy(
-                                    items = sortKeywordItems(displayedItems.values),
-                                )
-                                currentStateSnapshot = updated.copy(pageIndex = updated.clampedPageIndex)
-                                currentStateSnapshot
-                            }
-                            if (updatedState != null) publishState(updatedState)
-                        },
+                        onProgress = onProgressCb,
+                        onItemFound = onItemCb,
                     )
-
-                    val terminalState = synchronized(lock) {
-                        if (closed || gen != generation) return@synchronized null
-                        val finalBlocked = blacklistStore.blockedDomains
-                        val finalDownloaded = downloadedPageUrls
-                        summary.items.forEach { rawItem ->
-                            val mapped = rawItem.toSiteVideoItem().copy(keywordMatched = true)
-                            if (!SiteBlacklistPolicy.isBlocked(mapped.pageUrl, finalBlocked) &&
-                                !SiteBlacklistPolicy.isBlocked(mapped.host, finalBlocked) &&
-                                !DownloadedPageUrlNormalizer.matches(mapped.pageUrl, finalDownloaded)) {
-                                putCachedItemLocked(mapped)
-                                displayedItems[mapped.id] = mapped
-                            }
-                        }
-                        scrubDisplayedAndCachedLocked(finalBlocked)
-                        scrubDownloadedLocked(finalDownloaded)
-                        val finalItems = sortKeywordItems(displayedItems.values)
-                        val status = mapCrawlOutcome(summary.outcome, finalItems.isNotEmpty(), cancelFlag.get())
-                        val allowContinue = !cancelFlag.get() && summary.hasMorePages && summary.continuation != null
-                        lastContinuation = if (allowContinue) summary.continuation else null
-                        val updated = currentStateSnapshot.copy(
-                            searching = false,
-                            pagesScanned = summary.pagesScanned,
-                            pageBudget = summary.pageBudget,
-                            hiddenSiteCount = hiddenSourceStore.sites(finalBlocked).size,
-                            items = finalItems,
-                            statusMessageKey = status,
-                            errorHost = if (finalItems.isEmpty()) summary.errorHost else null,
-                            canContinueScan = allowContinue,
-                        )
-                        currentStateSnapshot = updated.copy(pageIndex = updated.clampedPageIndex)
-                        currentStateSnapshot
-                    }
-                    if (terminalState != null) publishState(terminalState)
+                } else {
+                    crawler.crawlSite(
+                        entryUrl = entryUrl,
+                        crawlFriendLinks = crawlFriends,
+                        blockedDomains = { blacklistStore.blockedDomains },
+                        keyword = trimmed,
+                        budget = budgetNow,
+                        excludedPageUrls = { downloadedPageUrls },
+                        cancelled = { cancelFlag.get() || closed },
+                        onProgress = onProgressCb,
+                        onItemFound = onItemCb,
+                    )
                 }
-                return true
+
+                val terminalState = finalizeCrawlLocked(
+                    gen = gen,
+                    cancelFlag = cancelFlag,
+                    summary = summary,
+                    isKeyword = true,
+                    entryUrlForCheckpoint = entryUrl,
+                    checkpointKey = cpKey,
+                )
+                if (terminalState != null) publishState(terminalState)
             }
+            return true
         }
-        publishState(initialSnapshot)
-        return true
     }
 
     fun thumbnailFor(item: SiteVideoItem): ImageBitmap? {
@@ -774,12 +987,13 @@ class Mode2SiteDiscoveryController internal constructor(
         val next = synchronized(lock) {
             if (closed) return
             val wasSearching = currentStateSnapshot.searching
-            cancelActiveLocked()
-            lastContinuation = null
+            if (!wasSearching) return
+            signalCancelActiveLocked()
             currentStateSnapshot = currentStateSnapshot.copy(
                 searching = false,
                 canContinueScan = false,
-                statusMessageKey = if (wasSearching) Mode2StatusKind.STOPPED else currentStateSnapshot.statusMessageKey,
+                remainingQueueCount = 0,
+                statusMessageKey = Mode2StatusKind.STOPPED,
             )
             currentStateSnapshot
         }
@@ -792,12 +1006,12 @@ class Mode2SiteDiscoveryController internal constructor(
             if (closed) return
             val wasSearching = currentStateSnapshot.searching
             if (!wasSearching) return
-            cancelActiveLocked()
-            lastContinuation = null
+            signalCancelActiveLocked()
             val status = if (currentStateSnapshot.items.isNotEmpty()) Mode2StatusKind.COMPLETED else Mode2StatusKind.STOPPED
             currentStateSnapshot = currentStateSnapshot.copy(
                 searching = false,
                 canContinueScan = false,
+                remainingQueueCount = 0,
                 statusMessageKey = status,
             )
             currentStateSnapshot
@@ -812,6 +1026,7 @@ class Mode2SiteDiscoveryController internal constructor(
             if (closed) return
             if (blockedDomains.isNotEmpty()) {
                 scrubDisplayedAndCachedLocked(blockedDomains)
+                checkpointStore.removeBlockedHosts(blockedDomains)
             }
             keepIds = HashSet<String>(cachedItems.size + displayedItems.size).apply {
                 addAll(cachedItems.keys)
@@ -820,8 +1035,9 @@ class Mode2SiteDiscoveryController internal constructor(
             val activeBlocked = blockedDomains.isNotEmpty() && currentStateSnapshot.activeSiteHost?.let {
                 SiteBlacklistPolicy.isBlocked(it, blockedDomains)
             } == true
-            if (activeBlocked && currentStateSnapshot.searching) {
-                cancelActiveLocked()
+            if (activeBlocked) {
+                if (currentStateSnapshot.searching) cancelActiveLocked()
+                lastContinuation = null
             }
             val remaining = if (currentStateSnapshot.activeKeyword.isNotBlank()) {
                 sortKeywordItems(displayedItems.values)
@@ -831,9 +1047,17 @@ class Mode2SiteDiscoveryController internal constructor(
             currentStateSnapshot = currentStateSnapshot.copy(
                 searching = if (activeBlocked) false else currentStateSnapshot.searching,
                 activeSiteHost = if (activeBlocked) null else currentStateSnapshot.activeSiteHost,
-                hiddenSiteCount = hiddenSourceStore.sites(blockedDomains).size,
                 items = remaining,
                 statusMessageKey = if (activeBlocked) Mode2StatusKind.SITE_BLACKLISTED else currentStateSnapshot.statusMessageKey,
+                canContinueScan = if (activeBlocked) false else currentStateSnapshot.canContinueScan,
+                remainingQueueCount = if (activeBlocked) 0 else currentStateSnapshot.remainingQueueCount,
+                scanRound = if (activeBlocked) 0 else currentStateSnapshot.scanRound,
+                currentCheckpointKey = if (activeBlocked) null else currentStateSnapshot.currentCheckpointKey,
+                hasCurrentCheckpoint = if (activeBlocked) false else currentStateSnapshot.hasCurrentCheckpoint,
+                savedCheckpointCount = checkpointStore.count(),
+                restoredEntryUrl = if (activeBlocked) null else currentStateSnapshot.restoredEntryUrl,
+                challengeUrl = if (activeBlocked) null else currentStateSnapshot.challengeUrl,
+                challengeHost = if (activeBlocked) null else currentStateSnapshot.challengeHost,
             )
             next = currentStateSnapshot
         }
@@ -846,6 +1070,15 @@ class Mode2SiteDiscoveryController internal constructor(
                 dropKeys.forEach { loadedThumbnails.remove(it) }
                 lruThumbnailIds.removeAll { it !in keepIds }
             }
+        }
+        publishState(next)
+    }
+
+    fun clearRestoredEntryUrl() {
+        val next = synchronized(lock) {
+            if (closed || currentStateSnapshot.restoredEntryUrl == null) return
+            currentStateSnapshot = currentStateSnapshot.copy(restoredEntryUrl = null)
+            currentStateSnapshot
         }
         publishState(next)
     }
@@ -864,16 +1097,203 @@ class Mode2SiteDiscoveryController internal constructor(
                 pageBudget = crawlBudget.effectiveMaxPages,
                 activeSiteHost = null,
                 activeKeyword = "",
-                hiddenSiteCount = hiddenSourceStore.sites(blacklistStore.blockedDomains).size,
                 items = emptyList(),
                 statusMessageKey = Mode2StatusKind.IDLE,
                 errorHost = null,
                 pageIndex = 0,
                 canContinueScan = false,
+                scanRound = 0,
+                remainingQueueCount = 0,
+                currentCheckpointKey = null,
+                hasCurrentCheckpoint = false,
+                restoredEntryUrl = null,
+                challengeUrl = null,
+                challengeHost = null,
             )
             currentStateSnapshot
         }
         publishState(next)
+    }
+
+    fun clearCurrentScanRecord(): Boolean {
+        clearThumbnails()
+        val next = synchronized(lock) {
+            if (closed) return false
+            cancelActiveLocked()
+            val key = currentStateSnapshot.currentCheckpointKey
+            val removed = key != null && checkpointStore.remove(key)
+            val hadProgress = removed || currentStateSnapshot.hasCurrentCheckpoint || currentStateSnapshot.pagesScanned > 0
+            lastContinuation = null
+            displayedItems.clear()
+            currentStateSnapshot = currentStateSnapshot.copy(
+                searching = false,
+                pagesScanned = 0,
+                pageBudget = crawlBudget.effectiveMaxPages,
+                activeSiteHost = null,
+                activeKeyword = "",
+                items = emptyList(),
+                statusMessageKey = Mode2StatusKind.IDLE,
+                errorHost = null,
+                pageIndex = 0,
+                canContinueScan = false,
+                scanRound = 0,
+                remainingQueueCount = 0,
+                currentCheckpointKey = null,
+                hasCurrentCheckpoint = false,
+                savedCheckpointCount = checkpointStore.count(),
+                restoredEntryUrl = null,
+                challengeUrl = null,
+                challengeHost = null,
+            )
+            if (!hadProgress) return false
+            currentStateSnapshot
+        }
+        publishState(next)
+        return true
+    }
+
+    fun clearAllScanRecords() {
+        clearThumbnails()
+        val next = synchronized(lock) {
+            if (closed) return
+            cancelActiveLocked()
+            checkpointStore.clearAll()
+            lastContinuation = null
+            cachedItems.clear()
+            displayedItems.clear()
+            currentStateSnapshot = currentStateSnapshot.copy(
+                searching = false,
+                pagesScanned = 0,
+                pageBudget = crawlBudget.effectiveMaxPages,
+                activeSiteHost = null,
+                activeKeyword = "",
+                items = emptyList(),
+                statusMessageKey = Mode2StatusKind.IDLE,
+                errorHost = null,
+                pageIndex = 0,
+                canContinueScan = false,
+                scanRound = 0,
+                remainingQueueCount = 0,
+                currentCheckpointKey = null,
+                hasCurrentCheckpoint = false,
+                savedCheckpointCount = 0,
+                restoredEntryUrl = null,
+                challengeUrl = null,
+                challengeHost = null,
+            )
+            currentStateSnapshot
+        }
+        publishState(next)
+    }
+
+    private fun finalizeCrawlLocked(
+        gen: Long,
+        cancelFlag: AtomicBoolean,
+        summary: com.easysavevideo.verification.local.SiteCrawlSummary,
+        isKeyword: Boolean,
+        entryUrlForCheckpoint: String?,
+        checkpointKey: String?,
+    ): Mode2SiteState? = synchronized(lock) {
+        if (closed || gen != generation) return@synchronized null
+        val finalBlocked = blacklistStore.blockedDomains
+        val finalDownloaded = downloadedPageUrls
+        summary.items.forEach { rawItem ->
+            val mapped = rawItem.toSiteVideoItem().let { item ->
+                if (isKeyword) item.copy(keywordMatched = true) else item
+            }
+            if (!SiteBlacklistPolicy.isBlocked(mapped.pageUrl, finalBlocked) &&
+                !SiteBlacklistPolicy.isBlocked(mapped.host, finalBlocked) &&
+                !DownloadedPageUrlNormalizer.matches(mapped.pageUrl, finalDownloaded)) {
+                putCachedItemLocked(mapped)
+                displayedItems[mapped.id] = mapped
+            }
+        }
+        scrubDisplayedAndCachedLocked(finalBlocked)
+        scrubDownloadedLocked(finalDownloaded)
+        val finalItems = if (isKeyword) sortKeywordItems(displayedItems.values) else sortCrawlItems(displayedItems.values)
+        val status = if (cancelFlag.get()) {
+            currentStateSnapshot.statusMessageKey
+        } else {
+            mapCrawlOutcome(summary.outcome, finalItems.isNotEmpty(), false)
+        }
+        val allowContinue = summary.hasMorePages && summary.continuation != null
+        val remainingQueue = if (allowContinue) summary.remainingQueueCount else 0
+        lastContinuation = if (allowContinue) summary.continuation else null
+        val resolvedKey = checkpointKey ?: currentStateSnapshot.currentCheckpointKey
+        val shouldPersistCheckpoint = resolvedKey != null &&
+            (finalItems.isNotEmpty() || allowContinue) &&
+            summary.outcome != SiteCrawlOutcome.BLACKLISTED
+        val resolvedChallengeHost = summary.challengeBlockedHost
+            ?: if (summary.outcome == SiteCrawlOutcome.CHALLENGE_BLOCKED) summary.errorHost else null
+        val resolvedChallengeUrl = if (resolvedChallengeHost != null) {
+            entryUrlForCheckpoint ?: currentEntryUrl ?: lastCrawledRootUrl ?: "https://$resolvedChallengeHost/"
+        } else {
+            null
+        }
+        if (shouldPersistCheckpoint && resolvedKey != null) {
+            checkpointStore.put(
+                Mode2ScanCheckpoint(
+                    key = resolvedKey,
+                    entryUrl = entryUrlForCheckpoint ?: currentEntryUrl ?: lastCrawledRootUrl,
+                    siteHost = currentStateSnapshot.activeSiteHost,
+                    keyword = currentStateSnapshot.activeKeyword,
+                    crawlFriendLinks = currentStateSnapshot.crawlFriendLinks,
+                    scanRound = currentStateSnapshot.scanRound.coerceAtLeast(1),
+                    pagesScanned = summary.pagesScanned,
+                    pageBudget = summary.pageBudget,
+                    updatedAtMillis = System.currentTimeMillis(),
+                    items = finalItems,
+                    continuation = summary.continuation?.toSnapshot(),
+                ),
+            )
+        }
+        val updated = currentStateSnapshot.copy(
+            searching = false,
+            pagesScanned = summary.pagesScanned,
+            pageBudget = summary.pageBudget,
+            items = finalItems,
+            statusMessageKey = status,
+            errorHost = if (isKeyword && finalItems.isNotEmpty()) null else summary.errorHost,
+            canContinueScan = allowContinue,
+            remainingQueueCount = remainingQueue,
+            currentCheckpointKey = if (shouldPersistCheckpoint) resolvedKey else currentStateSnapshot.currentCheckpointKey,
+            hasCurrentCheckpoint = shouldPersistCheckpoint || currentStateSnapshot.hasCurrentCheckpoint,
+            savedCheckpointCount = checkpointStore.count(),
+            challengeUrl = resolvedChallengeUrl,
+            challengeHost = resolvedChallengeHost,
+        )
+        currentStateSnapshot = updated.copy(pageIndex = updated.clampedPageIndex)
+        currentStateSnapshot
+    }
+
+    private fun buildCheckpointKey(entryUrlOrRoot: String?, keyword: String): String {
+        val normalizedUrl = entryUrlOrRoot?.let(::normalizeEntryUrl)
+        val host = normalizedUrl?.let { SiteBlacklistPolicy.normalizeHost(it) } ?: ""
+        val path = normalizedUrl?.let {
+            try { URI(it).rawPath.orEmpty().trimEnd('/').ifEmpty { "/" } } catch (_: Exception) { "/" }
+        } ?: "/"
+        val trimmedKeyword = keyword.trim()
+        return if (trimmedKeyword.isEmpty()) {
+            "site|$host$path"
+        } else {
+            val normKw = QueryRelevanceMatcher.parseQueryTerms(trimmedKeyword)?.normQuery
+                ?: trimmedKeyword.lowercase(Locale.ROOT)
+            "kw|${host.ifEmpty { "*" }}|$normKw"
+        }
+    }
+
+    private fun normalizeSiteRootOrNull(rawUrl: String): String? {
+        val normalized = normalizeEntryUrl(rawUrl) ?: return null
+        val uri = try { URI(normalized) } catch (_: Exception) { return null }
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+        val portPart = when {
+            uri.port <= 0 -> ""
+            scheme == "https" && uri.port == 443 -> ""
+            scheme == "http" && uri.port == 80 -> ""
+            else -> ":${uri.port}"
+        }
+        return "$scheme://$host$portPart/"
     }
 
     override fun close() {
@@ -920,6 +1340,10 @@ class Mode2SiteDiscoveryController internal constructor(
             loadedThumbnails.clear()
             lruThumbnailIds.clear()
         }
+    }
+
+    private fun signalCancelActiveLocked() {
+        currentCancelFlag.set(true)
     }
 
     private fun cancelActiveLocked() {
@@ -1003,8 +1427,14 @@ class Mode2SiteDiscoveryController internal constructor(
         terms: com.easysavevideo.discovery.QueryTerms,
         blockedDomains: Set<String>,
         normalizedDownloadedUrls: Set<String> = downloadedPageUrls,
+        targetOriginHost: String? = null,
     ): List<SiteVideoItem> = cachedItems.values
         .asSequence()
+        .filter { item ->
+            targetOriginHost == null ||
+                SiteBlacklistPolicy.normalizeHost(item.originHost).equals(targetOriginHost, ignoreCase = true) ||
+                SiteBlacklistPolicy.normalizeHost(item.host).equals(targetOriginHost, ignoreCase = true)
+        }
         .filterNot {
             SiteBlacklistPolicy.isBlocked(it.pageUrl, blockedDomains) ||
                 SiteBlacklistPolicy.isBlocked(it.host, blockedDomains) ||
@@ -1087,9 +1517,9 @@ class Mode2SiteDiscoveryController internal constructor(
     }
 
     companion object {
-        private const val MAX_CACHED_ITEMS = 500
-        private const val MAX_THUMBNAIL_CACHE = 24
-        private const val MAX_THUMBNAIL_ATTEMPTS = 120
+        private const val MAX_CACHED_ITEMS = 1000
+        private const val MAX_THUMBNAIL_CACHE = 48
+        private const val MAX_THUMBNAIL_ATTEMPTS = 400
 
         private fun publicThumbnailFetcher(context: Context): (String, DiscoveryCancellation) -> ImageBitmap? {
             val appContext = context.applicationContext
@@ -1118,5 +1548,328 @@ class Mode2SiteDiscoveryController internal constructor(
                 else handler.post(action)
             }
         }
+    }
+}
+
+data class Mode2ScanCheckpoint(
+    val key: String,
+    val entryUrl: String?,
+    val siteHost: String?,
+    val keyword: String,
+    val crawlFriendLinks: Boolean,
+    val scanRound: Int,
+    val pagesScanned: Int,
+    val pageBudget: Int,
+    val updatedAtMillis: Long,
+    val items: List<SiteVideoItem>,
+    val continuation: SiteCrawlContinuationSnapshot?,
+) {
+    override fun toString(): String = "Mode2ScanCheckpoint([redacted])"
+}
+
+/**
+ * Local durable store of Mode 2 scan checkpoints keyed by `(site, keyword)` so re-entering the same site
+ * or reopening the app resumes from the previous frontier until the user clears scan records.
+ */
+internal class Mode2ScanCheckpointStore internal constructor(
+    private val backing: StringPrefBacking,
+    private val nowMillis: () -> Long = System::currentTimeMillis,
+) {
+    constructor(context: Context) : this(
+        SharedPreferencesStringBacking(
+            (context.applicationContext ?: context).getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+        ),
+    )
+
+    private val lock = Any()
+    private val entries = linkedMapOf<String, Mode2ScanCheckpoint>()
+
+    init {
+        loadFromBacking()
+    }
+
+    fun get(key: String): Mode2ScanCheckpoint? = synchronized(lock) { entries[key] }
+
+    fun mostRecent(): Mode2ScanCheckpoint? = synchronized(lock) {
+        entries.values.maxByOrNull { it.updatedAtMillis }
+    }
+
+    fun count(): Int = synchronized(lock) { entries.size }
+
+    fun put(checkpoint: Mode2ScanCheckpoint) {
+        val trimmedItems = checkpoint.items.take(MAX_ITEMS_PER_CHECKPOINT)
+        val trimmedCont = checkpoint.continuation?.let { cont ->
+            cont.copy(
+                remainingTasks = cont.remainingTasks.take(MAX_TASKS_PER_CHECKPOINT),
+                scheduledUrls = if (cont.scheduledUrls.size > MAX_SCHEDULED_URLS_PER_CHECKPOINT) {
+                    cont.scheduledUrls.takeLast(MAX_SCHEDULED_URLS_PER_CHECKPOINT)
+                } else cont.scheduledUrls,
+            )
+        }
+        val normalized = checkpoint.copy(
+            updatedAtMillis = checkpoint.updatedAtMillis.coerceAtLeast(nowMillis()),
+            items = trimmedItems,
+            continuation = trimmedCont,
+        )
+        synchronized(lock) {
+            if (normalized.key !in entries && entries.size >= MAX_CHECKPOINTS) {
+                val oldest = entries.entries.minByOrNull { it.value.updatedAtMillis }?.key
+                if (oldest != null) entries.remove(oldest)
+            }
+            entries[normalized.key] = normalized
+            persistLocked()
+        }
+    }
+
+    fun remove(key: String): Boolean = synchronized(lock) {
+        val removed = entries.remove(key) != null
+        if (removed) persistLocked()
+        removed
+    }
+
+    fun removeBlockedHosts(blockedDomains: Set<String>) {
+        if (blockedDomains.isEmpty()) return
+        synchronized(lock) {
+            var changed = false
+            val it = entries.entries.iterator()
+            while (it.hasNext()) {
+                val cp = it.next().value
+                val hostBlocked = !cp.siteHost.isNullOrBlank() && SiteBlacklistPolicy.isBlocked(cp.siteHost, blockedDomains)
+                val entryBlocked = !cp.entryUrl.isNullOrBlank() && SiteBlacklistPolicy.isBlocked(cp.entryUrl, blockedDomains)
+                if (hostBlocked || entryBlocked) {
+                    it.remove()
+                    changed = true
+                }
+            }
+            if (changed) persistLocked()
+        }
+    }
+
+    fun clearAll() = synchronized(lock) {
+        entries.clear()
+        backing.writeString(KEY_CHECKPOINTS, null)
+    }
+
+    private fun loadFromBacking() {
+        val raw = backing.readString(KEY_CHECKPOINTS) ?: return
+        synchronized(lock) {
+            entries.clear()
+            val lines = raw.split('\n')
+            var i = 0
+            while (i < lines.size && entries.size < MAX_CHECKPOINTS) {
+                val line = lines[i++]
+                if (!line.startsWith("CP\t")) continue
+                val parts = line.split('\t')
+                if (parts.size != 12) continue
+                val key = dec(parts[1]) ?: continue
+                val entryUrl = dec(parts[2])
+                val siteHost = dec(parts[3])
+                val keyword = dec(parts[4]) ?: ""
+                val crawlFriends = parts[5] == "1"
+                val scanRound = parts[6].toIntOrNull()?.coerceAtLeast(1) ?: 1
+                val pagesScanned = parts[7].toIntOrNull()?.coerceAtLeast(0) ?: 0
+                val pageBudget = parts[8].toIntOrNull()?.coerceAtLeast(0) ?: 0
+                val updatedAt = parts[9].toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                val itemCount = parts[10].toIntOrNull()?.coerceIn(0, MAX_ITEMS_PER_CHECKPOINT) ?: 0
+                val hasCont = parts[11] == "1"
+
+                val items = ArrayList<SiteVideoItem>(itemCount)
+                repeat(itemCount) {
+                    if (i < lines.size && lines[i].startsWith("IT\t")) {
+                        decodeItem(lines[i++])?.let(items::add)
+                    }
+                }
+                var continuation: SiteCrawlContinuationSnapshot? = null
+                if (hasCont && i < lines.size && lines[i].startsWith("CN\t")) {
+                    val cnParts = lines[i++].split('\t')
+                    if (cnParts.size == 8) {
+                        val cFriend = cnParts[1] == "1"
+                        val cKeyword = dec(cnParts[2]) ?: ""
+                        val cScanned = cnParts[3].toIntOrNull()?.coerceAtLeast(0) ?: 0
+                        val cScheduled = decodeList(cnParts[4], MAX_SCHEDULED_URLS_PER_CHECKPOINT)
+                        val cPrimary = decodeList(cnParts[5], 16)
+                        val cRefused = decodeList(cnParts[6], 64)
+                        val taskCount = cnParts[7].toIntOrNull()?.coerceIn(0, MAX_TASKS_PER_CHECKPOINT) ?: 0
+                        val tasks = ArrayList<SiteCrawlTaskSnapshot>(taskCount)
+                        repeat(taskCount) {
+                            if (i < lines.size && lines[i].startsWith("TK\t")) {
+                                decodeTask(lines[i++])?.let(tasks::add)
+                            }
+                        }
+                        if (tasks.isNotEmpty()) {
+                            continuation = SiteCrawlContinuationSnapshot(
+                                remainingTasks = tasks,
+                                scheduledUrls = cScheduled,
+                                primaryOriginKeys = cPrimary,
+                                crawlFriendLinks = cFriend,
+                                keyword = cKeyword,
+                                refusedOrigins = cRefused,
+                                totalPagesScannedSoFar = cScanned,
+                            )
+                        }
+                    }
+                }
+                entries[key] = Mode2ScanCheckpoint(
+                    key = key,
+                    entryUrl = entryUrl,
+                    siteHost = siteHost,
+                    keyword = keyword,
+                    crawlFriendLinks = crawlFriends,
+                    scanRound = scanRound,
+                    pagesScanned = pagesScanned,
+                    pageBudget = pageBudget,
+                    updatedAtMillis = updatedAt,
+                    items = items,
+                    continuation = continuation,
+                )
+            }
+        }
+    }
+
+    private fun persistLocked() {
+        if (entries.isEmpty()) {
+            backing.writeString(KEY_CHECKPOINTS, null)
+            return
+        }
+        val sb = StringBuilder()
+        val ordered = entries.values.sortedByDescending { it.updatedAtMillis }.take(MAX_CHECKPOINTS)
+        for (cp in ordered) {
+            val cont = cp.continuation
+            sb.append("CP\t")
+                .append(enc(cp.key)).append('\t')
+                .append(enc(cp.entryUrl)).append('\t')
+                .append(enc(cp.siteHost)).append('\t')
+                .append(enc(cp.keyword)).append('\t')
+                .append(if (cp.crawlFriendLinks) "1" else "0").append('\t')
+                .append(cp.scanRound).append('\t')
+                .append(cp.pagesScanned).append('\t')
+                .append(cp.pageBudget).append('\t')
+                .append(cp.updatedAtMillis).append('\t')
+                .append(cp.items.size).append('\t')
+                .append(if (cont != null) "1" else "0").append('\n')
+            for (item in cp.items) {
+                sb.append("IT\t")
+                    .append(enc(item.id)).append('\t')
+                    .append(enc(item.pageUrl)).append('\t')
+                    .append(enc(item.title)).append('\t')
+                    .append(enc(item.host)).append('\t')
+                    .append(enc(item.originHost)).append('\t')
+                    .append(enc(item.thumbnailUrl)).append('\t')
+                    .append(item.durationMs?.toString() ?: "~").append('\t')
+                    .append(enc(item.description)).append('\t')
+                    .append(if (item.verified) "1" else "0").append('\t')
+                    .append(if (item.fromFriendLink) "1" else "0").append('\t')
+                    .append(if (item.keywordMatched) "1" else "0").append('\t')
+                    .append(item.relevanceScore).append('\n')
+            }
+            if (cont != null) {
+                sb.append("CN\t")
+                    .append(if (cont.crawlFriendLinks) "1" else "0").append('\t')
+                    .append(enc(cont.keyword)).append('\t')
+                    .append(cont.totalPagesScannedSoFar).append('\t')
+                    .append(encodeList(cont.scheduledUrls)).append('\t')
+                    .append(encodeList(cont.primaryOriginKeys)).append('\t')
+                    .append(encodeList(cont.refusedOrigins)).append('\t')
+                    .append(cont.remainingTasks.size).append('\n')
+                for (task in cont.remainingTasks) {
+                    sb.append("TK\t")
+                        .append(enc(task.url)).append('\t')
+                        .append(enc(task.kind)).append('\t')
+                        .append(enc(task.originKey)).append('\t')
+                        .append(task.priority).append('\t')
+                        .append(task.sequence).append('\t')
+                        .append(if (task.fromFriendLink) "1" else "0").append('\t')
+                        .append(enc(task.originHost)).append('\t')
+                        .append(enc(task.anchorHint)).append('\t')
+                        .append(enc(task.thumbnailHint)).append('\n')
+                }
+            }
+        }
+        backing.writeString(KEY_CHECKPOINTS, sb.toString())
+    }
+
+    private fun decodeItem(line: String): SiteVideoItem? {
+        val parts = line.split('\t')
+        if (parts.size != 13) return null
+        val id = dec(parts[1]) ?: return null
+        val pageUrl = dec(parts[2]) ?: return null
+        val title = dec(parts[3])
+        val host = dec(parts[4]) ?: return null
+        val originHost = dec(parts[5]) ?: return null
+        val thumbnailUrl = dec(parts[6])
+        val durationMs = if (parts[7] == "~") null else parts[7].toLongOrNull()
+        val description = dec(parts[8])
+        val verified = parts[9] == "1"
+        val fromFriend = parts[10] == "1"
+        val kwMatched = parts[11] == "1"
+        val relevance = parts[12].toIntOrNull() ?: 0
+        return SiteVideoItem(
+            id = id,
+            pageUrl = pageUrl,
+            title = title,
+            host = host,
+            originHost = originHost,
+            thumbnailUrl = thumbnailUrl,
+            durationMs = durationMs,
+            description = description,
+            verified = verified,
+            fromFriendLink = fromFriend,
+            keywordMatched = kwMatched,
+            relevanceScore = relevance,
+        )
+    }
+
+    private fun decodeTask(line: String): SiteCrawlTaskSnapshot? {
+        val parts = line.split('\t')
+        if (parts.size != 10) return null
+        val url = dec(parts[1]) ?: return null
+        val kind = dec(parts[2]) ?: return null
+        val originKey = dec(parts[3]) ?: return null
+        val priority = parts[4].toIntOrNull() ?: return null
+        val sequence = parts[5].toLongOrNull() ?: return null
+        val fromFriend = parts[6] == "1"
+        val originHost = dec(parts[7]) ?: return null
+        val anchorHint = dec(parts[8])
+        val thumbnailHint = dec(parts[9])
+        return SiteCrawlTaskSnapshot(
+            url = url,
+            kind = kind,
+            originKey = originKey,
+            priority = priority,
+            sequence = sequence,
+            fromFriendLink = fromFriend,
+            originHost = originHost,
+            anchorHint = anchorHint,
+            thumbnailHint = thumbnailHint,
+        )
+    }
+
+    private fun encodeList(values: List<String>): String =
+        if (values.isEmpty()) "~" else values.joinToString(",") { enc(it) }
+
+    private fun decodeList(raw: String, maxItems: Int): List<String> {
+        if (raw == "~" || raw.isEmpty()) return emptyList()
+        return raw.split(',').asSequence().mapNotNull(::dec).take(maxItems).toList()
+    }
+
+    private fun enc(value: String?): String =
+        if (value == null) "~" else "=" + URLEncoder.encode(value, "UTF-8")
+
+    private fun dec(token: String?): String? {
+        if (token == null || token == "~") return null
+        val payload = if (token.startsWith("=")) token.substring(1) else token
+        return try { URLDecoder.decode(payload, "UTF-8") } catch (_: Exception) { null }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "esv_mode2_scan_checkpoints_v1"
+        private const val KEY_CHECKPOINTS = "checkpoints"
+        private const val MAX_CHECKPOINTS = 24
+        private const val MAX_ITEMS_PER_CHECKPOINT = 300
+        private const val MAX_TASKS_PER_CHECKPOINT = 512
+        private const val MAX_SCHEDULED_URLS_PER_CHECKPOINT = 2000
+
+        internal fun inMemoryForTest(nowMillis: () -> Long = System::currentTimeMillis): Mode2ScanCheckpointStore =
+            Mode2ScanCheckpointStore(InMemoryStringBacking(), nowMillis)
     }
 }

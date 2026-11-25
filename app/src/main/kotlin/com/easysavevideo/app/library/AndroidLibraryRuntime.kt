@@ -23,6 +23,8 @@ data class LibraryViewState(
     val folderPage: Int = 0,
     val items: List<MediaItem> = emptyList(),
     val nextCursor: LibraryCursor? = null,
+    val totalItemCount: Int? = null,
+    val catalogVersion: Long = 0L,
     val loading: Boolean = false,
     val ready: Boolean = false,
     val foreground: Boolean = false,
@@ -228,6 +230,21 @@ class AndroidLibraryRuntime internal constructor(
         userIntent()
         val previous = if (cursor.offset <= state.query.pageSize) null else cursor.copy(offset = cursor.offset - state.query.pageSize)
         load(state.query.copy(cursor = previous))
+    }
+
+    fun goToPage(pageIndex: Int) {
+        ui.requireCurrentThread()
+        if (!available() || state.busy || state.loading) return
+        val size = state.query.pageSize.coerceAtLeast(1)
+        val targetPage = pageIndex.coerceAtLeast(0)
+        val currentPage = (state.query.cursor?.offset ?: 0) / size
+        if (targetPage == currentPage) return
+        val targetOffset = targetPage.toLong() * size.toLong()
+        if (targetOffset > Int.MAX_VALUE) return
+        userIntent()
+        val version = state.nextCursor?.catalogVersion ?: state.query.cursor?.catalogVersion ?: state.catalogVersion
+        val nextCursor = if (targetOffset == 0L) null else LibraryCursor(version, state.query.queryKey(), targetOffset.toInt())
+        load(state.query.copy(cursor = nextCursor))
     }
 
     fun folderPage(page: Int) {
@@ -553,7 +570,9 @@ class AndroidLibraryRuntime internal constructor(
                 queuedRead = null
                 loaded.fold(onSuccess = { result ->
                     state = state.copy(items = result.page.items.toList(), folders = result.folders,
-                        folder = result.folder, nextCursor = result.page.nextCursor, loading = false, ready = true,
+                        folder = result.folder, nextCursor = result.page.nextCursor,
+                        totalItemCount = result.page.totalCount, catalogVersion = result.page.catalogVersion,
+                        loading = false, ready = true,
                         selected = libraryCurrentDetail(state.selected, result.page.items, result.folders) ?: state.selected,
                         folderPage = state.folderPage.coerceAtMost((result.folders.size - 1).coerceAtLeast(0) / FOLDER_PAGE_SIZE),
                         pendingDeletes = result.pending,

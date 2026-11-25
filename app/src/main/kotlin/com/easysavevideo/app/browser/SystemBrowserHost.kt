@@ -10,6 +10,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -333,6 +334,8 @@ class SystemBrowserHost(
     var settings by mutableStateOf(BrowserSettings()); private set
     internal var notice by mutableStateOf<BrowserNotice?>(null); private set
     var fullScreenView by mutableStateOf<View?>(null); private set
+    var fullscreenMediaControlPulse by mutableIntStateOf(0); private set
+    var fullscreenMediaPaused by mutableStateOf(false); private set
     var viewRevision by mutableStateOf(0); private set
     var platformAvailable by mutableStateOf(geckoOwner.available); private set
     var bookmarkNavigationRevision by mutableStateOf(0L); private set
@@ -363,12 +366,25 @@ class SystemBrowserHost(
         @Volatile var challengeScope: CueScope? = null,
         @Volatile var currentUrl: String? = null,
         @Volatile var currentTitle: String? = null,
-        var canGoBack: Boolean = false,
+        var rawCanGoBack: Boolean = false,
         var canGoForward: Boolean = false,
+        var backFloorMinIndex: Int? = null,
+        var awaitingListLanding: Boolean = false,
+        var listLandingPageStopped: Boolean = false,
+        var preListSessionState: GeckoSession.SessionState? = null,
         var lastSessionState: GeckoSession.SessionState? = null,
         var activeMediaSession: MediaSession? = null,
         val originCookies: MutableMap<String, String> = HashMap(),
-    )
+    ) {
+        val canGoBack: Boolean
+            get() {
+                if (!rawCanGoBack) return false
+                val floor = backFloorMinIndex ?: return true
+                if (awaitingListLanding) return false
+                val currentIdx = lastSessionState?.currentIndex ?: return false
+                return currentIdx > floor
+            }
+    }
 
     private data class CueScope(
         val tabId: String,
@@ -1140,14 +1156,51 @@ class SystemBrowserHost(
         publish(); resumeSelectedView(allowRehydrate = true)
     }
 
+    /** Opens a URL clicked from a discovery/Mode-2 list card so Back returns to the list instead of an earlier card. */
+    fun navigateFromList(input: String) {
+        navigateInternal(input, listFloorAnchor = true)
+    }
+
     fun navigate(input: String) {
+        navigateInternal(input, listFloorAnchor = false)
+    }
+
+    private fun navigateInternal(input: String, listFloorAnchor: Boolean) {
         requireMain(); if (!canAct()) return
         val address = BrowserInputPolicy.address(input, allowBareHost = true)
         if (address == null) { notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_invalid_address); return }
         val owner = controller
         val tab = owner.state.selectedTab ?: return
         if (!touched() || owner !== controller || owner.state.selectedTab?.context != tab.context) return
+        entries[tab.context.tabId]?.takeIf { it.session == null && entryLive(it) }?.let { entry ->
+            entry.preListSessionState = null
+            entry.backFloorMinIndex = null
+            entry.awaitingListLanding = false
+            entry.listLandingPageStopped = false
+            if (listFloorAnchor && owner === ordinaryController) {
+                // Wipe prior list-card history before load() recreates the session so Page 1 cannot flash or remain in back history.
+                history.remove(tab.context.tabId)
+                entry.lastSessionState = null
+                entry.rawCanGoBack = false
+                entry.canGoForward = false
+            }
+        }
         load(owner.beginNavigation(tab.context.tabId, address, operation()))
+        if (owner === ordinaryController) {
+            entries[tab.context.tabId]?.takeIf { it.session == null && entryLive(it) }?.let { fresh ->
+                if (listFloorAnchor) {
+                    fresh.preListSessionState = null
+                    fresh.backFloorMinIndex = 0
+                    fresh.awaitingListLanding = true
+                    fresh.listLandingPageStopped = false
+                } else {
+                    fresh.preListSessionState = null
+                    fresh.backFloorMinIndex = null
+                    fresh.awaitingListLanding = false
+                    fresh.listLandingPageStopped = false
+                }
+            }
+        }
     }
 
     private var openingOrdinaryAddress = false
@@ -1172,6 +1225,11 @@ class SystemBrowserHost(
             val acceptedRevision = interactionRevision
             if (!sourceAllowed() || interactionRevision != acceptedRevision ||
                 ordinaryController.state.selectedTab?.epoch != expectedEpoch) return false
+            entries[expectedContext.tabId]?.let {
+                it.preListSessionState = null
+                it.backFloorMinIndex = null
+                it.awaitingListLanding = false
+            }
             val request = ordinaryController.beginNavigation(expectedContext.tabId, address, operation())
             return loadOwned(request, continuation = {
                 sourceAllowed() && interactionRevision == acceptedRevision && ordinaryController.isCurrent(request)
@@ -1336,17 +1394,25 @@ class SystemBrowserHost(
             loadOwned(request, target.first)
             return entries[tab.context.tabId]?.let { current(it) === request } == true
         }
-        if ((delta < 0 && !old.canGoBack) || (delta > 0 && !old.canGoForward)) return false
-        val sessionState = old.lastSessionState ?: return false
-        val targetIndex = sessionState.currentIndex + delta
-        val targetUrl = if (targetIndex in 0 until sessionState.size) sessionState[targetIndex]?.uri else null
-        val target = targetUrl?.let(BrowserInputPolicy::address) ?: return false
+        if ((delta < 0 && !effectiveCanGoBack(old)) || (delta > 0 && !old.canGoForward)) return false
+        val sessionState = old.lastSessionState
+        val targetUrl = if (sessionState != null) {
+            val targetIndex = sessionState.currentIndex + delta
+            if (delta < 0) {
+                val floor = old.backFloorMinIndex
+                if (floor != null && targetIndex < floor) return false
+            }
+            if (targetIndex in 0 until sessionState.size) sessionState[targetIndex]?.uri else null
+        } else null
+        if (old.backFloorMinIndex != null && targetUrl == null) return false
+        val target = targetUrl?.let(BrowserInputPolicy::address)
+        if (old.backFloorMinIndex != null && target == null) return false
         if (!touched() || !dismissTransientUi() || owner !== controller || !entryLive(old)) return false
         val request = owner.beginHistoryNavigation(tab.context.tabId, operation())
         if (!entryLive(old) || !owner.isCurrent(request)) return false
         old.request = request
         old.suppressed = false
-        old.admission = NavigationAdmission(target.value)
+        old.admission = NavigationAdmission(target?.value)
         old.originCookies.clear()
         mediaCueStore.clearTab(old.context.tabId)
         val cueScope = CueScope(old.context.tabId, request.epoch, old.inspectionDocument.revision, false)
@@ -1392,12 +1458,17 @@ class SystemBrowserHost(
         return entries[tab.context.tabId]?.takeIf { it.context == tab.context && isSelected(it) && entryLive(it) }?.view
     }
 
+    private fun effectiveCanGoBack(entry: Entry): Boolean {
+        if (entry.session != null) return privateNavigation[entry.context.tabId]?.canBack() == true
+        return entry.canGoBack
+    }
+
     fun selectedCanGoBack(): Boolean {
         requireMain()
         if (!canAct()) return false
         val tab = state.selectedTab ?: return false
         val entry = entries[tab.context.tabId]?.takeIf { it.context == tab.context && isSelected(it) && entryLive(it) } ?: return false
-        return if (entry.session != null) privateNavigation[tab.context.tabId]?.canBack() == true else entry.canGoBack
+        return effectiveCanGoBack(entry)
     }
 
     fun applySettings(value: BrowserSettings) {
@@ -1515,7 +1586,7 @@ class SystemBrowserHost(
             if (!transitioning && !retiringPrivate && !protectPrivateTransition()) blockPrivateExposure(retire = false)
             else revokePrivatePresentationInput()
         }
-        fullScreenView = null; fullscreenOwner = null
+        fullScreenView = null; fullscreenOwner = null; fullscreenMediaPaused = false
         owner?.captureDocumentIdentity = Any()
         if (notifyGecko) {
             var failed = false
@@ -1918,24 +1989,27 @@ class SystemBrowserHost(
         }
     }
 
+    private fun syncHistoryCapabilities(entry: Entry) {
+        if (entry.session != null || !entryLive(entry)) return
+        val req = current(entry) ?: return
+        if (entry.owner.updateHistoryCapabilities(req, effectiveCanGoBack(entry), entry.canGoForward)) {
+            publish(persist = false)
+        }
+    }
+
     private fun wireDelegates(entry: Entry) {
         val gs = entry.geckoSession
         gs.navigationDelegate = object : NavigationDelegate {
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
                 if (session !== entry.geckoSession || !entryLive(entry)) return
-                entry.canGoBack = canGoBack
-                val tab = entry.owner.state.tabs.firstOrNull { it.context == entry.context }
-                if (entry.session == null && tab?.loadState == BrowserLoadState.READY) {
-                    current(entry)?.let { req ->
-                        entry.owner.acceptPageFinished(req, tab.address ?: return@let, canGoBack, entry.canGoForward, System.currentTimeMillis())
-                        publish(persist = false)
-                    }
-                }
+                entry.rawCanGoBack = canGoBack
+                syncHistoryCapabilities(entry)
             }
 
             override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
                 if (session !== entry.geckoSession || !entryLive(entry)) return
                 entry.canGoForward = canGoForward
+                syncHistoryCapabilities(entry)
             }
 
             override fun onLoadRequest(
@@ -1973,6 +2047,11 @@ class SystemBrowserHost(
                 entry.suppressed = false
                 entry.admission = NavigationAdmission(address.value)
                 entry.historyPosition = null
+                if (entry.awaitingListLanding && request.hasUserGesture) {
+                    entry.awaitingListLanding = false
+                    entry.preListSessionState = null
+                    entry.listLandingPageStopped = false
+                }
                 mediaCueStore.clearTab(entry.context.tabId)
                 val cueScope = CueScope(entry.context.tabId, next.epoch, entry.inspectionDocument.revision, entry.session != null)
                 entry.activeCueScope = cueScope
@@ -1992,7 +2071,17 @@ class SystemBrowserHost(
                 return if (isAllowedSubframeUrl(request.uri)) GeckoResult.allow() else GeckoResult.deny()
             }
 
-            override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? = null
+            override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
+                if (session === entry.geckoSession && entryLive(entry) && isSelected(entry) && !entry.suppressed) {
+                    val address = BrowserInputPolicy.address(uri)
+                    if (address == null) {
+                        notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_navigation_blocked)
+                    } else {
+                        session.loadUri(address.value)
+                    }
+                }
+                return null
+            }
 
             override fun onLocationChange(
                 session: GeckoSession,
@@ -2064,6 +2153,9 @@ class SystemBrowserHost(
 
             override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String>? {
                 if (session !== entry.geckoSession) return null
+                entry.awaitingListLanding = false
+                entry.listLandingPageStopped = false
+                entry.preListSessionState = null
                 val checkUri = uri ?: entry.currentUrl
                 if (checkUri == null || entry.admission?.accepts(checkUri) != true) return null
                 if (entry.session != null && !prepareEntryNavigation(entry)) return null
@@ -2133,7 +2225,18 @@ class SystemBrowserHost(
                 if (tab.loadState != BrowserLoadState.LOADING) return
                 val memory = if (entry.session != null) privateNavigation.getOrPut(entry.context.tabId) { PrivateNavigation() } else null
                 val position = entry.historyPosition?.takeIf { memory != null && it in memory.addresses.indices }
-                val canBack = memory?.let { if (position != null) position > 0 else it.index >= 0 } ?: entry.canGoBack
+                if (entry.session == null && entry.awaitingListLanding) {
+                    val freshState = entry.lastSessionState?.takeIf { it !== entry.preListSessionState }
+                    if (freshState != null) {
+                        entry.backFloorMinIndex = maxOf(entry.backFloorMinIndex ?: 0, freshState.currentIndex)
+                        entry.awaitingListLanding = false
+                        entry.preListSessionState = null
+                        entry.listLandingPageStopped = false
+                    } else {
+                        entry.listLandingPageStopped = true
+                    }
+                }
+                val canBack = memory?.let { if (position != null) position > 0 else it.index >= 0 } ?: effectiveCanGoBack(entry)
                 val canForward = memory?.let { position != null && position < it.addresses.lastIndex } ?: entry.canGoForward
                 val nowMillis = System.currentTimeMillis()
                 val acceptedFinish = owner.acceptPageFinished(request, address, canBack, canForward, nowMillis)
@@ -2179,7 +2282,17 @@ class SystemBrowserHost(
 
             override fun onSessionStateChange(session: GeckoSession, sessionState: GeckoSession.SessionState) {
                 if (session === entry.geckoSession && entry.session == null && entryLive(entry)) {
+                    val prev = entry.preListSessionState
                     entry.lastSessionState = sessionState
+                    if (entry.awaitingListLanding && sessionState !== prev) {
+                        entry.backFloorMinIndex = maxOf(entry.backFloorMinIndex ?: 0, sessionState.currentIndex)
+                        if (entry.listLandingPageStopped) {
+                            entry.awaitingListLanding = false
+                            entry.preListSessionState = null
+                            entry.listLandingPageStopped = false
+                        }
+                    }
+                    syncHistoryCapabilities(entry)
                 }
             }
         }
@@ -2382,6 +2495,18 @@ class SystemBrowserHost(
                 if (session !== entry.geckoSession) return
                 if (entry.activeMediaSession === mediaSession) entry.activeMediaSession = null
                 if (entry.session != null) privateRuntime.attachMediaSession(entry.view, null)
+            }
+
+            override fun onPlay(session: GeckoSession, mediaSession: MediaSession) {
+                if (session !== entry.geckoSession || !entryLive(entry) || !isSelected(entry)) return
+                fullscreenMediaPaused = false
+                if (fullScreenView != null) fullscreenMediaControlPulse++
+            }
+
+            override fun onPause(session: GeckoSession, mediaSession: MediaSession) {
+                if (session !== entry.geckoSession || !entryLive(entry) || !isSelected(entry)) return
+                fullscreenMediaPaused = true
+                if (fullScreenView != null) fullscreenMediaControlPulse++
             }
         }
     }

@@ -81,6 +81,43 @@ internal fun Mode2CrawlSettingsSection(
     )
 }
 
+/** One-tap button in Settings to clear all saved Mode 2 site scan checkpoints. */
+@Composable
+internal fun Mode2ClearAllScanRecordsSection(
+    recordCount: Int,
+    enabled: Boolean,
+    onClearAll: () -> Unit,
+) {
+    val v = LocalEsvVisuals.current
+    var clearedNotice by remember { mutableStateOf(false) }
+    LaunchedEffect(recordCount) {
+        if (recordCount > 0) clearedNotice = false
+    }
+    HorizontalDivider(color = v.colors.border.copy(alpha = 0.18f))
+    EsvText(stringResource(R.string.settings_mode2_clear_records_title), style = v.sectionTextStyle)
+    EsvText(
+        stringResource(R.string.settings_mode2_clear_records_count, recordCount),
+        style = v.captionTextStyle,
+        color = v.colors.muted,
+    )
+    if (clearedNotice && recordCount == 0) {
+        EsvText(
+            stringResource(R.string.settings_mode2_clear_records_done),
+            style = v.captionTextStyle,
+            color = v.colors.accent,
+        )
+    }
+    EsvDestructiveButton(
+        text = stringResource(R.string.settings_mode2_clear_records_button),
+        onClick = {
+            onClearAll()
+            clearedNotice = true
+        },
+        enabled = enabled && recordCount > 0,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
 @Composable
 private fun Mode2BudgetDropdown(
     current: Int,

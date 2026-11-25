@@ -22,6 +22,10 @@
     <string name="discovery_visual_card_rights">许可</string>
     <string name="discovery_visual_page_number">第 %1$d 页</string>
     <string name="discovery_visual_page_current">第 %1$d 页，当前页</string>
+    <string name="pager_first">首页</string>
+    <string name="pager_last">尾页</string>
+    <string name="pager_per_page">%1$d/页</string>
+    <string name="pager_jump_input_desc">当前页码，输入 1 到 %1$d 可快速跳转</string>
     <string name="discovery_visual_status_details">状态详情</string>
     <string name="discovery_visual_status_hide">收起状态详情</string>
     <string name="discovery_clear_results">清除结果</string>

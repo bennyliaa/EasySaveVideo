@@ -81,7 +81,26 @@ class AndroidOrdinaryDestinationRuntime internal constructor(
     }
     /** Optional terminal receipt for callers that latch UI before destination selection completes. */
     internal fun select(isCurrent: () -> Boolean, onTerminal: (OrdinaryDestinationSelectionResult) -> Unit,
-        accepted: (OrdinaryDestinationAdmission) -> Unit): OrdinaryDestinationReceipt {
+        accepted: (OrdinaryDestinationAdmission) -> Unit): OrdinaryDestinationReceipt =
+        selectInternal(isCurrent, interactive = true, onTerminal = onTerminal, accepted = accepted)
+
+    /**
+     * Non-interactive destination admission for background saves started during fullscreen playback.
+     * Falls back to [OrdinaryDestinationChoice.APP_LIBRARY] rather than opening a confirmation modal.
+     */
+    internal fun selectNonInteractive(
+        isCurrent: () -> Boolean,
+        onTerminal: (OrdinaryDestinationSelectionResult) -> Unit = {},
+        accepted: (OrdinaryDestinationAdmission) -> Unit,
+    ): OrdinaryDestinationReceipt =
+        selectInternal(isCurrent, interactive = false, onTerminal = onTerminal, accepted = accepted)
+
+    private fun selectInternal(
+        isCurrent: () -> Boolean,
+        interactive: Boolean,
+        onTerminal: (OrdinaryDestinationSelectionResult) -> Unit,
+        accepted: (OrdinaryDestinationAdmission) -> Unit,
+    ): OrdinaryDestinationReceipt {
         requireMain()
         val receipt = OrdinaryDestinationReceipt(accepted, onTerminal)
         val source = if (!ready || savingPreference || choosingFolder) OrdinaryDestinationSourceCheck.CHANGED
@@ -101,7 +120,17 @@ class AndroidOrdinaryDestinationRuntime internal constructor(
         pending = Pending(ticket, isCurrent, receipt)
         notice = null
         val automatic = automaticDestination(ticket.preference)
-        if (automatic == null) asking = true else choose(automatic)
+        if (interactive) {
+            if (automatic == null) asking = true else choose(automatic)
+        } else {
+            val resolvedChoice = when (automatic) {
+                null -> OrdinaryDestinationChoice.APP_LIBRARY
+                OrdinaryDestinationChoice.FOLDER_COPY ->
+                    if (ticket.folderGrantId != null) automatic else OrdinaryDestinationChoice.APP_LIBRARY
+                else -> automatic
+            }
+            choose(resolvedChoice)
+        }
         return receipt
     }
     internal fun choose(expectedIdentity: Any, choice: OrdinaryDestinationChoice) {

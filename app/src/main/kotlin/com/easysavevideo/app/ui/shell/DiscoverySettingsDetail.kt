@@ -21,7 +21,12 @@ internal fun discoveryIntensityLabel(mode: DiscoveryMode): Int = when (mode) {
 }
 
 /** The existing AppSettings owner remains authoritative; this page stores no preference draft. */
-@Composable internal fun DiscoverySettingsDetail(settings: DiscoverySettings, enabled: Boolean, onEdit: (SettingsEdit) -> Unit) {
+@Composable internal fun DiscoverySettingsDetail(
+    settings: DiscoverySettings,
+    enabled: Boolean,
+    onEdit: (SettingsEdit) -> Unit,
+    extraSection: @Composable () -> Unit = {},
+) {
     val v = LocalEsvVisuals.current
     EsvText(stringResource(R.string.settings_discovery_scope), style = v.captionTextStyle)
     if (!enabled) EsvText(stringResource(R.string.settings_discovery_wait), style = v.captionTextStyle)
@@ -36,6 +41,7 @@ internal fun discoveryIntensityLabel(mode: DiscoveryMode): Int = when (mode) {
     DiscoveryIntensitySegmented(settings.mode, enabled) { onEdit(SettingsEdit.DiscoveryIntensity(it)) }
     EsvText(stringResource(R.string.settings_discovery_intensity_scope), style = v.captionTextStyle)
     Mode2CrawlSettingsSection(settings, enabled, onEdit)
+    extraSection()
     EsvButton(stringResource(R.string.settings_discovery_defaults), { onEdit(SettingsEdit.DiscoveryDefaults) },
         enabled = enabled && settings != DiscoverySettings())
     EsvText(stringResource(R.string.settings_discovery_defaults_scope), style = v.captionTextStyle)

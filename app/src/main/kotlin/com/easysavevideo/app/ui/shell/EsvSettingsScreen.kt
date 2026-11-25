@@ -37,7 +37,7 @@ import com.easysavevideo.app.ui.responsivePaneLayout
  * panel when wide). Every control is an existing one; values still go through [onChange].
  */
 @Composable
-fun EsvSettingsScreen(settings:AppSettings,onChange:(SettingsEdit)->Unit,onSources:()->Unit,onBack:()->Unit, diagnostics: @Composable () -> Unit = {}, discoveryEditable: Boolean = true, persistenceWarning: Boolean = false, loadWarning: Boolean = false, privacy: @Composable (PrivacySection) -> Unit = {}, entitlements: @Composable () -> Unit = {}, saveDestination: @Composable () -> Unit = {}, browserEditable: Boolean = false, saveConcurrencyEditable: Boolean = false, onVault: (() -> Unit)? = null, saveMethodsEditable: Boolean = false) {
+fun EsvSettingsScreen(settings:AppSettings,onChange:(SettingsEdit)->Unit,onSources:()->Unit,onBack:()->Unit, diagnostics: @Composable () -> Unit = {}, discoveryEditable: Boolean = true, persistenceWarning: Boolean = false, loadWarning: Boolean = false, privacy: @Composable (PrivacySection) -> Unit = {}, entitlements: @Composable () -> Unit = {}, saveDestination: @Composable () -> Unit = {}, browserEditable: Boolean = false, saveConcurrencyEditable: Boolean = false, onVault: (() -> Unit)? = null, saveMethodsEditable: Boolean = false, discoveryExtra: @Composable () -> Unit = {}) {
     var groupKey by rememberSaveable { mutableStateOf<String?>(null) }
     var notices by rememberSaveable { mutableStateOf(false) }
     val noticesListState = rememberLazyListState()
@@ -65,7 +65,7 @@ fun EsvSettingsScreen(settings:AppSettings,onChange:(SettingsEdit)->Unit,onSourc
                         SettingsCategories(presentation.active){groupKey=it.key}
                     }
                     Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(v.spacingSmall)) {
-                        SettingsGroupDetail(requireNotNull(presentation.active),settings,onChange,onSources,diagnostics,discoveryEditable,browserEditable,saveConcurrencyEditable,saveMethodsEditable,privacy,entitlements,saveDestination,onVault){notices=true}
+                        SettingsGroupDetail(requireNotNull(presentation.active),settings,onChange,onSources,diagnostics,discoveryEditable,browserEditable,saveConcurrencyEditable,saveMethodsEditable,discoveryExtra,privacy,entitlements,saveDestination,onVault){notices=true}
                     }
                     if(sidePanel) Column(Modifier.width(SETTINGS_SIDE_PANEL_DP.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
                         verticalArrangement=Arrangement.spacedBy(v.spacingSmall)) {
@@ -79,7 +79,7 @@ fun EsvSettingsScreen(settings:AppSettings,onChange:(SettingsEdit)->Unit,onSourc
                 verticalArrangement=Arrangement.spacedBy(v.spacingSmall)) {
                 SettingsHeading(onBack={goBack()}, persistenceWarning=persistenceWarning,loadWarning=loadWarning)
                 if(presentation.groups)SettingsCategories(null){groupKey=it.key}
-                if(presentation.detail)SettingsGroupDetail(requireNotNull(presentation.active),settings,onChange,onSources,diagnostics,discoveryEditable,browserEditable,saveConcurrencyEditable,saveMethodsEditable,privacy,entitlements,saveDestination,onVault){notices=true}
+                if(presentation.detail)SettingsGroupDetail(requireNotNull(presentation.active),settings,onChange,onSources,diagnostics,discoveryEditable,browserEditable,saveConcurrencyEditable,saveMethodsEditable,discoveryExtra,privacy,entitlements,saveDestination,onVault){notices=true}
             }
         }
     }
@@ -201,7 +201,7 @@ private fun settingsGroupIcon(group:SettingsGroup):ImageVector=when(group) {
     }
 }
 @Composable private fun SettingsGroupDetail(group:SettingsGroup,settings:AppSettings,onChange:(SettingsEdit)->Unit,
-    onSources:()->Unit,diagnostics: @Composable () -> Unit,discoveryEditable:Boolean,browserEditable:Boolean,saveConcurrencyEditable:Boolean,saveMethodsEditable:Boolean,privacy: @Composable (PrivacySection) -> Unit,entitlements: @Composable () -> Unit,saveDestination: @Composable () -> Unit,onVault:(()->Unit)?,onNotices:()->Unit) {
+    onSources:()->Unit,diagnostics: @Composable () -> Unit,discoveryEditable:Boolean,browserEditable:Boolean,saveConcurrencyEditable:Boolean,saveMethodsEditable:Boolean,discoveryExtra: @Composable () -> Unit,privacy: @Composable (PrivacySection) -> Unit,entitlements: @Composable () -> Unit,saveDestination: @Composable () -> Unit,onVault:(()->Unit)?,onNotices:()->Unit) {
     val v=LocalEsvVisuals.current
     EsvText(stringResource(settingsGroupTitle(group)),style=v.titleTextStyle)
     if(group==SettingsGroup.PRIVATE_SPACE) SettingsCard {
@@ -214,7 +214,7 @@ private fun settingsGroupIcon(group:SettingsGroup):ImageVector=when(group) {
         } else {
             SettingsCard {
                 if(category==SettingsCategory.DIAGNOSTICS) EsvText(stringResource(R.string.set6_no_upload),style=v.captionTextStyle,color=v.colors.muted)
-                SettingsDetail(category,settings,onChange,onSources,diagnostics,discoveryEditable,browserEditable,saveConcurrencyEditable,saveMethodsEditable,privacy,entitlements,saveDestination,onVault,onNotices,
+                SettingsDetail(category,settings,onChange,onSources,diagnostics,discoveryEditable,browserEditable,saveConcurrencyEditable,saveMethodsEditable,discoveryExtra,privacy,entitlements,saveDestination,onVault,onNotices,
                     showHeading=group.categories.size>1)
             }
         }
@@ -222,7 +222,7 @@ private fun settingsGroupIcon(group:SettingsGroup):ImageVector=when(group) {
     if(group==SettingsGroup.RECORD_EDIT) EsvText(stringResource(R.string.set6_record_unavailable),style=v.captionTextStyle,color=v.colors.muted)
 }
 @Composable private fun SettingsDetail(category:SettingsCategory,settings:AppSettings,onChange:(SettingsEdit)->Unit,
-    onSources:()->Unit,diagnostics: @Composable () -> Unit,discoveryEditable:Boolean,browserEditable:Boolean,saveConcurrencyEditable:Boolean,saveMethodsEditable:Boolean,privacy: @Composable (PrivacySection) -> Unit,entitlements: @Composable () -> Unit,saveDestination: @Composable () -> Unit,onVault:(()->Unit)?,onNotices:()->Unit,showHeading:Boolean) {
+    onSources:()->Unit,diagnostics: @Composable () -> Unit,discoveryEditable:Boolean,browserEditable:Boolean,saveConcurrencyEditable:Boolean,saveMethodsEditable:Boolean,discoveryExtra: @Composable () -> Unit,privacy: @Composable (PrivacySection) -> Unit,entitlements: @Composable () -> Unit,saveDestination: @Composable () -> Unit,onVault:(()->Unit)?,onNotices:()->Unit,showHeading:Boolean) {
     val v=LocalEsvVisuals.current
     if(showHeading)EsvText(categoryLabel(category),style=v.sectionTextStyle)
     when(category) {
@@ -248,7 +248,7 @@ private fun settingsGroupIcon(group:SettingsGroup):ImageVector=when(group) {
             EsvButton(stringResource(R.string.ui_sources),onSources,modifier=Modifier.fillMaxWidth())
         }
         SettingsCategory.BROWSER -> BrowserSettingsDetail(settings.browser,browserEditable,onChange)
-        SettingsCategory.DISCOVERY -> DiscoverySettingsDetail(settings.discovery,discoveryEditable,onChange)
+        SettingsCategory.DISCOVERY -> DiscoverySettingsDetail(settings.discovery,discoveryEditable,onChange,extraSection=discoveryExtra)
         SettingsCategory.SAVE -> {
             SaveMethodSettingsDetail(settings.save,saveMethodsEditable,onChange)
             HorizontalDivider(color=v.colors.border.copy(alpha=.18f))

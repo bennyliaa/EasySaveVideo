@@ -27,6 +27,8 @@
     <string name="task_v3_delete_single_title">Delete download task?</string>
     <string name="task_v3_delete_batch_title">Delete %1$d download tasks?</string>
     <string name="task_v3_delete_body">Active tasks will be stopped and removed from this list. Videos already saved to the library will not be deleted.</string>
+    <string name="task_v3_delete_video_checkbox">Also delete downloaded video files</string>
+    <string name="task_v3_delete_video_warning">Selected download tasks and their saved videos in the library will both be deleted permanently.</string>
     <string name="task_v3_delete_confirm">Delete</string>
     <string name="task_v3_delete_cancel">Cancel</string>
     <string name="task_v3_long_press_delete">Delete task</string>

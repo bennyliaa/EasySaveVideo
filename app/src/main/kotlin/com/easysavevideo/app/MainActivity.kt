@@ -581,7 +581,43 @@ class MainActivity : ComponentActivity() {
                     window.insetsController?.setSystemBarsAppearance(if (dark) 0 else lightBars, lightBars)
                 }
                 val fullscreen = browser.fullScreenView != null
+                var webFullscreenLandscape by remember { mutableStateOf(false) }
+                var webFullscreenManualLock by remember { mutableStateOf<Boolean?>(null) }
+                LaunchedEffect(fullscreen) {
+                    if (!fullscreen) {
+                        webFullscreenLandscape = false
+                        webFullscreenManualLock = null
+                    }
+                }
                 DisposableEffect(fullscreen) {
+                    val listener = if (fullscreen) {
+                        object : android.view.OrientationEventListener(this@MainActivity) {
+                            override fun onOrientationChanged(orientation: Int) {
+                                if (orientation == ORIENTATION_UNKNOWN) return
+                                val physicalLandscape = when {
+                                    orientation in 65..115 || orientation in 245..295 -> true
+                                    orientation <= 25 || orientation >= 335 -> false
+                                    else -> return
+                                }
+                                val locked = webFullscreenManualLock
+                                if (locked != null) {
+                                    if (physicalLandscape == locked) {
+                                        webFullscreenManualLock = null
+                                    } else {
+                                        return
+                                    }
+                                }
+                                if (webFullscreenLandscape != physicalLandscape) {
+                                    webFullscreenLandscape = physicalLandscape
+                                }
+                            }
+                        }.also {
+                            if (it.canDetectOrientation()) it.enable()
+                        }
+                    } else null
+                    onDispose { listener?.disable() }
+                }
+                DisposableEffect(fullscreen, webFullscreenLandscape) {
                     val previousCutoutMode = window.attributes.layoutInDisplayCutoutMode
                     if (fullscreen) {
                         window.insetsController?.let { controller ->
@@ -592,7 +628,11 @@ class MainActivity : ComponentActivity() {
                             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                         }
                         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        requestedOrientation = if (webFullscreenLandscape) {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        } else {
+                            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        }
                     } else {
                         window.insetsController?.show(WindowInsets.Type.systemBars())
                         window.attributes = window.attributes.apply {
@@ -614,7 +654,7 @@ class MainActivity : ComponentActivity() {
                 val library = remember(repository) {
                     val preferredPageSize = getSharedPreferences("library_ui_prefs", MODE_PRIVATE)
                         .getInt("library_page_size", 10)
-                        .coerceIn(10, 50)
+                        .let { when { it <= 10 -> 10; it <= 20 -> 20; else -> 30 } }
                     repository?.let { AndroidLibraryRuntime(it, runtimeText, preferredPageSize) }
                 }
                 val exports = saves.libraryExports
@@ -1131,7 +1171,7 @@ class MainActivity : ComponentActivity() {
                             showBrowser = { navigate(EsvDestination.BROWSER) },
                             recordOpened = { page, result -> discovery.recordSeen(page, result, SeenEvent.OPENED) })
                     }, onLibrary = { navigate(EsvDestination.LIBRARY); discovery.setVisibility(false, false) }, onLink = { url ->
-                        discovery.setVisibility(isForeground, false); navigate(EsvDestination.BROWSER); browser.navigate(url)
+                        discovery.setVisibility(isForeground, false); browser.navigateFromList(url); navigate(EsvDestination.BROWSER)
                     })
                 }
                 else if (route == EsvDestination.VAULT) {
@@ -1207,6 +1247,11 @@ class MainActivity : ComponentActivity() {
                         PrivacySettingsDetail(ordinaryHistory, generation, canAct = canUsePrivacy,
                             clearCache = browser::clearCacheWithResult)
                         DiscoveryPrivacySettingsDetail(discovery, generation, canAct = canUsePrivacy)
+                        com.easysavevideo.app.ui.shell.Mode2ClearAllScanRecordsSection(
+                            recordCount = discovery.mode2ScanCheckpointCount,
+                            enabled = canUsePrivacy(),
+                            onClearAll = discovery::clearAllMode2ScanRecords,
+                        )
                         } else {
                         // This lifetime belongs to the composed Privacy section, not the whole Settings route.
                         val policyBinding = vaultBinding
@@ -1238,6 +1283,13 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onSources = ::openProviderManagement, onBack = { backTo() },
+                    discoveryExtra = {
+                        com.easysavevideo.app.ui.shell.Mode2ClearAllScanRecordsSection(
+                            recordCount = discovery.mode2ScanCheckpointCount,
+                            enabled = settingsReady && persistence.settingsLoaded && isForeground && activeDestination == EsvDestination.SETTINGS,
+                            onClearAll = discovery::clearAllMode2ScanRecords,
+                        )
+                    },
                     diagnostics = { DiagnosticSettings(diagnosticState, diagnostics.controller::begin, diagnostics.controller::cancel) })
                 else if (route == EsvDestination.EDITOR) LibraryUnavailableScreen(onBack = { backTo(EsvDestination.LIBRARY) })
                 else BrowserScreen(browser, settings, onSettings = { edit ->
@@ -1269,6 +1321,8 @@ class MainActivity : ComponentActivity() {
                     },
                     onManageProviders = ::openProviderManagement,
                     onSave = { saves.inspectFromUserClick(browser) },
+                    onFullscreenSave = { saves.saveInBackgroundFromFullscreen(browser) },
+                    onNavigateBack = { backTo(EsvDestination.DISCOVER) },
                     onRecording = {
                         evaluationRecordingPage = if (BuildConfig.DEBUG && !browser.isPrivateMode && saves.canStartSave(TaskMethod.RECORD)) browser.beginEvaluationPage() else null
                         if (browser.isPrivateMode) privateRecording.configure() else navigate(EsvDestination.RECORD)
@@ -1278,7 +1332,13 @@ class MainActivity : ComponentActivity() {
                     saveScanning = saves.scanning,
                     saveNotice = saves.notice?.let { saveRuntimeNoticeText(it) },
                     onDismissSaveNotice = saves::dismissNotice, destinations = saves.destinations, bookmarks = bookmarks, ordinaryHistory = ordinaryHistory, saveRuntime = saves,
-                    onPresentationApplied = childApplied, onPresentationLayout = childLaidOut)
+                    onPresentationApplied = childApplied, onPresentationLayout = childLaidOut,
+                    fullscreenLandscape = webFullscreenLandscape,
+                    onToggleFullscreenLandscape = {
+                        val next = !webFullscreenLandscape
+                        webFullscreenLandscape = next
+                        webFullscreenManualLock = next
+                    })
                 // Shell/application/ordinary override apply belongs to this exact NavHost child.
                 // Browser instead acknowledges from its deeper BoxWithConstraints composition.
                 if (!browserChild) SideEffect { childApplied() }

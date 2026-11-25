@@ -18,7 +18,9 @@ import com.easysavevideo.app.R
 internal fun InputClearButton(description: Int, enabled: Boolean, onClear: () -> Unit) {
     val label = stringResource(description)
     TextButton(onClick = onClear, enabled = enabled,
-        modifier = Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp).semantics { contentDescription = label }) {
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+        modifier = Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp).semantics { contentDescription = label },
+    ) {
         Text(stringResource(R.string.input_clear))
     }
 }

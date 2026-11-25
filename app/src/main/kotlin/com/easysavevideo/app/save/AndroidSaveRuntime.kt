@@ -40,6 +40,7 @@ import com.easysavevideo.save.*
 import com.easysavevideo.app.library.thumbnail.OrdinaryMediaNativeResources
 import com.easysavevideo.app.library.export.AndroidExportRuntime
 import com.easysavevideo.app.library.destination.AndroidOrdinaryDestinationRuntime
+import com.easysavevideo.app.library.destination.OrdinaryDestinationSelectionResult
 import com.easysavevideo.library.destination.OrdinaryDestinationAdmission
 import com.easysavevideo.app.editor.AndroidEditRuntime
 import com.easysavevideo.app.editor.EditorInitializationStatus
@@ -207,6 +208,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
     private var streamAuthenticationOrigin: AuthenticationOriginCapture? = null
     private var streamCandidateTitle: String? = null
     private val pendingHideTaskIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val pendingDeleteVideoTaskIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     var discoverySaveOutcomes by mutableStateOf<Map<String, DiscoveryOriginSaveOutcome>>(emptyMap()); private set
     // Empty unless a future explicit test controller arms an exact destination admission.
     private val evaluationSaveLinks = SaveEvaluationTaskLinks()
@@ -304,6 +306,8 @@ class AndroidSaveRuntime private constructor(context: Context) {
     var segmentRecording by activityStateOf<AndroidSegmentRecordingRuntime?>(null); private set
     var scanning by mutableStateOf(false); private set
     var selection by mutableStateOf<PageSaveSelection?>(null); private set
+    var backgroundSaveInFlight by mutableStateOf(false); private set
+    private var backgroundSaveBrowser: SystemBrowserHost? = null
     var showFailureBrowserReminder by mutableStateOf(false); private set
     private val alternativeSelection = SaveAlternativeSelection()
     private var streamAlternative: StreamAlternativeProposal? = null
@@ -452,6 +456,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
         if (value) { main.post(poll) }
         else {
             clearAlternativeSelection()
+            backgroundSaveInFlight = false; backgroundSaveBrowser = null
             taskCommands.retireResumesForBackground()
             authenticationOrigins.clear(); streamAuthenticationOrigin = null
             destinations?.cancelSelection()
@@ -598,16 +603,22 @@ class AndroidSaveRuntime private constructor(context: Context) {
                             // A carried but stale intent cannot silently become an ordinary save.
                             // Leave any newer selection/owner untouched by this late delivery.
                             alternativeFeedback = SaveAlternativeFeedback.UNAVAILABLE
+                            backgroundSaveInFlight = false; backgroundSaveBrowser = null
                         }
                         SaveAlternativeInspectionDelivery.ALTERNATIVE -> {
                             selectionAlternativeExpected = true; selection = result.selection
+                            if (backgroundSaveInFlight) advanceBackgroundFullscreenSave(browser)
                         }
                         SaveAlternativeInspectionDelivery.ORDINARY -> {
                             selectionAlternativeExpected = false; selection = result.selection
+                            if (backgroundSaveInFlight) advanceBackgroundFullscreenSave(browser)
                         }
                     }
                 }
-                is PageSaveDetection.Unavailable -> notice = SaveRuntimeNotice.DetectionUnavailable(delivered.reason)
+                is PageSaveDetection.Unavailable -> {
+                    backgroundSaveInFlight = false; backgroundSaveBrowser = null
+                    notice = SaveRuntimeNotice.DetectionUnavailable(delivered.reason)
+                }
             }
         }
         detector.inspectFromUserClick(source, captured.context, captured.epoch, pageUrl, ::isCurrent, cues) { result ->
@@ -632,6 +643,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
                         activeProbeCancellation = null
                         inspectionGeneration++
                         scanning = false
+                        backgroundSaveInFlight = false; backgroundSaveBrowser = null
                     }
                 }
             }
@@ -658,6 +670,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
                         if (activeProbeCancellation === probeCancel) activeProbeCancellation = null
                         if (!foreground || !isCurrent() || probeCancel.isCancelled || !liveAfterProbe || !probeHandle.isLive()) {
                             scanning = false
+                            backgroundSaveInFlight = false; backgroundSaveBrowser = null
                             return@post
                         }
                         val merged = if (verified.isEmpty()) {
@@ -691,6 +704,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
         discoverySaveLinks.discard(streamDiscoveryOrigin); streamDiscoveryOrigin = null; streamCandidateTitle = null
         authenticationOrigins.discard(streamAuthenticationOrigin); streamAuthenticationOrigin = null
         detector.cancel(); scanning = false; selection = null
+        backgroundSaveInFlight = false; backgroundSaveBrowser = null
         inspectionGeneration++; activeProbeCancellation?.cancel(); activeProbeCancellation = null
         preparationCancellation = null; preparationGeneration++
         ownedCancellation?.cancel()
@@ -702,6 +716,40 @@ class AndroidSaveRuntime private constructor(context: Context) {
         }
     }
     fun dismissNotice() { notice = null }
+    fun saveInBackgroundFromFullscreen(browser: SystemBrowserHost) {
+        requireMain()
+        if (scanning || backgroundSaveInFlight || selection != null || preparingStream || hlsPreparation != null) return
+        backgroundSaveInFlight = true
+        backgroundSaveBrowser = browser
+        inspectFromUserClick(browser)
+        if (!scanning && selection == null && !preparingStream && hlsPreparation == null) {
+            backgroundSaveInFlight = false
+            backgroundSaveBrowser = null
+        }
+    }
+    private fun advanceBackgroundFullscreenSave(browser: SystemBrowserHost) {
+        val captured = selection ?: run {
+            backgroundSaveInFlight = false
+            backgroundSaveBrowser = null
+            return
+        }
+        val candidate = FullscreenBackgroundSavePolicy.pickBestCandidate(captured.candidates, ::canStartSave)
+            ?: captured.candidates.firstOrNull()
+        if (candidate == null) {
+            dismissSelection()
+            return
+        }
+        choose(candidate, browser)
+    }
+    private fun advanceBackgroundFullscreenStream() {
+        val prepared = hlsPreparation ?: run {
+            backgroundSaveInFlight = false
+            backgroundSaveBrowser = null
+            return
+        }
+        val identity = FullscreenBackgroundSavePolicy.pickBestHlsVariantIdentity(prepared.directMedia, prepared.variants)
+        chooseHlsVariant(identity)
+    }
     fun initializeSaveSettings(settings: SaveSettings): SaveSettings {
         requireMain()
         val merged = saveSettingsOwner.initialize(settings)
@@ -737,16 +785,54 @@ class AndroidSaveRuntime private constructor(context: Context) {
     }
     fun choose(candidate: PageSaveCandidate, browser: SystemBrowserHost) {
         requireMain()
-        val captured = selection ?: return
-        if (!captured.isCurrent() || captured.candidates.none { it === candidate }) { selection = null; notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.CANDIDATE_EXPIRED); return }
-        if (candidate.protected || !candidate.supported) { notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.CANDIDATE_PROTECTED_OR_UNSUPPORTED); return }
-        if (isSaveMethodDisabled(candidate.method)) { notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.METHOD_DISABLED); return }
-        if (!canSave(candidate.method)) { notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.STREAM_ENTITLEMENT_REQUIRED); return }
-        if (!canStartSave(candidate.method)) { notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.SAVE_UNAVAILABLE); return }
+        val captured = selection ?: run {
+            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null }
+            return
+        }
+        if (!captured.isCurrent() || captured.candidates.none { it === candidate }) {
+            selection = null
+            backgroundSaveInFlight = false; backgroundSaveBrowser = null
+            notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.CANDIDATE_EXPIRED); return
+        }
+        if (candidate.protected || !candidate.supported) {
+            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
+            notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.CANDIDATE_PROTECTED_OR_UNSUPPORTED); return
+        }
+        if (isSaveMethodDisabled(candidate.method)) {
+            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
+            notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.METHOD_DISABLED); return
+        }
+        if (!canSave(candidate.method)) {
+            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
+            notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.STREAM_ENTITLEMENT_REQUIRED); return
+        }
+        if (!canStartSave(candidate.method)) {
+            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
+            notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.SAVE_UNAVAILABLE); return
+        }
         if (candidate.method == TaskMethod.STREAM) { prepareStream(candidate, captured, browser); return }
         clearAlternativeSelection()
-        destinations?.select(isCurrent = { foreground && selection === captured && captured.isCurrent() },
-            accepted = { admission -> chooseDirect(candidate, captured, browser, admission) })
+        if (backgroundSaveInFlight) {
+            val dest = destinations
+            if (dest == null) {
+                backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null
+            } else {
+                dest.selectNonInteractive(
+                    isCurrent = { foreground && selection === captured && captured.isCurrent() },
+                    onTerminal = { result ->
+                        if (result !is OrdinaryDestinationSelectionResult.Accepted) {
+                            backgroundSaveInFlight = false
+                            backgroundSaveBrowser = null
+                            if (selection === captured) selection = null
+                        }
+                    },
+                    accepted = { admission -> chooseDirect(candidate, captured, browser, admission) },
+                )
+            }
+        } else {
+            destinations?.select(isCurrent = { foreground && selection === captured && captured.isCurrent() },
+                accepted = { admission -> chooseDirect(candidate, captured, browser, admission) })
+        }
     }
     private fun armSelectionEvaluation(captured: PageSaveSelection, admission: OrdinaryDestinationAdmission, method: TaskMethod): SaveEvaluationTaskBinding? {
         val lease = captured.evaluationLease ?: return null
@@ -756,13 +842,26 @@ class AndroidSaveRuntime private constructor(context: Context) {
     private fun chooseDirect(candidate: PageSaveCandidate, captured: PageSaveSelection, browser: SystemBrowserHost,
         admission: OrdinaryDestinationAdmission) {
         requireMain()
-        if (selection !== captured || !captured.isCurrent()) return
-        if (!networkSaveAllowed()) return
-        if (!directAdmissionAvailable()) { notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.MEDIA_RESOURCES_EXITING); return }
-        if (!SaveTaskCapacity.hasRoom(activeTaskCount, limits.maxJournalEntries)) { notice = SaveRuntimeNotice.TaskCapacityReached(limits.maxJournalEntries); return }
+        if (selection !== captured || !captured.isCurrent()) {
+            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null }
+            return
+        }
+        if (!networkSaveAllowed()) {
+            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
+            return
+        }
+        if (!directAdmissionAvailable()) {
+            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
+            notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.MEDIA_RESOURCES_EXITING); return
+        }
+        if (!SaveTaskCapacity.hasRoom(activeTaskCount, limits.maxJournalEntries)) {
+            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
+            notice = SaveRuntimeNotice.TaskCapacityReached(limits.maxJournalEntries); return
+        }
         val generation = executionForegroundGeneration
         // Disk admission is worker-only. No credential lease or durable task exists before it passes.
         selection = null
+        backgroundSaveInFlight = false; backgroundSaveBrowser = null
         command(mediaWork = true) {
             if (!foreground || executionForegroundGeneration != generation) return@command
             // Existing/orphan durable work never mints another browser credential session.
@@ -860,12 +959,16 @@ class AndroidSaveRuntime private constructor(context: Context) {
         }
     }
     private fun prepareStream(candidate: PageSaveCandidate, captured: PageSaveSelection, browser: SystemBrowserHost) {
-        if (!networkSaveAllowed()) return
+        if (!networkSaveAllowed()) {
+            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
+            return
+        }
         val alternative = alternativeSelection.association(captured, clock.nowMillis(), captured.isCurrent())
         if (selectionAlternativeExpected && alternative == null) {
             dismissSelection(); alternativeFeedback = SaveAlternativeFeedback.UNAVAILABLE; return
         }
         if (!foreground || !ready || !canStartSave(TaskMethod.STREAM) || resourcesDraining() || !reserveExecution()) {
+            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
             notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.STREAM_UNAVAILABLE); return
         }
         val execution = requireNotNull(exclusiveExecution)
@@ -875,6 +978,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
         val operation = operation().copy(cancelToken = cancellation)
         val capturedSource = try { captureNetworkSource(candidate.url, captured, browser, execution, cancellation::cancel) }
         catch (_: Exception) {
+            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
             preparationExecution = null; releaseExecution(execution); notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.STREAM_REQUEST_SESSION_UNAVAILABLE); return
         }
         val lease = capturedSource.lease
@@ -916,12 +1020,16 @@ class AndroidSaveRuntime private constructor(context: Context) {
                         hlsPreparation = prepared
                         streamAlternative = preparedProposal; streamAlternativeGeneration = alternative?.generation
                         alternativePrepared = preparedProposal != null
+                        if (backgroundSaveInFlight) advanceBackgroundFullscreenStream()
                     } else {
                         preparedProposal?.revoke()
                         stream.discard(prepared); discoverySaveLinks.discard(saveOrigin)
                         authenticationOrigins.discard(authenticationOrigin)
                         if (streamAuthenticationOrigin === authenticationOrigin) streamAuthenticationOrigin = null
                         if (streamDiscoveryOrigin === saveOrigin) { streamDiscoveryOrigin = null; streamCandidateTitle = null }
+                        if (token == preparationGeneration && backgroundSaveInFlight) {
+                            backgroundSaveInFlight = false; backgroundSaveBrowser = null
+                        }
                     }
                 }
             } catch (failure: Exception) {
@@ -932,6 +1040,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
                     if (streamAuthenticationOrigin === authenticationOrigin) streamAuthenticationOrigin = null
                     if (streamDiscoveryOrigin === saveOrigin) { streamDiscoveryOrigin = null; streamCandidateTitle = null }
                     if (token == preparationGeneration) {
+                        backgroundSaveInFlight = false; backgroundSaveBrowser = null
                         if (alternative != null) alternativeFeedback = SaveAlternativeFeedback.UNAVAILABLE
                         notice = saveRuntimeFailureNotice(SaveErrors.classify(failure))
                     }
@@ -946,6 +1055,9 @@ class AndroidSaveRuntime private constructor(context: Context) {
                     if (preparationExecution !== execution || hlsPreparation == null) {
                         if (preparationExecution === execution) preparationExecution = null
                         releaseExecution(execution)
+                        if (token == preparationGeneration && hlsPreparation == null && backgroundSaveInFlight) {
+                            backgroundSaveInFlight = false; backgroundSaveBrowser = null
+                        }
                     }
                 }
             }
@@ -960,26 +1072,56 @@ class AndroidSaveRuntime private constructor(context: Context) {
     }
     fun chooseHlsVariant(identity: String?) {
         requireMain()
-        val prepared = hlsPreparation ?: return
-        val captured = streamSelectionContext ?: return
+        val prepared = hlsPreparation ?: run {
+            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null }
+            return
+        }
+        val captured = streamSelectionContext ?: run {
+            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null }
+            return
+        }
         if (!foreground || !captured.isCurrent() || !canStartSave(TaskMethod.STREAM) || preparingStream || preparationExecution?.let(executionAdmission::owns) != true || resourcesDraining()) {
             dismissSelection(); notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.STREAM_CONTEXT_CHANGED); return
         }
-        if (!SaveTaskCapacity.hasRoom(activeTaskCount, limits.maxJournalEntries)) { notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.TASK_CAPACITY_FULL); return }
-        destinations?.select(isCurrent = { foreground && hlsPreparation === prepared && streamSelectionContext === captured && captured.isCurrent() },
-            accepted = { admission -> chooseHlsVariantSelected(identity, prepared, captured, admission) })
+        if (!SaveTaskCapacity.hasRoom(activeTaskCount, limits.maxJournalEntries)) {
+            if (backgroundSaveInFlight) dismissSelection()
+            notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.TASK_CAPACITY_FULL); return
+        }
+        if (backgroundSaveInFlight) {
+            val dest = destinations
+            if (dest == null) {
+                dismissSelection()
+            } else {
+                dest.selectNonInteractive(
+                    isCurrent = { foreground && hlsPreparation === prepared && streamSelectionContext === captured && captured.isCurrent() },
+                    onTerminal = { result ->
+                        if (result !is OrdinaryDestinationSelectionResult.Accepted) dismissSelection()
+                    },
+                    accepted = { admission -> chooseHlsVariantSelected(identity, prepared, captured, admission) },
+                )
+            }
+        } else {
+            destinations?.select(isCurrent = { foreground && hlsPreparation === prepared && streamSelectionContext === captured && captured.isCurrent() },
+                accepted = { admission -> chooseHlsVariantSelected(identity, prepared, captured, admission) })
+        }
     }
     private fun chooseHlsVariantSelected(identity: String?, prepared: HlsPreparation, captured: PageSaveSelection,
         admission: OrdinaryDestinationAdmission) {
         requireMain()
         if (!foreground || hlsPreparation !== prepared || streamSelectionContext !== captured || !captured.isCurrent() ||
             !canStartSave(TaskMethod.STREAM) || resourcesDraining()) { dismissSelection(); return }
-        if (!networkSaveAllowed()) return
+        if (!networkSaveAllowed()) {
+            if (backgroundSaveInFlight) dismissSelection()
+            return
+        }
         if (streamAlternativeRequired && streamAlternative == null) {
             dismissSelection(); alternativeFeedback = SaveAlternativeFeedback.UNAVAILABLE; return
         }
         val execution = preparationExecution?.takeIf(executionAdmission::owns)
-        if (execution == null || preparingStream) { notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.SAVE_OPERATION_BUSY); return }
+        if (execution == null || preparingStream) {
+            if (backgroundSaveInFlight) dismissSelection()
+            notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.SAVE_OPERATION_BUSY); return
+        }
         val operation = stream.operation(prepared)
         val id = admission.creationId
         val resource = try {
@@ -1015,6 +1157,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
         preparationExecution = null
         hlsPreparation = null; streamSelectionContext = null; preparationCancellation = null
         preparingStream = false; preparationGeneration++
+        backgroundSaveInFlight = false; backgroundSaveBrowser = null
         val evaluationArm = try { armSelectionEvaluation(captured, admission, TaskMethod.STREAM) } catch (_: Exception) { null }
         command(mediaWork = true, onRejected = {
             evaluationArm?.let(::abandonSaveEvaluation)
@@ -1124,7 +1267,27 @@ class AndroidSaveRuntime private constructor(context: Context) {
         }
     }
 
-    fun deleteTasks(taskIds: Collection<String>) {
+    private fun deleteLibraryVideosForTasks(taskIds: Collection<String>) {
+        val itemIds = try { storage.libraryItemIdsForTasks(taskIds) } catch (_: Exception) { emptyList() }
+        for (itemId in itemIds) {
+            try {
+                val item = storage.library.item(itemId)
+                if (item != null && item.lifecycle == MediaLifecycle.READY) {
+                    storage.library.requestDelete(
+                        com.easysavevideo.library.ConfirmedDeleteRequest(
+                            ref = item.readRef(),
+                            operationId = UUID.randomUUID().toString(),
+                            confirmed = true,
+                        ),
+                    )
+                }
+            } catch (_: Exception) { }
+        }
+    }
+
+    fun deleteTasks(taskIds: Collection<String>) = deleteTasks(taskIds, false)
+
+    fun deleteTasks(taskIds: Collection<String>, deleteDownloadedVideos: Boolean) {
         requireMain()
         if (!ready) return
         val ids = taskIds.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
@@ -1139,10 +1302,14 @@ class AndroidSaveRuntime private constructor(context: Context) {
         }
         if (activeIds.isNotEmpty()) {
             pendingHideTaskIds.addAll(activeIds)
+            if (deleteDownloadedVideos) pendingDeleteVideoTaskIds.addAll(activeIds)
             activeIds.forEach { cancel(it) }
         }
         if (terminalIds.isNotEmpty()) {
             command {
+                if (deleteDownloadedVideos) {
+                    deleteLibraryVideosForTasks(terminalIds)
+                }
                 try { storage.hideTasks(terminalIds) } catch (_: Exception) { }
                 publishRecords(scheduleExpiry = false)
             }
@@ -1818,6 +1985,11 @@ class AndroidSaveRuntime private constructor(context: Context) {
                 coordinator.snapshot(id)?.state?.isTerminal == true
             }
             if (terminal.isNotEmpty()) {
+                val deleteVideos = terminal.filter { it in pendingDeleteVideoTaskIds }
+                if (deleteVideos.isNotEmpty()) {
+                    deleteLibraryVideosForTasks(deleteVideos)
+                    pendingDeleteVideoTaskIds.removeAll(deleteVideos.toSet())
+                }
                 try { storage.hideTasks(terminal) } catch (_: Exception) { }
             }
             for (id in snapshotIds) {
@@ -1826,6 +1998,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
                 if ((snapState?.isTerminal == true && stored != null) ||
                     (snapState == null && stored == null && id != currentRecordingId && pendingRecording?.sessionId != id)) {
                     pendingHideTaskIds.remove(id)
+                    pendingDeleteVideoTaskIds.remove(id)
                 }
             }
         }

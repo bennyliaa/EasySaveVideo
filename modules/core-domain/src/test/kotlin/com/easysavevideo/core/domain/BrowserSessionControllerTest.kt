@@ -119,6 +119,26 @@ class BrowserSessionControllerTest {
         assertFalse(browser.acceptPageStarted(request, second, 31))
     }
 
+    @Test fun updateHistoryCapabilitiesUpdatesReadyOrLoadingCurrentRequestWithoutResettingReadyState() {
+        val browser = controller()
+        val request = browser.beginNavigation("tab", first, operation())
+        assertTrue(browser.acceptPageFinished(request, first, false, false, 20))
+        assertFalse(browser.updateHistoryCapabilities(request, canGoBack = false, canGoForward = false))
+        assertTrue(browser.updateHistoryCapabilities(request, canGoBack = true, canGoForward = false))
+        val updated = browser.state.selectedTab!!
+        assertEquals(BrowserLoadState.READY, updated.loadState)
+        assertEquals(first, updated.address)
+        assertTrue(updated.canGoBack)
+        assertFalse(updated.canGoForward)
+
+        val next = browser.beginNavigation("tab", second, operation("next"))
+        assertFalse(browser.updateHistoryCapabilities(request, canGoBack = false, canGoForward = true))
+        assertTrue(browser.updateHistoryCapabilities(next, canGoBack = true, canGoForward = true))
+        assertEquals(BrowserLoadState.LOADING, browser.state.selectedTab!!.loadState)
+        assertTrue(browser.state.selectedTab!!.canGoBack)
+        assertTrue(browser.state.selectedTab!!.canGoForward)
+    }
+
     @Test(expected = IllegalArgumentException::class) fun oldSessionIdsCannotBeReused() {
         val browser = controller()
         browser.closeTab("tab")

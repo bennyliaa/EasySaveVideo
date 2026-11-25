@@ -92,6 +92,20 @@ class BrowserSessionController(private val maxTabs: Int = 32) {
             canGoBack = canGoBack, canGoForward = canGoForward, error = null)
     }
 
+    /** Updates host-observed back/forward navigation capabilities on the active request even after READY. */
+    fun updateHistoryCapabilities(
+        request: BrowserRequest,
+        canGoBack: Boolean,
+        canGoForward: Boolean,
+    ): Boolean {
+        if (!isCurrent(request)) return false
+        val current = tab(request.context.tabId) ?: return false
+        if (current.loadState != BrowserLoadState.READY && current.loadState != BrowserLoadState.LOADING) return false
+        if (current.canGoBack == canGoBack && current.canGoForward == canGoForward) return false
+        update(current.copy(canGoBack = canGoBack, canGoForward = canGoForward))
+        return true
+    }
+
     /** Adapter-verified ordinary same-document observation; the completed load is not restarted. */
     fun acceptSameDocument(
         request: BrowserRequest,

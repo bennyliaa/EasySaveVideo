@@ -6,7 +6,10 @@ import com.easysavevideo.app.library.destination.OrdinaryDestinationHistory
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.Alignment
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
@@ -109,6 +112,7 @@ fun SaveTaskScreen(
     // Until the user picks a tab, open the in-progress tab whenever any task is still active.
     var tabChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var taskPageIndex by rememberSaveable { mutableStateOf(0) }
+    var taskPageSize by rememberSaveable { mutableStateOf(TASK_LIST_PAGE_SIZE) }
     val showActive = tabChoice ?: runtime.records.any { taskIsActive(it.task.state) }
     val listState = rememberLazyListState()
     val headerScroll = rememberScrollState()
@@ -238,8 +242,8 @@ fun SaveTaskScreen(
             val listModifier = if (layout.split) Modifier.width(layout.sideWidthDp.dp).fillMaxHeight() else Modifier.fillMaxSize()
             val activeCount = runtime.records.count { taskIsActive(it.task.state) }
             val shown = runtime.records.filter { taskIsActive(it.task.state) == showActive }
-            val taskPage = paginateTaskList(shown, taskPageIndex)
-            LaunchedEffect(taskPage.pageIndex, showActive) {
+            val taskPage = paginateTaskList(shown, taskPageIndex, taskPageSize)
+            LaunchedEffect(taskPage.pageIndex, showActive, taskPageSize) {
                 if (taskPageIndex != taskPage.pageIndex) taskPageIndex = taskPage.pageIndex
                 listState.scrollToItem(0)
             }
@@ -415,57 +419,21 @@ fun SaveTaskScreen(
                 )
               }
               if (taskPage.totalPages > 0) item(key = "esv:task-paging") {
-                Column(
-                  Modifier.fillMaxWidth().padding(top = v.spacingExtraSmall),
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                  verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
-                ) {
-                  EsvText(
-                    stringResource(R.string.task_v3_page_summary, taskPage.pageIndex + 1, taskPage.totalPages, shown.size),
-                    style = v.captionTextStyle,
-                    color = v.colors.muted,
-                  )
-                  Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    TextButton(
-                      onClick = { actions.run { taskPageIndex = (taskPage.pageIndex - 1).coerceAtLeast(0) } },
-                      enabled = taskPage.pageIndex > 0,
-                      modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                      Text(stringResource(R.string.task_v3_page_prev), style = esvChipStyle(), maxLines = 1)
-                    }
-                    com.easysavevideo.app.ui.discoveryPageWindow(taskPage.pageIndex, taskPage.totalPages, slots = 5).forEach { page ->
-                      if (page == null) {
-                        EsvText("…", style = v.bodyTextStyle, color = v.colors.muted)
-                      } else {
-                        val currentPage = page == taskPage.pageIndex
-                        TextButton(
-                          onClick = { actions.run { taskPageIndex = page } },
-                          enabled = !currentPage,
-                          modifier = Modifier.defaultMinSize(minWidth = 40.dp, minHeight = 40.dp),
-                          contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                          Text(
-                            "${page + 1}",
-                            style = esvChipStyle().copy(fontWeight = if (currentPage) FontWeight.Bold else FontWeight.Normal),
-                            color = if (currentPage) v.colors.accent else v.colors.text,
-                            maxLines = 1,
-                          )
-                        }
-                      }
-                    }
-                    TextButton(
-                      onClick = { actions.run { taskPageIndex = (taskPage.pageIndex + 1).coerceAtMost(taskPage.totalPages - 1) } },
-                      enabled = taskPage.pageIndex + 1 < taskPage.totalPages,
-                      modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                      Text(stringResource(R.string.task_v3_page_next), style = esvChipStyle(), maxLines = 1)
-                    }
-                  }
-                }
+                com.easysavevideo.app.ui.EsvPaginationBar(
+                  currentPage = taskPage.pageIndex,
+                  totalPages = taskPage.totalPages,
+                  pageSize = taskPageSize,
+                  enabled = true,
+                  onPrevious = { actions.run { taskPageIndex = (taskPage.pageIndex - 1).coerceAtLeast(0) } },
+                  onNext = { actions.run { taskPageIndex = (taskPage.pageIndex + 1).coerceAtMost(taskPage.totalPages - 1) } },
+                  onSelectPage = { page -> actions.run { taskPageIndex = page } },
+                  pageSizeChoices = com.easysavevideo.app.ui.ESV_PAGER_PAGE_SIZE_CHOICES,
+                  onSelectPageSize = { size -> actions.run { taskPageSize = size; taskPageIndex = 0 } },
+                  prevDescription = stringResource(R.string.task_v3_page_prev),
+                  nextDescription = stringResource(R.string.task_v3_page_next),
+                  summaryDescription = stringResource(R.string.task_v3_page_summary, taskPage.pageIndex + 1, taskPage.totalPages, shown.size),
+                  modifier = Modifier.padding(top = v.spacingExtraSmall),
+                )
               }
             }
             if (layout.split) Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(detailScroll), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
@@ -479,6 +447,7 @@ fun SaveTaskScreen(
       }
     }
     if (pendingDeleteTaskIds.isNotEmpty()) {
+      var deleteDownloadedVideos by remember(pendingDeleteTaskIds) { mutableStateOf(false) }
       EsvDialog(onDismissRequest = { actions.run { pendingDeleteTaskIds = emptyList() } }) {
         Column(
           Modifier.widthIn(max = 520.dp).fillMaxWidth()
@@ -494,17 +463,41 @@ fun SaveTaskScreen(
             else stringResource(R.string.task_v3_delete_batch_title, deleteCount),
             style = v.titleTextStyle,
           )
-          EsvText(stringResource(R.string.task_v3_delete_body), style = v.captionTextStyle, color = v.colors.muted)
+          EsvText(
+            stringResource(if (deleteDownloadedVideos) R.string.task_v3_delete_video_warning else R.string.task_v3_delete_body),
+            style = v.captionTextStyle,
+            color = if (deleteDownloadedVideos) v.colors.error else v.colors.muted,
+          )
+          Row(
+            Modifier.fillMaxWidth()
+              .clip(RoundedCornerShape(v.corner))
+              .clickable(role = Role.Checkbox) { actions.run { deleteDownloadedVideos = !deleteDownloadedVideos } }
+              .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Checkbox(
+              checked = deleteDownloadedVideos,
+              onCheckedChange = null,
+              colors = CheckboxDefaults.colors(
+                checkedColor = v.colors.error,
+                uncheckedColor = v.colors.muted,
+                checkmarkColor = v.colors.onAccent,
+              ),
+            )
+            Spacer(Modifier.width(v.spacingSmall))
+            EsvText(stringResource(R.string.task_v3_delete_video_checkbox), style = esvCompactBodyStyle())
+          }
           EsvDestructiveButton(
             stringResource(R.string.task_v3_delete_confirm),
             onClick = {
               actions.run {
                 val ids = pendingDeleteTaskIds
+                val deleteVideos = deleteDownloadedVideos
                 pendingDeleteTaskIds = emptyList()
                 multiSelectMode = false
                 checkedTaskIds = emptySet()
                 if (selectedTaskId in ids) selectedTaskId = null
-                runtime.deleteTasks(ids)
+                if (deleteVideos) runtime.deleteTasks(ids, true) else runtime.deleteTasks(ids)
               }
             },
             modifier = Modifier.fillMaxWidth(),
@@ -644,6 +637,7 @@ private fun SaveTaskDetail(record: SaveRecord, runtime: AndroidSaveRuntime, brow
 @Composable
 fun SaveSelectionDialog(runtime: AndroidSaveRuntime, browser: SystemBrowserHost) {
     val request = runtime.currentSelectionPresentationIdentity ?: return
+    if (runtime.backgroundSaveInFlight) return
     if (runtime.preparingStream || runtime.hlsPreparation != null) {
         HlsSelectionDialog(runtime, request)
         return

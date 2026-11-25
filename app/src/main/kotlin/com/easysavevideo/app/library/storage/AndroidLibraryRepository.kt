@@ -51,6 +51,19 @@ internal class AndroidLibraryRepository(
             ORDER BY $nullOrder $column $direction,i.item_id ASC LIMIT ? OFFSET ?""", args.toTypedArray()).use { c ->
             buildList { while (c.moveToNext()) add(readItem(c)) }
         }
+        val countArgs = mutableListOf<String>().apply {
+            query.folderId?.let(::add)
+            add(LibraryNames.searchKey(query.text))
+        }
+        val totalCount = db.rawQuery("""SELECT COUNT(*) FROM library_item i
+            JOIN media_representation r ON r.representation_id=i.representation_id AND r.item_id=i.item_id AND r.generation=i.generation
+            WHERE $selection AND i.lifecycle='READY' AND r.state='READY'
+            AND i.privacy_class='ORDINARY' AND r.kind='ORDINARY_FILE_V1'
+            AND NOT EXISTS(SELECT 1 FROM library_vault_move vm WHERE vm.item_id=i.item_id AND vm.generation=i.generation AND vm.phase<>'CANCELLED') AND instr(i.name_key,?)>0""",
+            countArgs.toTypedArray(),
+        ).use { c ->
+            if (c.moveToFirst()) c.getLong(0).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt() else 0
+        }
         val offset = query.cursor?.offset ?: 0
         if (rows.isEmpty() && offset != 0) throw LibraryFailure(LibraryError.STALE_PAGE)
         val hasMore = rows.size > query.pageSize
@@ -62,7 +75,7 @@ internal class AndroidLibraryRepository(
             if (it.itemId in incompleteIds) it.copy(isIncomplete = true) else it
         }
         LibraryPage(annotated, version,
-            if (hasMore) LibraryCursor(version, query.queryKey(), nextOffset.toInt()) else null)
+            if (hasMore) LibraryCursor(version, query.queryKey(), nextOffset.toInt()) else null, totalCount = totalCount)
     }
 
     override fun item(itemId: String): MediaItem? = guard { LibraryIds.requireValid(itemId); readItem(itemId)?.takeUnless { moveFenced(it.itemId, it.representationGeneration) } }

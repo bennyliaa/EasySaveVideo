@@ -294,7 +294,8 @@ fun LibraryScreen(
                         }
                         items(state.items, key = { "media:${it.itemId}" }) { media ->
                             val selectable = media.lifecycle == MediaLifecycle.READY
-                            val caption = stringResource(R.string.lib5_detail_meta, libraryBytes(media.sizeBytes), dateLabel(media))
+                            val sizeAndResolution = stringResource(R.string.lib5_detail_meta, libraryBytes(media.sizeBytes), resolutionLabel(media))
+                            val savedTime = dateLabel(media)
                             val checked = currentMulti.contains(media)
                             val enabled = if (multi.active) libraryMultiSelectionInteractive(multi, state) && selectable else interactive
                             val onClick = {
@@ -303,7 +304,7 @@ fun LibraryScreen(
                             }
                             val onLongClick = if (multi.active || !selectable) null else ({ enterMulti(media) })
                             if (grid) {
-                                LibraryMediaTile(media.displayName, durationLabel(media.durationMillis), caption,
+                                LibraryMediaTile(media.displayName, durationLabel(media.durationMillis), sizeAndResolution, savedTime,
                                     multi = multi.active, checked = checked, enabled = enabled,
                                     incomplete = media.isIncomplete,
                                     onClick = onClick, onLongClick = onLongClick,
@@ -313,8 +314,7 @@ fun LibraryScreen(
                                         else LibraryThumbnailPlaceholder(modifier)
                                     })
                             } else {
-                                LibraryMediaListRow(media.displayName, durationLabel(media.durationMillis), caption,
-                                    resolution = resolutionLabel(media),
+                                LibraryMediaListRow(media.displayName, durationLabel(media.durationMillis), sizeAndResolution, savedTime,
                                     multi = multi.active, checked = checked, enabled = enabled,
                                     incomplete = media.isIncomplete,
                                     onClick = onClick, onLongClick = onLongClick,
@@ -326,49 +326,30 @@ fun LibraryScreen(
                             }
                         }
                         if (state.items.isNotEmpty() || state.query.cursor != null || state.nextCursor != null) item(key = "media_paging", span = { GridItemSpan(maxLineSpan) }) {
-                            val pageChipStyle = esvChipStyle()
-                            Column(verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                                EsvText(stringResource(R.string.lib5_page, (state.query.cursor?.offset ?: 0) / state.query.pageSize + 1, state.query.pageSize),
-                                    style = v.captionTextStyle, color = v.colors.muted)
-                                Row(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                                    EsvSecondaryButton(stringResource(R.string.flow_libraryscreen_29), runtime::previousPage, enabled = interactive && state.query.cursor != null)
-                                    EsvSecondaryButton(stringResource(R.string.flow_libraryscreen_30), runtime::nextPage, enabled = interactive && state.nextCursor != null)
-                                }
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
-                                    verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
-                                ) {
-                                    listOf(10, 20, 50).forEach { size ->
-                                        val selectedSize = state.query.pageSize == size
-                                        val chipShape = RoundedCornerShape(v.sheetCorner)
-                                        Box(
-                                            Modifier.heightIn(min = 36.dp)
-                                                .clip(chipShape)
-                                                .background(if (selectedSize) v.colors.accent else v.colors.surface, chipShape)
-                                                .border(v.borderWidth, if (selectedSize) v.colors.accent else esvCardBorderColor(), chipShape)
-                                                .clickable(enabled = interactive && !selectedSize, role = Role.Button) {
-                                                    layoutPrefs.edit().putInt("library_page_size", size).apply()
-                                                    runtime.setPageSize(size)
-                                                }
-                                                .padding(horizontal = v.spacingCompact, vertical = 6.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.lib5_page_size_option, size),
-                                                style = pageChipStyle.copy(
-                                                    color = when {
-                                                        selectedSize -> v.colors.onAccent
-                                                        interactive -> v.colors.text
-                                                        else -> v.colors.muted
-                                                    },
-                                                    fontWeight = if (selectedSize) FontWeight.SemiBold else FontWeight.Normal,
-                                                ),
-                                                maxLines = 1,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                            val pageSize = state.query.pageSize.coerceAtLeast(1)
+                            val currentPage = (state.query.cursor?.offset ?: 0) / pageSize
+                            val totalPages = state.totalItemCount?.let { count ->
+                                if (count <= 0) 1 else ((count - 1) / pageSize) + 1
+                            } ?: (currentPage + 1 + if (state.nextCursor != null) 1 else 0)
+                            com.easysavevideo.app.ui.EsvPaginationBar(
+                                currentPage = currentPage,
+                                totalPages = totalPages,
+                                pageSize = pageSize,
+                                enabled = interactive,
+                                prevEnabled = interactive && state.query.cursor != null,
+                                nextEnabled = interactive && state.nextCursor != null,
+                                onPrevious = runtime::previousPage,
+                                onNext = runtime::nextPage,
+                                onSelectPage = runtime::goToPage,
+                                pageSizeChoices = com.easysavevideo.app.ui.ESV_PAGER_PAGE_SIZE_CHOICES,
+                                onSelectPageSize = { size ->
+                                    layoutPrefs.edit().putInt("library_page_size", size).apply()
+                                    runtime.setPageSize(size)
+                                },
+                                prevDescription = stringResource(R.string.flow_libraryscreen_29),
+                                nextDescription = stringResource(R.string.flow_libraryscreen_30),
+                                summaryDescription = stringResource(R.string.lib5_page, currentPage + 1, pageSize),
+                            )
                         }
                     }
                     item(key = "footer_actions", span = { GridItemSpan(maxLineSpan) }) {

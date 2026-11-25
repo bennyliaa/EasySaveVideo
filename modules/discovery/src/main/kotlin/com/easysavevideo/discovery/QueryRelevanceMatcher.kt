@@ -18,6 +18,7 @@ data class QueryTerms(
 object QueryRelevanceMatcher {
     private val WHITESPACE_REGEX = Regex("\\s+")
     private val SLUG_SEPARATOR_REGEX = Regex("[/_\\-.+]+")
+    private val COMPACT_STRIP_REGEX = Regex("[^\\p{L}\\p{Nd}]")
     private val TRAILING_MEDIA_OR_PAGE_EXT_REGEX = Regex(
         "\\.(?:html?|php|aspx?|jsp|mp4|m3u8|webm|mov)$",
         RegexOption.IGNORE_CASE,
@@ -77,6 +78,16 @@ object QueryRelevanceMatcher {
         .replace(WHITESPACE_REGEX, " ")
         .trim()
 
+    fun compactText(value: String): String = normalizeText(value).replace(COMPACT_STRIP_REGEX, "")
+
+    private fun matchesCompactQuery(fieldRaw: String, terms: QueryTerms): Boolean {
+        val compactQuery = compactText(terms.normQuery)
+        val allowCompact = compactQuery.length >= 3 ||
+            (terms.cjkUnigrams.size >= 2 && compactQuery.length >= 2)
+        if (!allowCompact) return false
+        return compactText(fieldRaw).contains(compactQuery)
+    }
+
     fun scoreTitleAndDescription(titleRaw: String?, descriptionRaw: String?, terms: QueryTerms): Int =
         scoreTitle(titleRaw, terms) + scoreDescription(descriptionRaw, terms)
 
@@ -86,6 +97,7 @@ object QueryRelevanceMatcher {
         var score = 0
         if (title == terms.normQuery) score += 500
         else if (title.contains(terms.normQuery)) score += 300
+        else if (matchesCompactQuery(title, terms)) score += 220
 
         var matchedWords = 0
         for (token in terms.wordTokens) {
@@ -125,6 +137,7 @@ object QueryRelevanceMatcher {
         if (desc.isNullOrEmpty()) return 0
         var score = 0
         if (desc.contains(terms.normQuery)) score += 45
+        else if (matchesCompactQuery(desc, terms)) score += 30
         var descWordScore = 0
         for (token in terms.wordTokens) {
             if (descWordScore >= 45) break
@@ -159,7 +172,7 @@ object QueryRelevanceMatcher {
             if (slash >= 0) afterScheme.substring(slash).substringBefore('?').substringBefore('#') else ""
         }
         if (rawPath.isEmpty() || rawPath == "/") return ""
-        val decoded = safePercentDecodeUtf8(rawPath)
+        val decoded = safePercentDecodeUtf8(rawPath.replace('+', ' '))
         val trimmedExt = TRAILING_MEDIA_OR_PAGE_EXT_REGEX.replace(decoded, "")
         return normalizeText(trimmedExt.replace(SLUG_SEPARATOR_REGEX, " "))
     }
@@ -169,6 +182,7 @@ object QueryRelevanceMatcher {
         if (slug.isEmpty()) return 0
         var score = 0
         if (slug.contains(terms.normQuery)) score += 24
+        else if (matchesCompactQuery(slug, terms)) score += 18
         var wordScore = 0
         for (token in terms.wordTokens) {
             if (wordScore >= 30) break
@@ -194,12 +208,25 @@ object QueryRelevanceMatcher {
     }
 
     /** Counts distinct query keyword hits across title, description, and readable URL path slug. */
-    fun countKeywordHits(titleRaw: String?, descriptionRaw: String?, pageUrl: String, terms: QueryTerms): Int {
-        val fields = listOfNotNull(
-            titleRaw?.let(::normalizeText)?.takeIf { it.isNotEmpty() },
-            descriptionRaw?.let(::normalizeText)?.takeIf { it.isNotEmpty() },
-            extractUrlSlugText(pageUrl).takeIf { it.isNotEmpty() },
-        )
+    fun countKeywordHits(titleRaw: String?, descriptionRaw: String?, pageUrl: String, terms: QueryTerms): Int =
+        countKeywordHitsWithContext(titleRaw, descriptionRaw, pageUrl, emptyList(), terms)
+
+    /** Counts distinct query keyword hits across title, description, URL slug, and optional page/card context texts. */
+    fun countKeywordHitsWithContext(
+        titleRaw: String?,
+        descriptionRaw: String?,
+        pageUrl: String,
+        extraTexts: List<String?>,
+        terms: QueryTerms,
+    ): Int {
+        val fields = buildList {
+            titleRaw?.let(::normalizeText)?.takeIf { it.isNotEmpty() }?.let(::add)
+            descriptionRaw?.let(::normalizeText)?.takeIf { it.isNotEmpty() }?.let(::add)
+            extractUrlSlugText(pageUrl).takeIf { it.isNotEmpty() }?.let(::add)
+            extraTexts.forEach { raw ->
+                raw?.let(::normalizeText)?.takeIf { it.isNotEmpty() }?.let(::add)
+            }
+        }
         if (fields.isEmpty()) return 0
         var hits = 0
         for (token in terms.wordTokens) {
@@ -219,6 +246,7 @@ object QueryRelevanceMatcher {
                 if (fields.any { it.contains(unigram) }) hits++
             }
         }
+        if (fields.any { matchesCompactQuery(it, terms) }) hits++
         return hits
     }
 

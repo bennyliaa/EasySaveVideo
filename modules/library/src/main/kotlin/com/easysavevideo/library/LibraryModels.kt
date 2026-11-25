@@ -109,7 +109,12 @@ data class LibraryQuery(
     override fun toString() = "LibraryQuery([redacted])"
 }
 
-data class LibraryPage(val items: List<MediaItem>, val catalogVersion: Long, val nextCursor: LibraryCursor?) {
+data class LibraryPage(
+    val items: List<MediaItem>,
+    val catalogVersion: Long,
+    val nextCursor: LibraryCursor?,
+    val totalCount: Int? = null,
+) {
     init {
         require(catalogVersion >= 0 && items.size <= LibraryLimits.MAX_PAGE_SIZE)
         require(items.all { it.lifecycle == MediaLifecycle.READY })

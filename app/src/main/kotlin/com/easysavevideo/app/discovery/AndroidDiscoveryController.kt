@@ -69,14 +69,15 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
     private val store = AndroidDiscoveryStore(context)
     private val appContext = context.applicationContext
     val blacklistStore = SiteBlacklistStore(appContext)
-    private val hiddenSiteSourceStore = HiddenSiteSourceStore(appContext)
-    val mode2SiteController = Mode2SiteDiscoveryController(appContext, blacklistStore, hiddenSiteSourceStore)
+    val mode2SiteController = Mode2SiteDiscoveryController(appContext, blacklistStore)
     var blockedDomains by mutableStateOf(blacklistStore.blockedDomains)
         private set
     private var siteSearchModeState by mutableStateOf(false)
     val siteSearchMode: Boolean get() = siteSearchModeState
     // Session-only ordinary Discover address input draft (never populated from Browser tabs or private mode).
     var rememberedAddressDraft by mutableStateOf("")
+        private set
+    internal var lastAutoRestoredMode2Url: String? = null
         private set
     @Volatile private var downloadedPageUrls: Set<String> = emptySet()
     private var blacklistSubscription: AutoCloseable? = null
@@ -859,11 +860,21 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         siteSearchModeState = enabled
         if (!enabled) mode2SiteController.pause()
     }
+    internal fun markMode2AutoRestored(url: String?) {
+        if (!closed.get()) lastAutoRestoredMode2Url = url
+    }
     fun updateRememberedAddressDraft(value: String) {
-        if (!closed.get()) rememberedAddressDraft = value.take(8193)
+        if (closed.get()) return
+        rememberedAddressDraft = value.take(8193)
+        if (rememberedAddressDraft.isBlank()) {
+            lastAutoRestoredMode2Url = mode2SiteController.state.restoredEntryUrl
+            mode2SiteController.clearRestoredEntryUrl()
+        }
     }
     fun clearRememberedAddressDraft() {
         rememberedAddressDraft = ""
+        lastAutoRestoredMode2Url = mode2SiteController.state.restoredEntryUrl
+        mode2SiteController.clearRestoredEntryUrl()
     }
     fun updateDownloadedPageUrls(urls: Set<String>) {
         val normalized = urls.mapNotNullTo(LinkedHashSet()) { DownloadedPageUrlNormalizer.normalize(it) }
@@ -903,6 +914,14 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         blockedDomains = blacklistStore.blockedDomains
         return true
     }
+    val mode2ScanCheckpointCount: Int
+        get() = mode2SiteController.state.savedCheckpointCount
+
+    fun clearAllMode2ScanRecords() {
+        if (closed.get()) return
+        mode2SiteController.clearAllScanRecords()
+    }
+
     fun clearBlacklistedDomains() {
         if (closed.get()) return
         blacklistStore.clearAll()

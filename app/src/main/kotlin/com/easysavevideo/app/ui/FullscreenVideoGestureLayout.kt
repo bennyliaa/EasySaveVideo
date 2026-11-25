@@ -22,6 +22,22 @@ internal data class WebVideoGestureFeedback(
     val zoomScale: Float = 1f,
 )
 
+internal object FullscreenControlsOverlayPolicy {
+    const val AUTO_HIDE_DELAY_MS: Long = 3_500L
+    const val BOTTOM_CONTROL_BAR_START_FRACTION: Float = 0.78f
+
+    /**
+     * Mirrors HTML5 fullscreen video player control visibility on single tap:
+     * - Hidden -> show controls (caller starts auto-hide timer).
+     * - Visible + tap in bottom player control bar -> keep visible (caller resets auto-hide timer).
+     * - Visible + tap in main video region -> hide controls immediately.
+     */
+    fun nextVisibilityOnTap(currentlyVisible: Boolean, yFraction: Float): Boolean {
+        if (!currentlyVisible) return true
+        return yFraction.coerceIn(0f, 1f) >= BOTTOM_CONTROL_BAR_START_FRACTION
+    }
+}
+
 /**
  * Fullscreen gesture container wrapping GeckoView (which runs on BACKEND_TEXTURE_VIEW so View
  * scale/translation transforms work cleanly without surface punch-through artifacts).
@@ -50,9 +66,15 @@ internal class FullscreenVideoGestureLayout(context: Context) : FrameLayout(cont
     private var prevPinchDist = 0f
     private var prevCentroidX = 0f
     private var prevCentroidY = 0f
+    private var tapCandidate = false
+    private var tapDownX = 0f
+    private var tapDownY = 0f
+    private var tapDownTime = 0L
+    private val tapTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong()
 
     var onFeedback: ((WebVideoGestureFeedback?) -> Unit)? = null
     var onZoomChanged: ((Float) -> Unit)? = null
+    var onFullscreenTap: ((Float) -> Unit)? = null
 
     fun setTargetView(child: View) {
         if (targetView === child && child.parent === this) return
@@ -73,6 +95,7 @@ internal class FullscreenVideoGestureLayout(context: Context) : FrameLayout(cont
         fullscreenActive = active
         if (!active) {
             gestureMode = GestureMode.IDLE
+            tapCandidate = false
             resetZoom()
             restoreWindowBrightness()
             onFeedback?.invoke(null)
@@ -92,9 +115,54 @@ internal class FullscreenVideoGestureLayout(context: Context) : FrameLayout(cont
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         gestureMode = GestureMode.IDLE
+        tapCandidate = false
         restoreWindowBrightness()
         zoomState = VideoZoomTransformState()
         targetView?.let { applyTransform(it, zoomState) }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (!fullscreenActive || targetView == null) {
+            tapCandidate = false
+            return super.dispatchTouchEvent(ev)
+        }
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (ev.pointerCount == 1) {
+                    tapCandidate = true
+                    tapDownX = ev.x
+                    tapDownY = ev.y
+                    tapDownTime = ev.eventTime
+                } else {
+                    tapCandidate = false
+                }
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
+                tapCandidate = false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (tapCandidate && (
+                    gestureMode != GestureMode.IDLE ||
+                        hypot((ev.x - tapDownX).toDouble(), (ev.y - tapDownY).toDouble()) > touchSlop
+                    )
+                ) {
+                    tapCandidate = false
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                val fireTap = tapCandidate &&
+                    gestureMode == GestureMode.IDLE &&
+                    (ev.eventTime - tapDownTime) <= tapTimeoutMs
+                val yFrac = (ev.y / height.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                tapCandidate = false
+                val handled = super.dispatchTouchEvent(ev)
+                if (fireTap) {
+                    onFullscreenTap?.invoke(yFrac)
+                }
+                return handled
+            }
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {

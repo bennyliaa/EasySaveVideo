@@ -249,6 +249,7 @@ class SiteFriendLinkAndCrawlerTest {
             // 2. Standalone Cloudflare challenge stops immediately without bypass
             val challengeSummary = crawler.crawlSite("https://challenge.example/", true, { emptySet() })
             assertEquals(SiteCrawlOutcome.CHALLENGE_BLOCKED, challengeSummary.outcome)
+            assertEquals("challenge.example", challengeSummary.challengeBlockedHost)
 
             // 3. Budget caps: maxPages <= 24, main <= 16, friend sites <= 4, per friend <= 3, >512KiB still parses head JSON-LD
             fetchedPaths.clear()
@@ -367,6 +368,117 @@ class SiteFriendLinkAndCrawlerTest {
             )
             assertTrue(summary.items.all { it.keywordMatched && it.relevanceScore > 0 })
             assertTrue(summary.items.none { "sidebar-ad" in it.pageUrl || "unrelated" in it.pageUrl || "football" in it.pageUrl })
+        } finally {
+            crawler.close()
+        }
+    }
+
+    @Test fun enhancedKeywordMatchingCoversSearchActionPostFallbackTagsImgAltAndEmbeddedTitles() {
+        val requests = CopyOnWriteArrayList<String>()
+        val crawler = BoundedSiteVideoCrawler.withScriptedCalls(newCall = { req ->
+            requests += req.url.toString()
+            val host = req.url.host
+            val path = req.url.encodedPath
+            scriptedCall(req) {
+                when {
+                    path == "/robots.txt" -> textResponse(req, 404, "text/plain", "")
+                    host == "schema-hub.example" && path == "/" -> textResponse(
+                        req,
+                        200,
+                        "text/html",
+                        """
+                        <html><head>
+                          <script type="application/ld+json">
+                            {"@context":"https://schema.org","potentialAction":{"@type":"SearchAction","target":"https://schema-hub.example/find?q={search_term_string}"}}
+                          </script>
+                          <script id="__NEXT_DATA__" type="application/json">
+                            {"items":[{"url":"/videos/id-777","title":"Spider-Man Documentary HD"}]}
+                          </script>
+                        </head><body>
+                          <a href="/videos/v100"><img src="/img/poster.jpg" alt="Spider-Man Making Of"></a>
+                        </body></html>
+                        """.trimIndent(),
+                    )
+                    host == "schema-hub.example" && path == "/find" -> textResponse(
+                        req,
+                        200,
+                        "text/html",
+                        """
+                        <html><body>
+                          <a href="/videos/ep-01">第01集</a>
+                        </body></html>
+                        """.trimIndent(),
+                    )
+                    host == "schema-hub.example" && path == "/videos/v100" -> textResponse(
+                        req,
+                        200,
+                        "text/html",
+                        "<html><head><title>Episode Stream</title></head><body><video src='https://cdn.example.org/v100.mp4'></video></body></html>",
+                    )
+                    host == "schema-hub.example" && path == "/videos/ep-01" -> textResponse(
+                        req,
+                        200,
+                        "text/html",
+                        """
+                        <html><head>
+                          <title>第01集 - 高清线路</title>
+                          <meta name="keywords" content="Spider-Man, Behind The Scenes">
+                        </head><body><script>var player_aaaa = {"url":"https://cdn.example.org/ep01.m3u8"};</script></body></html>
+                        """.trimIndent(),
+                    )
+                    host == "schema-hub.example" && path == "/videos/id-777" -> textResponse(
+                        req,
+                        200,
+                        "text/html",
+                        "<html><head><title>Opaque Video</title></head><body><video src='https://cdn.example.org/777.mp4'></video></body></html>",
+                    )
+                    host == "post-vod.example" && path == "/" -> textResponse(
+                        req,
+                        200,
+                        "text/html",
+                        """
+                        <html><body>
+                          <form action="/vodsearch.html" method="post">
+                            <input type="text" name="wd" placeholder="输入片名">
+                          </form>
+                        </body></html>
+                        """.trimIndent(),
+                    )
+                    host == "post-vod.example" && path == "/vodsearch.html" && req.url.queryParameter("wd") == "spiderman" -> textResponse(
+                        req,
+                        200,
+                        "text/html",
+                        "<html><body><a href='/vodplay/555-1-1.html'>蜘蛛侠 / Spider-Man</a></body></html>",
+                    )
+                    host == "post-vod.example" && path == "/vodplay/555-1-1.html" -> textResponse(
+                        req,
+                        200,
+                        "text/html",
+                        """
+                        <html><head><title>高清播放器</title><meta name="keywords" content="Spider-Man"></head>
+                        <body><video src='https://cdn.example.org/555.mp4'></video></body></html>
+                        """.trimIndent(),
+                    )
+                    else -> textResponse(req, 404, "text/html", "")
+                }
+            }
+        })
+
+        try {
+            val summary = crawler.searchSitesWithKeyword(
+                siteRootUrls = listOf("https://schema-hub.example/", "https://post-vod.example/"),
+                keyword = "spiderman",
+                crawlFriendLinks = false,
+                blockedDomains = { emptySet() },
+            )
+            assertEquals(SiteCrawlOutcome.COMPLETED, summary.outcome)
+            assertTrue(requests.any { "https://schema-hub.example/find?q=spiderman" in it })
+            assertTrue(requests.any { "https://post-vod.example/vodsearch.html?wd=spiderman" in it })
+            val urls = summary.items.map { it.pageUrl }.toSet()
+            assertTrue("Expected /videos/v100 matched via img alt & compact spiderman", "https://schema-hub.example/videos/v100" in urls)
+            assertTrue("Expected /videos/ep-01 matched via meta keywords & inline m3u8 player", "https://schema-hub.example/videos/ep-01" in urls)
+            assertTrue("Expected /videos/id-777 matched via embedded script JSON title", "https://schema-hub.example/videos/id-777" in urls)
+            assertTrue("Expected /vodplay/555-1-1.html matched via POST->GET fallback", "https://post-vod.example/vodplay/555-1-1.html" in urls)
         } finally {
             crawler.close()
         }
