@@ -8,8 +8,17 @@ data class DiscoverySettings(
     val pageSize: Int = 20,
     val repeatPolicy: RepeatPolicy = RepeatPolicy.PREFER_NEW,
     val mode: DiscoveryMode = DiscoveryMode.BALANCED,
+    val mode2MaxPages: Int = 24,
+    val mode2MaxMainSitePages: Int = 16,
+    val mode2RoundTimeoutSeconds: Int = 25,
 ) {
-    init { require(columns in 1..6); require(pageSize in 1..100) }
+    init {
+        require(columns in 1..6)
+        require(pageSize in 1..100)
+        require(mode2MaxPages in 8..100)
+        require(mode2MaxMainSitePages in 4..80)
+        require(mode2RoundTimeoutSeconds in 10..120)
+    }
 }
 data class BrowserSettings(
     val restoreTabs: Boolean = true,

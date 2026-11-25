@@ -23,6 +23,7 @@
     <string name="lib5_empty_folder">此文件夹暂无已入库视频。</string>
     <string name="lib5_no_folders">这里还没有文件夹。新建一个来整理视频。</string>
     <string name="lib5_page">第 %1$d 页 · 每页最多 %2$d 个视频</string>
+    <string name="lib5_page_size_option">每页 %1$d 条</string>
     <string name="lib5_pending_delete">%1$d 个已确认删除的项目仍待清理；尚未完成。</string>
     <string name="lib5_media_meta">MP4 · %1$s · %2$s</string>
     <string name="lib5_incomplete_download">下载失败(部分)</string>

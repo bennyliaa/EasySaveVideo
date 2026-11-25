@@ -24,6 +24,7 @@ import com.easysavevideo.app.browser.privacy.BrowserSavePartition
 import com.easysavevideo.app.discovery.DiscoverySaveOriginHandle
 import com.easysavevideo.app.discovery.DiscoveryOriginMediaOutcome
 import com.easysavevideo.app.discovery.DiscoveryOriginSaveOutcome
+import com.easysavevideo.discovery.DownloadedPageUrlNormalizer
 import com.easysavevideo.save.network.RequestContextLeaseStore
 import com.easysavevideo.save.network.SystemHttpsDirectTransfer
 import com.easysavevideo.save.network.NetworkStagingAccess
@@ -319,6 +320,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
     var activeTaskCount by mutableStateOf(0); private set
     var mediaDispositions by mutableStateOf<Map<String, MediaLifecycle>>(emptyMap()); private set
     var taskDisplayNames by mutableStateOf<Map<String, String>>(emptyMap()); private set
+    var downloadedPageUrls by mutableStateOf<Set<String>>(emptySet()); private set
     internal var notice by mutableStateOf<SaveRuntimeNotice?>(null); private set
     var draining by activityStateOf(false); private set
     var networkDraining by activityStateOf(false); private set
@@ -809,6 +811,9 @@ class AndroidSaveRuntime private constructor(context: Context) {
         val taskTitle = if (capturedSource.privateSource == null) {
             SaveTitleSanitizer.sanitizeDisplayTitle(candidate.title) ?: SaveTitleSanitizer.sanitizeDisplayTitle(captured.pageTitle)
         } else null
+        val sourcePageUrl = if (capturedSource.privateSource == null) {
+            DownloadedPageUrlNormalizer.normalize(captured.pageUrl)
+        } else null
         val evaluationArm = try { armSelectionEvaluation(captured, admission, TaskMethod.DIRECT) } catch (_: Exception) { null }
         command(mediaWork = true, onRejected = {
             evaluationArm?.let(::abandonSaveEvaluation)
@@ -828,6 +833,9 @@ class AndroidSaveRuntime private constructor(context: Context) {
                             acceptedTaskId = result.record.task.taskId
                             taskTitle?.let { title ->
                                 try { storage.saveTaskTitle(result.record.task.taskId, title) } catch (_: Exception) { }
+                            }
+                            sourcePageUrl?.let { url ->
+                                try { storage.saveTaskSourcePage(result.record.task.taskId, url) } catch (_: Exception) { }
                             }
                             discoverySaveLinks.accepted(result.record.task.taskId, saveOrigin, false)
                             bindAuthenticationOrigin(result.record.task.taskId, authenticationOrigin, false, candidate.url.value)
@@ -997,6 +1005,9 @@ class AndroidSaveRuntime private constructor(context: Context) {
         val taskTitle = if (resource.privateSource == null) {
             streamCandidateTitle ?: SaveTitleSanitizer.sanitizeDisplayTitle(captured.pageTitle)
         } else null
+        val sourcePageUrl = if (resource.privateSource == null) {
+            DownloadedPageUrlNormalizer.normalize(captured.pageUrl)
+        } else null
         streamCandidateTitle = null
         val authenticationOrigin = streamAuthenticationOrigin
         streamAuthenticationOrigin = null
@@ -1043,6 +1054,9 @@ class AndroidSaveRuntime private constructor(context: Context) {
                         acceptedTaskId = result.record.task.taskId
                         taskTitle?.let { title ->
                             try { storage.saveTaskTitle(result.record.task.taskId, title) } catch (_: Exception) { }
+                        }
+                        sourcePageUrl?.let { url ->
+                            try { storage.saveTaskSourcePage(result.record.task.taskId, url) } catch (_: Exception) { }
                         }
                         discoverySaveLinks.accepted(result.record.task.taskId, saveOrigin, result.existing)
                         bindAuthenticationOrigin(result.record.task.taskId, authenticationOrigin, result.existing, resource.url.value)
@@ -1825,7 +1839,8 @@ class AndroidSaveRuntime private constructor(context: Context) {
         authenticationOrigins.retainNonterminal(next.filterNot { it.task.state.isTerminal }.map { it.task.taskId }.toSet())
         val dispositions = readMediaDispositions(next)
         val displayNames = try { storage.readTaskDisplayNames(next) } catch (_: Exception) { emptyMap() }
-        main.post { records = next; recoveryCancelTaskIds = resumeHandoff.pendingCancellations(); activeTaskCount = count; mediaDispositions = dispositions; taskDisplayNames = displayNames; draining = resourcesDraining(); networkDraining = AndroidLocalMp4Verifier.requiresRestart || Media3LocalHlsEngine.requiresRestart || (::transport.isInitialized && transport.requiresProcessRecovery()) || (::stream.isInitialized && stream.isDraining) }
+        val downloadedUrls = try { storage.loadDownloadedPageUrls() } catch (_: Exception) { emptySet() }
+        main.post { records = next; recoveryCancelTaskIds = resumeHandoff.pendingCancellations(); activeTaskCount = count; mediaDispositions = dispositions; taskDisplayNames = displayNames; downloadedPageUrls = downloadedUrls; draining = resourcesDraining(); networkDraining = AndroidLocalMp4Verifier.requiresRestart || Media3LocalHlsEngine.requiresRestart || (::transport.isInitialized && transport.requiresProcessRecovery()) || (::stream.isInitialized && stream.isDraining) }
     }
     private fun resourcesDraining() = (::storage.isInitialized && storage.normalizationReleaseUnconfirmed()) || previewUnconfirmed || VerifiedMediaPreviewResources.requiresRestart || VerifiedMediaPreviewResources.isOccupied ||
         OrdinaryMediaNativeResources.requiresRestart || (OrdinaryMediaNativeResources.isOccupied && directBatchOwner == null) ||

@@ -1,5 +1,6 @@
 package com.easysavevideo.verification.local
 
+import com.easysavevideo.discovery.DownloadedPageUrlNormalizer
 import com.easysavevideo.discovery.QueryRelevanceMatcher
 import com.easysavevideo.discovery.QueryTerms
 import com.easysavevideo.discovery.SiteBlacklistPolicy
@@ -70,14 +71,51 @@ data class SiteCrawlProgress(
     val activeHost: String?,
 )
 
+data class SiteCrawlBudget(
+    val maxPages: Int = BoundedSiteVideoCrawler.MAX_PAGES,
+    val maxMainSitePages: Int = BoundedSiteVideoCrawler.MAX_MAIN_SITE_PAGES,
+    val roundTimeoutMs: Long = BoundedSiteVideoCrawler.ROUND_TIMEOUT_MS,
+) {
+    val effectiveMaxPages: Int get() = maxPages.coerceIn(8, 100)
+    val effectiveMaxMainSitePages: Int get() = minOf(maxMainSitePages.coerceIn(4, 80), effectiveMaxPages)
+    val effectiveRoundTimeoutMs: Long get() = roundTimeoutMs.coerceIn(10_000L, 120_000L)
+}
+
+internal enum class CrawlTaskKind { ENTRY, SEARCH_RESULTS, SITE_PAGE, FRIEND_ENTRY, FRIEND_PAGE }
+
+internal data class BoundedCrawlTask(
+    val url: String,
+    val kind: CrawlTaskKind,
+    val originKey: String,
+    val priority: Int,
+    val sequence: Long,
+    val fromFriendLink: Boolean,
+    val originHost: String,
+    val anchorHint: String? = null,
+    val thumbnailHint: String? = null,
+)
+
+class SiteCrawlContinuation internal constructor(
+    internal val remainingTasks: List<BoundedCrawlTask>,
+    internal val scheduledUrls: Set<String>,
+    internal val primaryOriginKeys: Set<String>,
+    internal val crawlFriendLinks: Boolean,
+    internal val keyword: String,
+    internal val preParsedTerms: QueryTerms?,
+    internal val refusedOrigins: Set<String>,
+    internal val totalPagesScannedSoFar: Int,
+)
+
 data class SiteCrawlSummary(
     val outcome: SiteCrawlOutcome,
     val pagesScanned: Int,
     val pageBudget: Int,
     val items: List<CrawledSiteVideo>,
     val errorHost: String? = null,
+    val hasMorePages: Boolean = false,
+    val continuation: SiteCrawlContinuation? = null,
 ) {
-    override fun toString(): String = "SiteCrawlSummary(outcome=$outcome,pages=$pagesScanned/$pageBudget,items=${items.size})"
+    override fun toString(): String = "SiteCrawlSummary(outcome=$outcome,pages=$pagesScanned/$pageBudget,items=${items.size},more=$hasMorePages)"
 }
 
 data class SiteSearchForm(
@@ -112,20 +150,6 @@ class BoundedSiteVideoCrawler private constructor(
     private val workerPool = Executors.newFixedThreadPool(CONCURRENCY) { runnable ->
         Thread(runnable, "esv-mode2-crawler").apply { isDaemon = true }
     }
-
-    private enum class TaskKind { ENTRY, SEARCH_RESULTS, SITE_PAGE, FRIEND_ENTRY, FRIEND_PAGE }
-
-    private data class CrawlTask(
-        val url: String,
-        val kind: TaskKind,
-        val originKey: String,
-        val priority: Int,
-        val sequence: Long,
-        val fromFriendLink: Boolean,
-        val originHost: String,
-        val anchorHint: String? = null,
-        val thumbnailHint: String? = null,
-    )
 
     private class OriginTrackState {
         val lock = Any()
@@ -165,20 +189,23 @@ class BoundedSiteVideoCrawler private constructor(
         crawlFriendLinks: Boolean,
         blockedDomains: () -> Set<String>,
         keyword: String = "",
+        budget: SiteCrawlBudget = SiteCrawlBudget(),
+        excludedPageUrls: () -> Set<String> = { emptySet() },
         cancelled: () -> Boolean = { false },
         onProgress: (SiteCrawlProgress) -> Unit = {},
         onItemFound: (CrawledSiteVideo) -> Unit = {},
     ): SiteCrawlSummary {
+        val effectiveBudget = budget.effectiveMaxPages
         if (closed.get() || cancelled()) {
-            return SiteCrawlSummary(SiteCrawlOutcome.STOPPED, 0, MAX_PAGES, emptyList())
+            return SiteCrawlSummary(SiteCrawlOutcome.STOPPED, 0, effectiveBudget, emptyList())
         }
         val normalizedEntry = normalizeTargetHttpUrl(entryUrl) ?: return SiteCrawlSummary(
-            SiteCrawlOutcome.FAILED, 0, MAX_PAGES, emptyList(), SiteBlacklistPolicy.normalizeHost(entryUrl),
+            SiteCrawlOutcome.FAILED, 0, effectiveBudget, emptyList(), SiteBlacklistPolicy.normalizeHost(entryUrl),
         )
         val initialBlocked = blockedDomains()
         if (SiteBlacklistPolicy.isBlocked(normalizedEntry.toString(), initialBlocked)) {
             return SiteCrawlSummary(
-                SiteCrawlOutcome.BLACKLISTED, 0, MAX_PAGES, emptyList(),
+                SiteCrawlOutcome.BLACKLISTED, 0, effectiveBudget, emptyList(),
                 SiteBlacklistPolicy.normalizeHost(normalizedEntry.toString()),
             )
         }
@@ -187,9 +214,9 @@ class BoundedSiteVideoCrawler private constructor(
         val rootUrl = normalizedEntry.newBuilder().encodedPath("/").query(null).fragment(null).build().toString()
         val seeds = buildList {
             add(
-                CrawlTask(
+                BoundedCrawlTask(
                     url = normalizedEntry.toString(),
-                    kind = TaskKind.ENTRY,
+                    kind = CrawlTaskKind.ENTRY,
                     originKey = mainOrigin,
                     priority = 10_000,
                     sequence = 0L,
@@ -199,9 +226,9 @@ class BoundedSiteVideoCrawler private constructor(
             )
             if (normalizedEntry.toString() != rootUrl) {
                 add(
-                    CrawlTask(
+                    BoundedCrawlTask(
                         url = rootUrl,
-                        kind = TaskKind.ENTRY,
+                        kind = CrawlTaskKind.ENTRY,
                         originKey = mainOrigin,
                         priority = 9_500,
                         sequence = 1L,
@@ -216,6 +243,51 @@ class BoundedSiteVideoCrawler private constructor(
             primaryOriginKeys = setOf(mainOrigin),
             crawlFriendLinks = crawlFriendLinks,
             keyword = keyword,
+            budget = budget,
+            excludedPageUrls = excludedPageUrls,
+            blockedDomains = blockedDomains,
+            cancelled = cancelled,
+            onProgress = onProgress,
+            onItemFound = onItemFound,
+        )
+    }
+
+    fun continueCrawl(
+        continuation: SiteCrawlContinuation,
+        blockedDomains: () -> Set<String>,
+        budget: SiteCrawlBudget = SiteCrawlBudget(),
+        excludedPageUrls: () -> Set<String> = { emptySet() },
+        cancelled: () -> Boolean = { false },
+        onProgress: (SiteCrawlProgress) -> Unit = {},
+        onItemFound: (CrawledSiteVideo) -> Unit = {},
+    ): SiteCrawlSummary {
+        val baseScanned = continuation.totalPagesScannedSoFar
+        val roundBudget = budget.effectiveMaxPages
+        if (closed.get() || cancelled()) {
+            return SiteCrawlSummary(
+                outcome = SiteCrawlOutcome.STOPPED,
+                pagesScanned = baseScanned,
+                pageBudget = baseScanned + roundBudget,
+                items = emptyList(),
+            )
+        }
+        if (continuation.remainingTasks.isEmpty()) {
+            return SiteCrawlSummary(
+                outcome = SiteCrawlOutcome.NO_MATCHES,
+                pagesScanned = baseScanned,
+                pageBudget = baseScanned,
+                items = emptyList(),
+            )
+        }
+        return runBoundedCrawl(
+            seeds = emptyList(),
+            primaryOriginKeys = continuation.primaryOriginKeys,
+            crawlFriendLinks = continuation.crawlFriendLinks,
+            keyword = continuation.keyword,
+            preParsedTerms = continuation.preParsedTerms,
+            budget = budget,
+            excludedPageUrls = excludedPageUrls,
+            initialContinuation = continuation,
             blockedDomains = blockedDomains,
             cancelled = cancelled,
             onProgress = onProgress,
@@ -228,17 +300,20 @@ class BoundedSiteVideoCrawler private constructor(
         keyword: String,
         crawlFriendLinks: Boolean,
         blockedDomains: () -> Set<String>,
+        budget: SiteCrawlBudget = SiteCrawlBudget(),
+        excludedPageUrls: () -> Set<String> = { emptySet() },
         cancelled: () -> Boolean = { false },
         onProgress: (SiteCrawlProgress) -> Unit = {},
         onItemFound: (CrawledSiteVideo) -> Unit = {},
     ): SiteCrawlSummary {
+        val effectiveBudget = budget.effectiveMaxPages
         if (closed.get() || cancelled()) {
-            return SiteCrawlSummary(SiteCrawlOutcome.STOPPED, 0, MAX_PAGES, emptyList())
+            return SiteCrawlSummary(SiteCrawlOutcome.STOPPED, 0, effectiveBudget, emptyList())
         }
         val terms = QueryRelevanceMatcher.parseQueryTerms(keyword)
-            ?: return SiteCrawlSummary(SiteCrawlOutcome.NO_MATCHES, 0, MAX_PAGES, emptyList())
+            ?: return SiteCrawlSummary(SiteCrawlOutcome.NO_MATCHES, 0, effectiveBudget, emptyList())
         val blocked = blockedDomains()
-        val seeds = mutableListOf<CrawlTask>()
+        val seeds = mutableListOf<BoundedCrawlTask>()
         val primaryOrigins = linkedSetOf<String>()
         var seq = 0L
         for (rawRoot in siteRootUrls.distinct()) {
@@ -247,9 +322,9 @@ class BoundedSiteVideoCrawler private constructor(
             val origin = originKey(httpUrl)
             if (!primaryOrigins.add(origin)) continue
             val host = SiteBlacklistPolicy.normalizeHost(httpUrl.toString()) ?: httpUrl.host.lowercase(Locale.ROOT)
-            seeds += CrawlTask(
+            seeds += BoundedCrawlTask(
                 url = httpUrl.toString(),
-                kind = TaskKind.ENTRY,
+                kind = CrawlTaskKind.ENTRY,
                 originKey = origin,
                 priority = 10_000 - seeds.size * 50,
                 sequence = seq++,
@@ -259,7 +334,7 @@ class BoundedSiteVideoCrawler private constructor(
             if (primaryOrigins.size >= MAX_KEYWORD_SITES) break
         }
         if (seeds.isEmpty()) {
-            return SiteCrawlSummary(SiteCrawlOutcome.NO_MATCHES, 0, MAX_PAGES, emptyList())
+            return SiteCrawlSummary(SiteCrawlOutcome.NO_MATCHES, 0, effectiveBudget, emptyList())
         }
         return runBoundedCrawl(
             seeds = seeds,
@@ -267,6 +342,8 @@ class BoundedSiteVideoCrawler private constructor(
             crawlFriendLinks = crawlFriendLinks,
             keyword = terms.normQuery,
             preParsedTerms = terms,
+            budget = budget,
+            excludedPageUrls = excludedPageUrls,
             blockedDomains = blockedDomains,
             cancelled = cancelled,
             onProgress = onProgress,
@@ -366,19 +443,26 @@ class BoundedSiteVideoCrawler private constructor(
     }
 
     private fun runBoundedCrawl(
-        seeds: List<CrawlTask>,
+        seeds: List<BoundedCrawlTask>,
         primaryOriginKeys: Set<String>,
         crawlFriendLinks: Boolean,
         keyword: String,
         preParsedTerms: QueryTerms? = if (keyword.isNotBlank()) QueryRelevanceMatcher.parseQueryTerms(keyword) else null,
+        budget: SiteCrawlBudget = SiteCrawlBudget(),
+        excludedPageUrls: () -> Set<String> = { emptySet() },
+        initialContinuation: SiteCrawlContinuation? = null,
         blockedDomains: () -> Set<String>,
         cancelled: () -> Boolean,
         onProgress: (SiteCrawlProgress) -> Unit,
         onItemFound: (CrawledSiteVideo) -> Unit,
     ): SiteCrawlSummary {
-        val deadlineMs = monotonicMillis() + ROUND_TIMEOUT_MS
+        val roundMaxPages = budget.effectiveMaxPages
+        val roundMaxMainSitePages = budget.effectiveMaxMainSitePages
+        val deadlineMs = monotonicMillis() + budget.effectiveRoundTimeoutMs
+        val baseScanned = initialContinuation?.totalPagesScannedSoFar ?: 0
+        val totalBudget = baseScanned + roundMaxPages
         val lock = Object()
-        val queue = PriorityQueue<CrawlTask>(compareByDescending<CrawlTask> { it.priority }.thenBy { it.sequence })
+        val queue = PriorityQueue<BoundedCrawlTask>(compareByDescending<BoundedCrawlTask> { it.priority }.thenBy { it.sequence })
         val scheduledUrls = hashSetOf<String>()
         var nextSequence = seeds.size.toLong()
         var inFlight = 0
@@ -396,12 +480,20 @@ class BoundedSiteVideoCrawler private constructor(
         fun shouldStop(): Boolean = closed.get() || cancelled() || monotonicMillis() >= deadlineMs
 
         synchronized(lock) {
+            if (initialContinuation != null) {
+                scheduledUrls.addAll(initialContinuation.scheduledUrls)
+                refusedOrigins.addAll(initialContinuation.refusedOrigins)
+                initialContinuation.remainingTasks.forEach { task ->
+                    queue.add(task)
+                    nextSequence = maxOf(nextSequence, task.sequence + 1L)
+                }
+            }
             seeds.forEach { seed ->
                 if (scheduledUrls.add(seed.url)) queue.add(seed)
             }
         }
 
-        fun tryEnqueue(task: CrawlTask) {
+        fun tryEnqueue(task: BoundedCrawlTask) {
             synchronized(lock) {
                 if (shouldStop()) return
                 if (SiteBlacklistPolicy.isBlocked(task.url, blockedDomains())) return
@@ -412,10 +504,10 @@ class BoundedSiteVideoCrawler private constructor(
             }
         }
 
-        fun tryReserveTask(): CrawlTask? = synchronized(lock) {
+        fun tryReserveTask(): BoundedCrawlTask? = synchronized(lock) {
             while (!shouldStop()) {
-                if (totalReserved >= MAX_PAGES) return@synchronized null
-                var picked: CrawlTask? = null
+                if (totalReserved >= roundMaxPages) return@synchronized null
+                var picked: BoundedCrawlTask? = null
                 while (queue.isNotEmpty()) {
                     val candidate = queue.poll()
                     val blocked = blockedDomains()
@@ -424,7 +516,7 @@ class BoundedSiteVideoCrawler private constructor(
                     }
                     if (!candidate.fromFriendLink) {
                         val mainCount = perMainOriginReserved[candidate.originKey] ?: 0
-                        if (mainCount >= MAX_MAIN_SITE_PAGES) continue
+                        if (mainCount >= roundMaxMainSitePages) continue
                         perMainOriginReserved[candidate.originKey] = mainCount + 1
                         totalReserved++
                         picked = candidate
@@ -472,7 +564,7 @@ class BoundedSiteVideoCrawler private constructor(
                         cancelled = cancelled,
                     )
                     val scanned = pagesScanned.incrementAndGet()
-                    safeInvoke { onProgress(SiteCrawlProgress(scanned, MAX_PAGES, taskHost)) }
+                    safeInvoke { onProgress(SiteCrawlProgress(baseScanned + scanned, totalBudget, taskHost)) }
 
                     when (outcome) {
                         is FetchOutcome.Stopped -> {
@@ -513,7 +605,10 @@ class BoundedSiteVideoCrawler private constructor(
                                 thumbnailHint = task.thumbnailHint,
                                 terms = preParsedTerms,
                             )
-                            if (videoItem != null && !SiteBlacklistPolicy.isBlocked(videoItem.pageUrl, blockedDomains())) {
+                            if (videoItem != null &&
+                                !SiteBlacklistPolicy.isBlocked(videoItem.pageUrl, blockedDomains()) &&
+                                !DownloadedPageUrlNormalizer.matches(videoItem.pageUrl, excludedPageUrls())
+                            ) {
                                 val isNew = synchronized(lock) {
                                     val prev = itemsById[videoItem.id]
                                     if (prev == null || (!prev.verified && videoItem.verified) || videoItem.relevanceScore > prev.relevanceScore) {
@@ -534,15 +629,15 @@ class BoundedSiteVideoCrawler private constructor(
                             var localSeq = currentSeqStart
 
                             // If keyword search & entry page, discover GET <form> search endpoints.
-                            if (preParsedTerms != null && task.kind == TaskKind.ENTRY && !task.fromFriendLink) {
+                            if (preParsedTerms != null && task.kind == CrawlTaskKind.ENTRY && !task.fromFriendLink) {
                                 val forms = extractSearchForms(doc, finalUrl, blockedDomains())
                                 for (form in forms.take(2)) {
                                     val searchUrl = buildSearchUrl(form, keyword) ?: continue
                                     val searchHttp = normalizeTargetHttpUrl(searchUrl) ?: continue
                                     tryEnqueue(
-                                        CrawlTask(
+                                        BoundedCrawlTask(
                                             url = searchHttp.toString(),
-                                            kind = TaskKind.SEARCH_RESULTS,
+                                            kind = CrawlTaskKind.SEARCH_RESULTS,
                                             originKey = originKey(searchHttp),
                                             priority = 9_200,
                                             sequence = localSeq++,
@@ -554,26 +649,26 @@ class BoundedSiteVideoCrawler private constructor(
                             }
 
                             // Extract same-origin video / navigation links.
-                            if (task.kind != TaskKind.FRIEND_PAGE || videoItem == null) {
+                            if (task.kind != CrawlTaskKind.FRIEND_PAGE || videoItem == null) {
                                 val sameSiteLinks = extractSameSiteLinks(
                                     document = doc,
                                     basePageUrl = finalUrl,
                                     expectedOriginKey = task.originKey,
                                     terms = preParsedTerms,
-                                    fromSearchForm = task.kind == TaskKind.SEARCH_RESULTS,
+                                    fromSearchForm = task.kind == CrawlTaskKind.SEARCH_RESULTS,
                                     blockedDomains = blockedDomains(),
                                     limit = if (task.fromFriendLink) 4 else 24,
                                 )
                                 for (link in sameSiteLinks) {
                                     val basePriority = when {
-                                        task.kind == TaskKind.SEARCH_RESULTS -> 8_000
+                                        task.kind == CrawlTaskKind.SEARCH_RESULTS -> 8_000
                                         task.fromFriendLink -> 1_500
                                         else -> 4_000
                                     }
                                     tryEnqueue(
-                                        CrawlTask(
+                                        BoundedCrawlTask(
                                             url = link.url,
-                                            kind = if (task.fromFriendLink) TaskKind.FRIEND_PAGE else TaskKind.SITE_PAGE,
+                                            kind = if (task.fromFriendLink) CrawlTaskKind.FRIEND_PAGE else CrawlTaskKind.SITE_PAGE,
                                             originKey = task.originKey,
                                             priority = basePriority + link.score,
                                             sequence = localSeq++,
@@ -587,7 +682,7 @@ class BoundedSiteVideoCrawler private constructor(
                             }
 
                             // Extract friend links (1 hop from main site only, never recursively from friend sites).
-                            if (crawlFriendLinks && !task.fromFriendLink && task.kind == TaskKind.ENTRY) {
+                            if (crawlFriendLinks && !task.fromFriendLink && task.kind == CrawlTaskKind.ENTRY) {
                                 val friendLinks = SiteFriendLinkExtractor.extract(
                                     document = doc,
                                     basePageUrl = finalUrl,
@@ -602,9 +697,9 @@ class BoundedSiteVideoCrawler private constructor(
                                         QueryRelevanceMatcher.scoreTitle(friend.anchorText, preParsedTerms)
                                     } else 0
                                     tryEnqueue(
-                                        CrawlTask(
+                                        BoundedCrawlTask(
                                             url = friendHttp.toString(),
-                                            kind = TaskKind.FRIEND_ENTRY,
+                                            kind = CrawlTaskKind.FRIEND_ENTRY,
                                             originKey = fOrigin,
                                             priority = 2_500 + anchorBoost - idx,
                                             sequence = localSeq++,
@@ -654,21 +749,56 @@ class BoundedSiteVideoCrawler private constructor(
         }
 
         val finalBlocked = blockedDomains()
+        val finalExcluded = excludedPageUrls()
         val finalItems = synchronized(lock) {
             itemsById.values
-                .filterNot { SiteBlacklistPolicy.isBlocked(it.pageUrl, finalBlocked) || SiteBlacklistPolicy.isBlocked(it.host, finalBlocked) }
+                .filterNot {
+                    SiteBlacklistPolicy.isBlocked(it.pageUrl, finalBlocked) ||
+                        SiteBlacklistPolicy.isBlocked(it.host, finalBlocked) ||
+                        DownloadedPageUrlNormalizer.matches(it.pageUrl, finalExcluded)
+                }
                 .sortedWith(
                     compareByDescending<CrawledSiteVideo> { it.relevanceScore }
                         .thenByDescending { it.verified }
                         .thenBy { it.fromFriendLink },
                 )
         }
+        val totalScanned = baseScanned + pagesScanned.get()
+        val nextContinuation = if (!cancelled() && !closed.get()) {
+            synchronized(lock) {
+                val remaining = buildList {
+                    while (queue.isNotEmpty()) {
+                        val candidate = queue.poll()
+                        if (SiteBlacklistPolicy.isBlocked(candidate.url, finalBlocked) ||
+                            candidate.originKey in refusedOrigins ||
+                            (candidate.fromFriendLink && !crawlFriendLinks)
+                        ) {
+                            continue
+                        }
+                        add(candidate)
+                        if (size >= MAX_CONTINUATION_FRONTIER) break
+                    }
+                }
+                if (remaining.isEmpty()) null else SiteCrawlContinuation(
+                    remainingTasks = remaining,
+                    scheduledUrls = scheduledUrls.toSet(),
+                    primaryOriginKeys = primaryOriginKeys,
+                    crawlFriendLinks = crawlFriendLinks,
+                    keyword = keyword,
+                    preParsedTerms = preParsedTerms,
+                    refusedOrigins = refusedOrigins.toSet(),
+                    totalPagesScannedSoFar = totalScanned,
+                )
+            }
+        } else null
+
         val primaryStates = primaryOriginKeys.mapNotNull { originStates[it] }
         val primaryRobotsDenied = primaryStates.isNotEmpty() && primaryStates.all { synchronized(it.lock) { it.robotsDenied } }
         val primaryChallengeBlocked = primaryStates.any { synchronized(it.lock) { it.challengeBlocked } }
         val primaryFailed = primaryStates.isNotEmpty() && primaryStates.all { synchronized(it.lock) { it.requestFailed } }
         val primaryErrorHost = primaryOriginKeys.firstOrNull()?.let { key ->
-            seeds.firstOrNull { it.originKey == key }?.let { SiteBlacklistPolicy.normalizeHost(it.url) }
+            (seeds.firstOrNull { it.originKey == key } ?: initialContinuation?.remainingTasks?.firstOrNull { it.originKey == key })
+                ?.let { SiteBlacklistPolicy.normalizeHost(it.url) }
         }
 
         val outcome = when {
@@ -681,10 +811,12 @@ class BoundedSiteVideoCrawler private constructor(
         }
         return SiteCrawlSummary(
             outcome = outcome,
-            pagesScanned = pagesScanned.get(),
-            pageBudget = MAX_PAGES,
+            pagesScanned = totalScanned,
+            pageBudget = totalBudget,
             items = finalItems,
             errorHost = if (outcome in setOf(SiteCrawlOutcome.ROBOTS_DENIED, SiteCrawlOutcome.CHALLENGE_BLOCKED, SiteCrawlOutcome.FAILED)) primaryErrorHost else null,
+            hasMorePages = nextContinuation != null,
+            continuation = nextContinuation,
         )
     }
 
@@ -1458,6 +1590,7 @@ class BoundedSiteVideoCrawler private constructor(
         const val ROUND_TIMEOUT_MS = 25_000L
         const val CONCURRENCY = 3
 
+        private const val MAX_CONTINUATION_FRONTIER = 256
         private const val MAX_KEYWORD_SITES = 5
         private const val MAX_REDIRECTS = 2
         private const val MAX_HEADER_BYTES = 16_384

@@ -56,6 +56,26 @@ import com.easysavevideo.core.model.TaskMethod
 import com.easysavevideo.save.*
 import java.net.URI
 
+internal const val TASK_LIST_PAGE_SIZE = 10
+
+internal data class TaskPageSlice<T>(
+    val pageIndex: Int,
+    val totalPages: Int,
+    val items: List<T>,
+)
+
+internal fun <T> paginateTaskList(
+    items: List<T>,
+    requestedPage: Int,
+    pageSize: Int = TASK_LIST_PAGE_SIZE,
+): TaskPageSlice<T> {
+    val size = pageSize.coerceAtLeast(1)
+    if (items.isEmpty()) return TaskPageSlice(0, 0, emptyList())
+    val totalPages = ((items.size - 1) / size) + 1
+    val page = requestedPage.coerceIn(0, totalPages - 1)
+    return TaskPageSlice(page, totalPages, items.drop(page * size).take(size))
+}
+
 @Composable
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 fun SaveTaskScreen(
@@ -82,13 +102,13 @@ fun SaveTaskScreen(
     val recoveryAction = remember(runtime) { runtime.recoveryRetryAction { currentRecoveryAdmission(runtime) } }
     DisposableEffect(recoveryAction) { onDispose { recoveryAction.close() } }
     var showLimits by rememberSaveable { mutableStateOf(false) }
-    var historyOpen by rememberSaveable { mutableStateOf(false) }
     var selectedTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     var multiSelectMode by rememberSaveable { mutableStateOf(false) }
     var checkedTaskIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pendingDeleteTaskIds by remember { mutableStateOf<List<String>>(emptyList()) }
     // Until the user picks a tab, open the in-progress tab whenever any task is still active.
     var tabChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var taskPageIndex by rememberSaveable { mutableStateOf(0) }
     val showActive = tabChoice ?: runtime.records.any { taskIsActive(it.task.state) }
     val listState = rememberLazyListState()
     val headerScroll = rememberScrollState()
@@ -163,7 +183,7 @@ fun SaveTaskScreen(
                     enabled = taskId !in runtime.pendingCommands)
             }
             runtime.destinations?.let { destinations ->
-                if (historyOpen || destinations.notice != null) OrdinaryDestinationHistory(destinations)
+                if (destinations.notice != null) OrdinaryDestinationHistory(destinations)
             }
         }
     }
@@ -182,10 +202,6 @@ fun SaveTaskScreen(
                         Icon(com.easysavevideo.app.ui.EsvGlyphs.chevronStart, contentDescription = null, Modifier.size(14.dp))
                         Text(stringResource(R.string.flow_savetaskscreen_1), style = utilityChipStyle, maxLines = 1)
                     }
-                    onLibrary?.let { open -> TextButton(onClick = { actions.run(open) }, modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 24.dp).height(26.dp), contentPadding = actionPadding) {
-                        Icon(com.easysavevideo.app.ui.EsvGlyphs.library, contentDescription = null, Modifier.size(14.dp))
-                        Text(stringResource(R.string.flow_savetaskscreen_2), modifier = Modifier.padding(start = v.spacingExtraSmall), style = utilityChipStyle, maxLines = 1)
-                    } }
                     onRecord?.let { open -> TextButton(onClick = { actions.run(open) }, modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 24.dp).height(26.dp), contentPadding = actionPadding) {
                         Icon(com.easysavevideo.app.ui.EsvGlyphs.record, contentDescription = null, Modifier.size(14.dp))
                         Text(stringResource(R.string.flow_savetaskscreen_3), modifier = Modifier.padding(start = v.spacingExtraSmall), style = utilityChipStyle, maxLines = 1)
@@ -193,10 +209,6 @@ fun SaveTaskScreen(
                     // The free/access note stays one tap away with the other limits.
                     TextButton(onClick = { actions.run { showLimits = !showLimits } }, modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 24.dp).height(26.dp), contentPadding = actionPadding) {
                         Text(stringResource(if (showLimits) R.string.flow_limits_hide else R.string.flow_limits_show), style = utilityChipStyle, maxLines = 1)
-                    }
-                    // The copy history is folded by default so the task list starts near the top; a pending notice keeps it open.
-                    if (runtime.destinations != null) TextButton(onClick = { actions.run { historyOpen = !historyOpen } }, modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 24.dp).height(26.dp), contentPadding = actionPadding) {
-                        Text(stringResource(R.string.ordinary_destination_history_title), style = utilityChipStyle, maxLines = 1)
                     }
                 }
                 if (showLimits) {
@@ -226,6 +238,11 @@ fun SaveTaskScreen(
             val listModifier = if (layout.split) Modifier.width(layout.sideWidthDp.dp).fillMaxHeight() else Modifier.fillMaxSize()
             val activeCount = runtime.records.count { taskIsActive(it.task.state) }
             val shown = runtime.records.filter { taskIsActive(it.task.state) == showActive }
+            val taskPage = paginateTaskList(shown, taskPageIndex)
+            LaunchedEffect(taskPage.pageIndex, showActive) {
+                if (taskPageIndex != taskPage.pageIndex) taskPageIndex = taskPage.pageIndex
+                listState.scrollToItem(0)
+            }
             if (phoneDetail) Column(Modifier.fillMaxSize().verticalScroll(detailScroll), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
               Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
                 TextButton(onClick = { actions.run { selectedTaskId = null } }, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -270,13 +287,13 @@ fun SaveTaskScreen(
                     horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
                     verticalAlignment = Alignment.CenterVertically,
                   ) {
-                    TaskSegmentTab(stringResource(R.string.task_v3_tab_active, activeCount), showActive, onClick = { actions.run { tabChoice = true } }, Modifier.weight(1f))
-                    TaskSegmentTab(stringResource(R.string.task_v3_tab_done, runtime.records.size - activeCount), !showActive, onClick = { actions.run { tabChoice = false } }, Modifier.weight(1f))
+                    TaskSegmentTab(stringResource(R.string.task_v3_tab_active, activeCount), showActive, onClick = { actions.run { tabChoice = true; taskPageIndex = 0 } }, Modifier.weight(1f))
+                    TaskSegmentTab(stringResource(R.string.task_v3_tab_done, runtime.records.size - activeCount), !showActive, onClick = { actions.run { tabChoice = false; taskPageIndex = 0 } }, Modifier.weight(1f))
                   }
                 }
               }
-              if (multiSelectMode && shown.isNotEmpty()) item(key = "esv:task-multi-bar") {
-                val visibleIds = shown.map { it.task.taskId }
+              if (multiSelectMode && taskPage.items.isNotEmpty()) item(key = "esv:task-multi-bar") {
+                val visibleIds = taskPage.items.map { it.task.taskId }
                 val selectedVisible = visibleIds.count { it in checkedTaskIds }
                 val allSelected = selectedVisible == visibleIds.size
                 Row(
@@ -377,7 +394,7 @@ fun SaveTaskScreen(
                   )
                 }
               }
-              items(shown, key = { it.task.taskId }) { record ->
+              items(taskPage.items, key = { it.task.taskId }) { record ->
                 TaskListCard(
                   record = record,
                   selected = record.task.taskId == selectedTaskId,
@@ -396,6 +413,59 @@ fun SaveTaskScreen(
                   checked = record.task.taskId in checkedTaskIds,
                   onLongSelect = { actions.run { pendingDeleteTaskIds = listOf(record.task.taskId) } },
                 )
+              }
+              if (taskPage.totalPages > 0) item(key = "esv:task-paging") {
+                Column(
+                  Modifier.fillMaxWidth().padding(top = v.spacingExtraSmall),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+                ) {
+                  EsvText(
+                    stringResource(R.string.task_v3_page_summary, taskPage.pageIndex + 1, taskPage.totalPages, shown.size),
+                    style = v.captionTextStyle,
+                    color = v.colors.muted,
+                  )
+                  Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    TextButton(
+                      onClick = { actions.run { taskPageIndex = (taskPage.pageIndex - 1).coerceAtLeast(0) } },
+                      enabled = taskPage.pageIndex > 0,
+                      modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                      Text(stringResource(R.string.task_v3_page_prev), style = esvChipStyle(), maxLines = 1)
+                    }
+                    com.easysavevideo.app.ui.discoveryPageWindow(taskPage.pageIndex, taskPage.totalPages, slots = 5).forEach { page ->
+                      if (page == null) {
+                        EsvText("…", style = v.bodyTextStyle, color = v.colors.muted)
+                      } else {
+                        val currentPage = page == taskPage.pageIndex
+                        TextButton(
+                          onClick = { actions.run { taskPageIndex = page } },
+                          enabled = !currentPage,
+                          modifier = Modifier.defaultMinSize(minWidth = 40.dp, minHeight = 40.dp),
+                          contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                          Text(
+                            "${page + 1}",
+                            style = esvChipStyle().copy(fontWeight = if (currentPage) FontWeight.Bold else FontWeight.Normal),
+                            color = if (currentPage) v.colors.accent else v.colors.text,
+                            maxLines = 1,
+                          )
+                        }
+                      }
+                    }
+                    TextButton(
+                      onClick = { actions.run { taskPageIndex = (taskPage.pageIndex + 1).coerceAtMost(taskPage.totalPages - 1) } },
+                      enabled = taskPage.pageIndex + 1 < taskPage.totalPages,
+                      modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                      Text(stringResource(R.string.task_v3_page_next), style = esvChipStyle(), maxLines = 1)
+                    }
+                  }
+                }
               }
             }
             if (layout.split) Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(detailScroll), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {

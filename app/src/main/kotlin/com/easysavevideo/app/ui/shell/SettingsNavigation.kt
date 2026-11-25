@@ -110,6 +110,29 @@ sealed interface SettingsEdit {
     data class DiscoveryIntensity(val mode: DiscoveryMode) : DiscoveryEdit {
         override fun applyTo(current: AppSettings) = current.copy(discovery = current.discovery.copy(mode = mode))
     }
+    data class DiscoveryMode2MaxPagesSet(val value: Int) : DiscoveryEdit {
+        init { require(value in 8..100) }
+        override fun applyTo(current: AppSettings) = current.copy(
+            discovery = current.discovery.copy(
+                mode2MaxPages = value,
+                mode2MaxMainSitePages = minOf(current.discovery.mode2MaxMainSitePages, value),
+            ),
+        )
+    }
+    data class DiscoveryMode2MaxMainSitePagesSet(val value: Int) : DiscoveryEdit {
+        init { require(value in 4..80) }
+        override fun applyTo(current: AppSettings) = current.copy(
+            discovery = current.discovery.copy(
+                mode2MaxMainSitePages = minOf(value, current.discovery.mode2MaxPages).coerceIn(4, 80),
+            ),
+        )
+    }
+    data class DiscoveryMode2TimeoutSecondsSet(val value: Int) : DiscoveryEdit {
+        init { require(value in 10..120) }
+        override fun applyTo(current: AppSettings) = current.copy(
+            discovery = current.discovery.copy(mode2RoundTimeoutSeconds = value),
+        )
+    }
     data object DiscoveryDefaults : DiscoveryEdit {
         override fun applyTo(current: AppSettings) = current.copy(discovery = DiscoverySettings())
     }

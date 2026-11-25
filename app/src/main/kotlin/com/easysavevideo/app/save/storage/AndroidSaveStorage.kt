@@ -1,6 +1,7 @@
 package com.easysavevideo.app.save.storage
 
 import com.easysavevideo.app.diagnostics.InitializationProbe
+import com.easysavevideo.discovery.DownloadedPageUrlNormalizer
 
 import android.content.ContentValues
 import android.content.Context
@@ -315,6 +316,42 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
                 )
             }
         }
+    }
+
+    internal fun saveTaskSourcePage(taskId: String, pageUrl: String) {
+        val cleanUrl = DownloadedPageUrlNormalizer.normalize(pageUrl) ?: return
+        val cleanTaskId = taskId.trim()
+        if (cleanTaskId.length !in 1..128) return
+        dbCall {
+            transaction { db ->
+                val record = queryRecord("task_id=?", arrayOf(cleanTaskId))
+                if (record != null && record.request.isPrivateNetwork) return@transaction
+                db.insertWithOnConflict(
+                    "save_task_source_page",
+                    null,
+                    ContentValues().apply {
+                        put("task_id", cleanTaskId)
+                        put("page_url", cleanUrl)
+                    },
+                    SQLiteDatabase.CONFLICT_REPLACE,
+                )
+            }
+        }
+    }
+
+    internal fun loadDownloadedPageUrls(): Set<String> = dbCall {
+        val urls = LinkedHashSet<String>()
+        helper.readableDatabase.rawQuery(
+            """SELECT DISTINCT sp.page_url FROM save_task_source_page sp
+               JOIN save_tasks t ON t.task_id=sp.task_id
+               WHERE sp.task_id NOT IN (SELECT task_id FROM save_task_hidden)""",
+            emptyArray(),
+        ).use { c ->
+            while (c.moveToNext()) {
+                DownloadedPageUrlNormalizer.normalize(c.getString(0))?.let { urls += it }
+            }
+        }
+        urls
     }
 
     internal fun readTaskDisplayNames(records: List<SaveRecord>): Map<String, String> = dbCall {
@@ -1141,7 +1178,7 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
             put("record", NormalizationWorkspaceCodec.encode(row))
         }
     }
-    private class Database(context: Context, private val file: File) : SQLiteOpenHelper(context, file.absolutePath, null, 12,
+    private class Database(context: Context, private val file: File) : SQLiteOpenHelper(context, file.absolutePath, null, 13,
         DatabaseErrorHandler { throw SaveFailure(SaveError.JOURNAL_UNAVAILABLE) }) {
         override fun onConfigure(db: SQLiteDatabase) {
             // Legacy parent-table migration requires this before the version transaction.
@@ -1169,6 +1206,7 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
             NormalizationWorkspaceSchema.create(db)
             createTaskUiTables(db)
             createLibraryIncompleteTable(db)
+            createTaskSourcePageTable(db)
         }
         override fun onOpen(db: SQLiteDatabase) {
             db.setForeignKeyConstraintsEnabled(true)
@@ -1179,7 +1217,7 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
             }
         }
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            if (oldVersion !in 1..11 || newVersion != 12) throw SaveFailure(SaveError.JOURNAL_UNAVAILABLE)
+            if (oldVersion !in 1..12 || newVersion != 13) throw SaveFailure(SaveError.JOURNAL_UNAVAILABLE)
             // SQLiteOpenHelper rolls DDL, every backfilled row and user_version back together on failure.
             try {
                 if (oldVersion == 1) {
@@ -1203,6 +1241,7 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
                 }
                 if (oldVersion < 11) createTaskUiTables(db)
                 if (oldVersion < 12) createLibraryIncompleteTable(db)
+                if (oldVersion < 13) createTaskSourcePageTable(db)
                 EditSchema.requireForeignKeysValid(db)
             }
             catch (_: Exception) { throw SaveFailure(SaveError.JOURNAL_UNAVAILABLE) }
@@ -1220,6 +1259,11 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
                 item_id TEXT PRIMARY KEY NOT NULL REFERENCES library_item(item_id),
                 failed_task_id TEXT,
                 created_at INTEGER NOT NULL)""")
+        }
+        private fun createTaskSourcePageTable(db: SQLiteDatabase) {
+            db.execSQL("""CREATE TABLE IF NOT EXISTS save_task_source_page(
+                task_id TEXT PRIMARY KEY NOT NULL REFERENCES save_tasks(task_id),
+                page_url TEXT NOT NULL CHECK(length(CAST(page_url AS BLOB)) BETWEEN 1 AND 2048))""")
         }
         override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) { throw SaveFailure(SaveError.JOURNAL_UNAVAILABLE) }
     }

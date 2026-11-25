@@ -30,4 +30,7 @@
     <string name="task_v3_delete_confirm">确认删除</string>
     <string name="task_v3_delete_cancel">取消</string>
     <string name="task_v3_long_press_delete">删除任务</string>
+    <string name="task_v3_page_summary">第 %1$d / %2$d 页 · 共 %3$d 条</string>
+    <string name="task_v3_page_prev">上一页</string>
+    <string name="task_v3_page_next">下一页</string>
 </resources>

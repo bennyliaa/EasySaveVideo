@@ -75,6 +75,10 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         private set
     private var siteSearchModeState by mutableStateOf(false)
     val siteSearchMode: Boolean get() = siteSearchModeState
+    // Session-only ordinary Discover address input draft (never populated from Browser tabs or private mode).
+    var rememberedAddressDraft by mutableStateOf("")
+        private set
+    @Volatile private var downloadedPageUrls: Set<String> = emptySet()
     private var blacklistSubscription: AutoCloseable? = null
     private val thumbnails = AndroidDiscoveryThumbnails()
     private val thumbnailMaintenanceSubscription = CommonsSourceRegistration.subscribeThumbnailWithdrawal(thumbnails::withdraw)
@@ -631,6 +635,8 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
 
     fun updateSettings(value: DiscoverySettings) {
         if (closed.get()) return
+        mode2SiteController.updateCrawlBudget(value.mode2MaxPages, value.mode2MaxMainSitePages, value.mode2RoundTimeoutSeconds)
+        mode2SiteController.updatePageSize(value.pageSize)
         val thumbnailIntent = if (CommonsThumbnailPolicy.settingsInputChanged(thumbnailSettingsInput, value))
             beginThumbnailIntent() else null
         submit {
@@ -853,6 +859,25 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         siteSearchModeState = enabled
         if (!enabled) mode2SiteController.pause()
     }
+    fun updateRememberedAddressDraft(value: String) {
+        if (!closed.get()) rememberedAddressDraft = value.take(8193)
+    }
+    fun clearRememberedAddressDraft() {
+        rememberedAddressDraft = ""
+    }
+    fun updateDownloadedPageUrls(urls: Set<String>) {
+        val normalized = urls.mapNotNullTo(LinkedHashSet()) { DownloadedPageUrlNormalizer.normalize(it) }
+        if (closed.get() || downloadedPageUrls == normalized) return
+        downloadedPageUrls = normalized
+        mode2SiteController.updateDownloadedPageUrls(normalized)
+        if (normalized.isNotEmpty()) {
+            state = state.copy(
+                results = state.results.filterNot { DownloadedPageUrlNormalizer.matches(it.canonicalPageUrl, normalized) },
+                pendingCandidates = state.pendingCandidates.filterNot { DownloadedPageUrlNormalizer.matches(it.canonicalPageUrl, normalized) },
+            )
+        }
+        submit { refresh(readOnly = true) }
+    }
     fun addBlacklistedDomain(urlOrHost: String): String? {
         if (closed.get()) return null
         val added = blacklistStore.addDomain(urlOrHost) ?: return null
@@ -960,10 +985,17 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         }
         val target = currentControlTarget(c)
         val blocked = blacklistStore.blockedDomains
+        val downloaded = downloadedPageUrls
         val rawResults = page?.let(c::results).orEmpty()
-        val visibleResults = if (blocked.isEmpty()) rawResults else rawResults.filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked) }
+        val visibleResults = rawResults.filterNot {
+            (blocked.isNotEmpty() && SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked)) ||
+                DownloadedPageUrlNormalizer.matches(it.canonicalPageUrl, downloaded)
+        }
         val rawPending = c.pendingCandidates()
-        val visiblePending = if (blocked.isEmpty()) rawPending else rawPending.filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked) }
+        val visiblePending = rawPending.filterNot {
+            (blocked.isNotEmpty() && SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked)) ||
+                DownloadedPageUrlNormalizer.matches(it.canonicalPageUrl, downloaded)
+        }
         publish(DiscoveryUiState(ready = true, profile = updated?.profile ?: SearchProfile("local", ""), status = status, page = page,
             results = visibleResults, pageIndex = pageIndex, materializedPages = updated?.pool?.pages?.size ?: 0,
             restoredPageFromStamp = if (unavailable) null else DiscoveryReadingAnchorPolicy.restoredFromStamp(readingRestoreProof, updated, page),
@@ -1029,9 +1061,16 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         enqueue = { action -> main.post(action) }, consume = { value ->
             if (!closed.get() && DiscoverySourceUiFence.accepts(value.configurationIntent, sourceIntent.get())) {
                 val blocked = blacklistStore.blockedDomains
-                val filtered = if (blocked.isEmpty()) value else value.copy(
-                    results = value.results.filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked) },
-                    pendingCandidates = value.pendingCandidates.filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked) },
+                val downloaded = downloadedPageUrls
+                val filtered = if (blocked.isEmpty() && downloaded.isEmpty()) value else value.copy(
+                    results = value.results.filterNot {
+                        (blocked.isNotEmpty() && SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked)) ||
+                            DownloadedPageUrlNormalizer.matches(it.canonicalPageUrl, downloaded)
+                    },
+                    pendingCandidates = value.pendingCandidates.filterNot {
+                        (blocked.isNotEmpty() && SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked)) ||
+                            DownloadedPageUrlNormalizer.matches(it.canonicalPageUrl, downloaded)
+                    },
                 )
                 state = if (coordinator?.verificationGeneration() == filtered.verificationGeneration) filtered
                     else filtered.copy(verificationSummary = null)
@@ -1071,6 +1110,7 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         thumbnailMaintenanceSubscription.close(); thumbnails.close()
         declarativeChangeSubscription.close()
         pendingBrowserQuery = null
+        rememberedAddressDraft = ""
         verificationSubscription?.close(); verificationSubscription = null
         sourceSubscription?.close(); sourceSubscription = null
         blacklistSubscription?.close(); blacklistSubscription = null

@@ -25,6 +25,7 @@
     <string name="lib5_empty_folder">No saved videos in this folder yet.</string>
     <string name="lib5_no_folders">No folders here yet. Create one to organise videos.</string>
     <string name="lib5_page">Page %1$d · up to %2$d videos per page</string>
+    <string name="lib5_page_size_option">%1$d/page</string>
     <string name="lib5_pending_delete">%1$d confirmed deletions are still waiting for cleanup; not finished yet.</string>
     <string name="lib5_media_meta">MP4 · %1$s · %2$s</string>
     <string name="lib5_incomplete_download">Incomplete download</string>

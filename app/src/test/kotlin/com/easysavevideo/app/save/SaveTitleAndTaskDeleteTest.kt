@@ -136,13 +136,14 @@ class SaveTitleAndTaskDeleteTest {
         assertEquals("Watch Page Title", blobDetected.selection.candidates.single().title)
     }
 
-    @Test fun storageSchemaV12AndPrivacyContractsArePreserved() {
+    @Test fun storageSchemaV13AndPrivacyContractsArePreserved() {
         val storage = mainSource("save/storage/AndroidSaveStorage.kt")
-        assertTrue(storage.contains("SQLiteOpenHelper(context, file.absolutePath, null, 12,"))
-        assertTrue(storage.contains("if (oldVersion !in 1..11 || newVersion != 12)"))
+        assertTrue(storage.contains("SQLiteOpenHelper(context, file.absolutePath, null, 13,"))
+        assertTrue(storage.contains("if (oldVersion !in 1..12 || newVersion != 13)"))
         assertTrue(storage.contains("if (oldVersion in 2..9) LibrarySchema.createVaultMoveDisposition(db)"))
         assertTrue(storage.contains("CREATE TABLE IF NOT EXISTS save_task_hidden"))
         assertTrue(storage.contains("CREATE TABLE IF NOT EXISTS save_task_metadata"))
+        assertTrue(storage.contains("CREATE TABLE IF NOT EXISTS save_task_source_page"))
         assertTrue(storage.contains("CREATE TABLE IF NOT EXISTS library_item_incomplete"))
         assertTrue(storage.contains("ALTER TABLE library_export_target ADD COLUMN file_name TEXT"))
         assertTrue(storage.contains("task_id NOT IN (SELECT task_id FROM save_task_hidden)"))

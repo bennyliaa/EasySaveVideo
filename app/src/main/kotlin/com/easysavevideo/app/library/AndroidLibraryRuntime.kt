@@ -80,11 +80,12 @@ class AndroidLibraryRuntime internal constructor(
     private val work: LibraryWorkLane,
     /** Notices are rendered from finite keys in the app language; no free-form copy lives here. */
     private val text: RuntimeMessageText,
+    initialPageSize: Int = 50,
 ) : AutoCloseable {
-    internal constructor(repository: LibraryRepository, text: RuntimeMessageText) :
-        this(repository, AndroidLibraryUiDispatcher(), BoundedLibraryWorkLane(), text)
+    internal constructor(repository: LibraryRepository, text: RuntimeMessageText, initialPageSize: Int = 50) :
+        this(repository, AndroidLibraryUiDispatcher(), BoundedLibraryWorkLane(), text, initialPageSize)
 
-    var state by mutableStateOf(LibraryViewState()); private set
+    var state by mutableStateOf(LibraryViewState(query = LibraryQuery(pageSize = initialPageSize.coerceIn(1, LibraryLimits.MAX_PAGE_SIZE)))); private set
     private var disposed = false
     private var generation = 0L
     private var queuedRead: Runnable? = null
@@ -204,6 +205,14 @@ class AndroidLibraryRuntime internal constructor(
         userIntent()
         val direction = if (state.query.direction == SortDirection.ASCENDING) SortDirection.DESCENDING else SortDirection.ASCENDING
         load(state.query.copy(direction = direction, cursor = null))
+    }
+
+    fun setPageSize(pageSize: Int) {
+        ui.requireCurrentThread()
+        val bounded = pageSize.coerceIn(1, LibraryLimits.MAX_PAGE_SIZE)
+        if (!available() || state.busy || state.loading || state.query.pageSize == bounded) return
+        userIntent()
+        load(state.query.copy(pageSize = bounded, cursor = null))
     }
 
     fun nextPage() {

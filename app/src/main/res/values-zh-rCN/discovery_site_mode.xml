@@ -17,6 +17,8 @@
     <string name="discovery_site_mode_search_button">搜站内</string>
     <string name="discovery_site_mode_stop">停止扫描</string>
     <string name="discovery_site_mode_clear_results">清空结果</string>
+    <string name="discovery_site_mode_continue_scan">继续扫描更多</string>
+    <string name="discovery_site_mode_page_summary">第 %1$d / %2$d 页 · 共 %3$d 条</string>
     <string name="discovery_site_mode_hidden_sources_count">已收录站点：%1$d 个（不进入公开来源管理）</string>
     <string name="discovery_site_mode_progress">正在扫描 %1$s · 已探测 %2$d / %3$d 页</string>
     <string name="discovery_site_mode_idle_progress">本次已扫描 %1$d / %2$d 页</string>

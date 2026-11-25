@@ -178,7 +178,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     }
     val focus = LocalFocusManager.current
     // The visit owns text; this attempt's epoch/revision changes only retire its callbacks.
-    var addressText by remember(addressVisit) { mutableStateOf("") }
+    var addressText by remember(addressVisit) { mutableStateOf(controller.rememberedAddressDraft) }
     var addressFeedback by remember(addressVisit) { mutableStateOf<DiscoveryAddressFeedback?>(null) }
     val addressInput = remember(addressAction) { DiscoveryAddressInput() }
     var addressToken by remember(addressInput) { mutableStateOf(addressInput.gate.token) }
@@ -753,9 +753,19 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     val canClearMode1Results = active && !siteSearchMode && state.ready && !state.storageUnavailable &&
         !controller.filterControlsBusy && !optionsIsModal && localControlConfirm == null &&
         safeDisableConfirm == null && rightsDetails == null && blacklistConfirm == null &&
-        (state.profile.query.isNotBlank() || state.results.isNotEmpty() || state.pendingCandidates.isNotEmpty() || state.materializedPages > 0)
+        (renderedAddress.isNotEmpty() || draft.query.isNotBlank() || state.profile.query.isNotBlank() || state.results.isNotEmpty() || state.pendingCandidates.isNotEmpty() || state.materializedPages > 0)
     val clearMode1Results: () -> Unit = {
-        if (canClearMode1Results && controller.clearSearchResults()) {
+        if (canClearMode1Results) {
+            addressInput.clear(renderedAddressToken, addressActionCurrent(), renderedAddress.isNotEmpty()) { token ->
+                addressToken = token
+            }
+            addressText = ""
+            addressFeedback = null
+            controller.clearRememberedAddressDraft()
+            if (draft.query.isNotEmpty()) {
+                editClaim?.let { controller.clearFilterQuery(it, queryClearLifecycle) }
+            }
+            controller.clearSearchResults()
             focus.clearFocus()
             showPending = false
             headerExpandedFor = null
@@ -995,7 +1005,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                 val AddressField: @Composable (Modifier) -> Unit = { modifier ->
                     DiscoveryCompactInputField(renderedAddress, onValueChange = { value ->
                         addressInput.edit(addressActionCurrent()) { token ->
-                            addressToken = token; addressText = value.take(8193); addressFeedback = null
+                            addressToken = token; addressText = value.take(8193); controller.updateRememberedAddressDraft(addressText); addressFeedback = null
                         }
                     }, enabled = addressActionCurrent(),
                         modifier = modifier.semantics { contentDescription = addressDescription },
@@ -1009,7 +1019,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                                     if (renderedAddress.isNotEmpty()) InputClearButton(R.string.input_clear_address,
                                         enabled = renderedAddress.isNotEmpty() && addressActionCurrent(), onClear = {
                                             addressInput.clear(renderedAddressToken, addressActionCurrent(), renderedAddress.isNotEmpty()) { token ->
-                                                addressToken = token; addressText = ""; addressFeedback = null
+                                                addressToken = token; addressText = ""; controller.clearRememberedAddressDraft(); addressFeedback = null
                                             }
                                         })
                                     if (!addressLayout.stackSearch) CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
@@ -1099,7 +1109,12 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                 }
               }
             }
-            if (newTab && !siteSearchMode) DiscoveryCenteredText(stringResource(R.string.discovery_visual_tagline), v.captionTextStyle, v.colors.muted)
+            if (newTab && !siteSearchMode) {
+                DiscoveryCenteredText(stringResource(R.string.discovery_visual_tagline), v.captionTextStyle, v.colors.muted)
+                if (canClearMode1Results && (renderedAddress.isNotEmpty() || draft.query.isNotBlank())) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { clearResultsButton() }
+                }
+            }
             // Phone/narrow results: filter chips open the existing options sheet; wide windows show the sidebar.
             if (!siteSearchMode && !newTab && !paneLayout.split) DiscoveryFilterChipRow(
                 // Short chip text: "All sources" or the selected source labels; full detail stays in the options panel.
@@ -1156,7 +1171,19 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                         onToggleFriendLinks = controller.mode2SiteController::setCrawlFriendLinks,
                         onSelectContentFilter = controller.mode2SiteController::setContentFilter,
                         onStopScan = controller.mode2SiteController::stop,
-                        onClearResults = controller.mode2SiteController::clearResults,
+                        onClearResults = {
+                            focus.clearFocus()
+                            addressInput.clear(renderedAddressToken, addressActionCurrent(), renderedAddress.isNotEmpty()) { token ->
+                                addressToken = token
+                            }
+                            addressText = ""
+                            addressFeedback = null
+                            controller.clearRememberedAddressDraft()
+                            if (draft.query.isNotEmpty()) {
+                                editClaim?.let { controller.clearFilterQuery(it, queryClearLifecycle) }
+                            }
+                            controller.mode2SiteController.clearResults()
+                        },
                         onOpenItem = { item ->
                             if (mode2Interactive && !controller.blacklistStore.isBlockedUrl(item.pageUrl)) {
                                 onLink(item.pageUrl)
@@ -1166,6 +1193,9 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                             requestBlacklistConfirm(item.host, item.title)
                         },
                         thumbnailFor = controller.mode2SiteController::thumbnailFor,
+                        hasInputsToClear = renderedAddress.isNotEmpty() || draft.query.isNotBlank(),
+                        onSelectPage = controller.mode2SiteController::goToPage,
+                        onContinueScan = { controller.mode2SiteController.continueScan() },
                     )
                 } else if (bodyState == DiscoveryBodyState.PENDING_CANDIDATES) {
                     // Candidate cards own their scrolling; the status area sits directly above them.

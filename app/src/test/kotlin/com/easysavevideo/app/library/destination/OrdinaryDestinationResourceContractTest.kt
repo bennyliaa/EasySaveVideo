@@ -97,8 +97,8 @@ class OrdinaryDestinationResourceContractTest {
             .forEach { assertFalse(it, (ui + mapper).contains(it)) }
         assertTrue(source("ui/BrowserScreen.kt").contains("destinations?.let { OrdinaryDestinationSettings(it, canAct = admission) }"))
         assertTrue(source("MainActivity.kt").contains("if (isForeground) saves.destinations?.let { OrdinaryDestinationDialog(it) }"))
-        // UI V4: folded by default, opened by the user or by a pending notice; still the real runtime entry.
-        assertTrue(source("save/SaveTaskScreen.kt").contains("if (historyOpen || destinations.notice != null) OrdinaryDestinationHistory(destinations)"))
+        // UI V4 + task top-bar cleanup: copy history surfaces automatically when a pending notice requires attention.
+        assertTrue(source("save/SaveTaskScreen.kt").contains("if (destinations.notice != null) OrdinaryDestinationHistory(destinations)"))
         assertEquals(1, Regex("OrdinaryDestinationNotice\\(runtime\\)").findAll(ui).count())
     }
 

@@ -17,6 +17,8 @@
     <string name="discovery_site_mode_search_button">Site search</string>
     <string name="discovery_site_mode_stop">Stop scan</string>
     <string name="discovery_site_mode_clear_results">Clear results</string>
+    <string name="discovery_site_mode_continue_scan">Scan more</string>
+    <string name="discovery_site_mode_page_summary">Page %1$d of %2$d · %3$d videos</string>
     <string name="discovery_site_mode_hidden_sources_count">Saved hidden site sources: %1$d</string>
     <string name="discovery_site_mode_progress">Scanning %1$s · %2$d / %3$d pages</string>
     <string name="discovery_site_mode_idle_progress">Scanned %1$d / %2$d pages</string>

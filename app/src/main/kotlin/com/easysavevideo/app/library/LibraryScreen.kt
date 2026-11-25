@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -66,6 +67,7 @@ import java.util.Locale
  * Ordinary local catalog only (PPT 18 phone, PPT 20 tablet). The caller owns foreground lifecycle,
  * exact-reference playback and export. Every action still goes through the runtime's guarded ports.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LibraryScreen(
     runtime: AndroidLibraryRuntime,
@@ -87,7 +89,7 @@ fun LibraryScreen(
     val v = LocalEsvVisuals.current
     val context = LocalContext.current
     val layoutPrefs = remember(context) { context.getSharedPreferences("library_ui_prefs", Context.MODE_PRIVATE) }
-    var grid by rememberSaveable { mutableStateOf(layoutPrefs.getBoolean("library_grid_mode", true)) }
+    var grid by rememberSaveable { mutableStateOf(layoutPrefs.getBoolean("library_grid_mode", false)) }
     fun toggleGrid() {
         val next = !grid
         grid = next
@@ -120,6 +122,9 @@ fun LibraryScreen(
         callback(selection)
     }
     val gridState = rememberLazyGridState()
+    LaunchedEffect(state.query.cursor, state.query.pageSize) {
+        gridState.scrollToItem(0)
+    }
     val visibleThumbnailIds by remember { derivedStateOf {
         libraryVisibleThumbnailIds(gridState.layoutInfo.visibleItemsInfo.map { it.key })
     } }
@@ -320,13 +325,48 @@ fun LibraryScreen(
                                     })
                             }
                         }
-                        if (state.query.cursor != null || state.nextCursor != null) item(key = "media_paging", span = { GridItemSpan(maxLineSpan) }) {
+                        if (state.items.isNotEmpty() || state.query.cursor != null || state.nextCursor != null) item(key = "media_paging", span = { GridItemSpan(maxLineSpan) }) {
+                            val pageChipStyle = esvChipStyle()
                             Column(verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
                                 EsvText(stringResource(R.string.lib5_page, (state.query.cursor?.offset ?: 0) / state.query.pageSize + 1, state.query.pageSize),
                                     style = v.captionTextStyle, color = v.colors.muted)
                                 Row(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
                                     EsvSecondaryButton(stringResource(R.string.flow_libraryscreen_29), runtime::previousPage, enabled = interactive && state.query.cursor != null)
                                     EsvSecondaryButton(stringResource(R.string.flow_libraryscreen_30), runtime::nextPage, enabled = interactive && state.nextCursor != null)
+                                }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+                                    verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+                                ) {
+                                    listOf(10, 20, 50).forEach { size ->
+                                        val selectedSize = state.query.pageSize == size
+                                        val chipShape = RoundedCornerShape(v.sheetCorner)
+                                        Box(
+                                            Modifier.heightIn(min = 36.dp)
+                                                .clip(chipShape)
+                                                .background(if (selectedSize) v.colors.accent else v.colors.surface, chipShape)
+                                                .border(v.borderWidth, if (selectedSize) v.colors.accent else esvCardBorderColor(), chipShape)
+                                                .clickable(enabled = interactive && !selectedSize, role = Role.Button) {
+                                                    layoutPrefs.edit().putInt("library_page_size", size).apply()
+                                                    runtime.setPageSize(size)
+                                                }
+                                                .padding(horizontal = v.spacingCompact, vertical = 6.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.lib5_page_size_option, size),
+                                                style = pageChipStyle.copy(
+                                                    color = when {
+                                                        selectedSize -> v.colors.onAccent
+                                                        interactive -> v.colors.text
+                                                        else -> v.colors.muted
+                                                    },
+                                                    fontWeight = if (selectedSize) FontWeight.SemiBold else FontWeight.Normal,
+                                                ),
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

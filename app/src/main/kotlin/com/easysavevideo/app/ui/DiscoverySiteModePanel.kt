@@ -5,6 +5,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,21 +15,27 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +48,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.easysavevideo.app.R
 import com.easysavevideo.app.discovery.DiscoveryPresentationPolicy
@@ -49,6 +57,7 @@ import com.easysavevideo.app.discovery.Mode2SiteState
 import com.easysavevideo.app.discovery.Mode2StatusKind
 import com.easysavevideo.app.discovery.SiteVideoItem
 import com.easysavevideo.app.theme.EsvDestructiveButton
+import com.easysavevideo.app.theme.EsvSecondaryButton
 import com.easysavevideo.app.theme.EsvSegmentedTabs
 import com.easysavevideo.app.theme.EsvText
 import com.easysavevideo.app.theme.LocalEsvVisuals
@@ -74,6 +83,9 @@ internal fun DiscoverySiteModePanel(
     onOpenItem: (SiteVideoItem) -> Unit,
     onLongClickItem: (SiteVideoItem) -> Unit,
     thumbnailFor: (SiteVideoItem) -> ImageBitmap? = { null },
+    hasInputsToClear: Boolean = false,
+    onSelectPage: (Int) -> Unit = {},
+    onContinueScan: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val v = LocalEsvVisuals.current
@@ -84,8 +96,14 @@ internal fun DiscoverySiteModePanel(
     val blacklistLabel = stringResource(R.string.discovery_blacklist_long_press_label)
     val filterDescription = stringResource(R.string.discovery_site_mode_filter_label)
     val visibleItems = state.visibleItems
+    val pagedItems = state.pagedVisibleItems
+    val gridState = rememberLazyGridState()
+    LaunchedEffect(state.clampedPageIndex, state.contentFilter) {
+        gridState.scrollToItem(0)
+    }
 
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Fixed(columns),
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = v.spacingSmall),
@@ -141,18 +159,40 @@ internal fun DiscoverySiteModePanel(
                             onClick = onStopScan,
                             enabled = enabled,
                         )
-                    } else if (state.items.isNotEmpty()) {
-                        TextButton(
-                            onClick = onClearResults,
-                            enabled = enabled,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Text(
-                                stringResource(R.string.discovery_site_mode_clear_results),
-                                style = esvChipStyle(),
-                                color = v.colors.accent,
-                                maxLines = 1,
-                            )
+                    } else {
+                        if (state.canContinueScan) {
+                            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                TextButton(
+                                    onClick = onContinueScan,
+                                    enabled = enabled,
+                                    modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 36.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        stringResource(R.string.discovery_site_mode_continue_scan),
+                                        style = esvChipStyle(),
+                                        color = v.colors.accent,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        if (state.items.isNotEmpty() || state.pagesScanned > 0 || hasInputsToClear) {
+                            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                TextButton(
+                                    onClick = onClearResults,
+                                    enabled = enabled,
+                                    modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 36.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        stringResource(R.string.discovery_site_mode_clear_results),
+                                        style = esvChipStyle(),
+                                        color = v.colors.accent,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -224,7 +264,7 @@ internal fun DiscoverySiteModePanel(
             }
         }
 
-        items(visibleItems, key = { it.id }) { item ->
+        items(pagedItems, key = { it.id }) { item ->
             val cardShape = RoundedCornerShape(v.cardCorner)
             val topShape = RoundedCornerShape(topStart = v.cardCorner, topEnd = v.cardCorner)
             val skyBrush = Brush.verticalGradient(listOf(v.colors.surface, v.colors.accent.copy(alpha = 0.14f)))
@@ -357,6 +397,95 @@ internal fun DiscoverySiteModePanel(
                         color = v.colors.muted,
                         maxLines = 1,
                     )
+                }
+            }
+        }
+        if (state.totalPages > 0 || (state.canContinueScan && !state.searching)) {
+            item(key = "mode2-pager", span = { GridItemSpan(maxLineSpan) }) {
+                Column(
+                    Modifier.fillMaxWidth().padding(top = v.spacingExtraSmall),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
+                ) {
+                    if (state.totalPages > 0) {
+                        val pillShape = RoundedCornerShape(v.corner)
+                        val prevEnabled = enabled && state.clampedPageIndex > 0
+                        val nextEnabled = enabled && state.clampedPageIndex + 1 < state.totalPages
+                        DiscoveryPagerRow(
+                            pageIndex = state.clampedPageIndex,
+                            materializedPages = state.totalPages,
+                            enabled = enabled && state.totalPages > 1,
+                            slots = 5,
+                            previous = {
+                                Box(
+                                    Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .clip(pillShape)
+                                        .clickable(enabled = prevEnabled, role = Role.Button) {
+                                            onSelectPage(state.clampedPageIndex - 1)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        Modifier.heightIn(min = 36.dp)
+                                            .background(if (prevEnabled) v.colors.surface else v.colors.elevated, pillShape)
+                                            .border(v.borderWidth, esvCardBorderColor(), pillShape)
+                                            .padding(horizontal = v.spacingSmall),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        EsvText(
+                                            stringResource(R.string.flow_discoveryscreen_17),
+                                            style = esvChipStyle(),
+                                            color = if (prevEnabled) v.colors.text else v.colors.muted,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            },
+                            next = {
+                                Box(
+                                    Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .clip(pillShape)
+                                        .clickable(enabled = nextEnabled, role = Role.Button) {
+                                            onSelectPage(state.clampedPageIndex + 1)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        Modifier.heightIn(min = 36.dp)
+                                            .background(if (nextEnabled) v.colors.surface else v.colors.elevated, pillShape)
+                                            .border(v.borderWidth, esvCardBorderColor(), pillShape)
+                                            .padding(horizontal = v.spacingSmall),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        EsvText(
+                                            stringResource(R.string.flow_discoveryscreen_19),
+                                            style = esvChipStyle(),
+                                            color = if (nextEnabled) v.colors.text else v.colors.muted,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            },
+                            onPage = onSelectPage,
+                        )
+                        EsvText(
+                            stringResource(
+                                R.string.discovery_site_mode_page_summary,
+                                state.clampedPageIndex + 1,
+                                state.totalPages,
+                                visibleItems.size,
+                            ),
+                            style = v.captionTextStyle,
+                            color = v.colors.muted,
+                        )
+                    }
+                    if (state.canContinueScan && !state.searching) {
+                        EsvSecondaryButton(
+                            stringResource(R.string.discovery_site_mode_continue_scan),
+                            onClick = onContinueScan,
+                            enabled = enabled,
+                        )
+                    }
                 }
             }
         }

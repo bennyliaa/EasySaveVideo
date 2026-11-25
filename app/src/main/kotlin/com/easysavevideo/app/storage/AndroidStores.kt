@@ -35,6 +35,9 @@ class AndroidSettingsStore(context: Context,
         pageSize = prefs.getInt("discovery_page_size", 20).coerceIn(1, 100),
         repeatPolicy = RepeatPolicy.entries.firstOrNull { it.name == prefs.getString("discovery_repeat", null) } ?: RepeatPolicy.PREFER_NEW,
         mode = DiscoveryMode.entries.firstOrNull { it.name == prefs.getString("discovery_mode", null) } ?: DiscoveryMode.BALANCED,
+        mode2MaxPages = prefs.getInt("discovery_mode2_max_pages", 24).coerceIn(8, 100),
+        mode2MaxMainSitePages = prefs.getInt("discovery_mode2_max_main_pages", 16).coerceIn(4, 80),
+        mode2RoundTimeoutSeconds = prefs.getInt("discovery_mode2_timeout_sec", 25).coerceIn(10, 120),
     ), save = SaveSettings(
         wifiOnly = prefs.getBoolean("save_wifi_only", false),
         maxConcurrentDirectTasks = readDirectConcurrencyPreference { prefs.getInt("save_direct_concurrency", 1) },
@@ -76,6 +79,9 @@ class AndroidSettingsStore(context: Context,
             .putBoolean("third_party_cookies", settings.browser.acceptThirdPartyCookies)
             .putInt("discovery_columns", settings.discovery.columns).putInt("discovery_page_size", settings.discovery.pageSize)
             .putString("discovery_repeat", settings.discovery.repeatPolicy.name).putString("discovery_mode", settings.discovery.mode.name)
+            .putInt("discovery_mode2_max_pages", settings.discovery.mode2MaxPages)
+            .putInt("discovery_mode2_max_main_pages", settings.discovery.mode2MaxMainSitePages)
+            .putInt("discovery_mode2_timeout_sec", settings.discovery.mode2RoundTimeoutSeconds)
             .putString("editor_default_compression", settings.editor.defaultCompression.key)
             .putString("ui_theme_mode", settings.appearance.themeMode.key)
             .apply { if (Build.VERSION.SDK_INT < 33) putString("ui_language", settings.appearance.language.tag) }.commit()

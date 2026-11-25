@@ -611,7 +611,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val repository = saves.libraryRepository
-                val library = remember(repository) { repository?.let { AndroidLibraryRuntime(it, runtimeText) } }
+                val library = remember(repository) {
+                    val preferredPageSize = getSharedPreferences("library_ui_prefs", MODE_PRIVATE)
+                        .getInt("library_page_size", 10)
+                        .coerceIn(10, 50)
+                    repository?.let { AndroidLibraryRuntime(it, runtimeText, preferredPageSize) }
+                }
                 val exports = saves.libraryExports
                 val editor = saves.editor
                 LaunchedEffect(editor, pendingEditorCheckpoint) {
@@ -706,6 +711,9 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(showingRecording) { if (!showingRecording) evaluationRecordingPage = null }
                 LaunchedEffect(saves.ready, showingSaveTasks, showingLibrary) {
                     if (showingSaveTasks && !showingLibrary) saves.refreshLibraryDisposition()
+                }
+                LaunchedEffect(saves.downloadedPageUrls) {
+                    discovery.updateDownloadedPageUrls(saves.downloadedPageUrls)
                 }
                 LaunchedEffect(isForeground, showingDiscovery, showingProviderManagement, showingLibrary, showingSaveTasks, showingRecording, showingEditor, previewReceipt, libraryPreviewReference) {
                     discovery.setVisibility(isForeground, showingDiscovery && !showingProviderManagement && !showingLibrary && !showingSaveTasks &&

@@ -30,4 +30,7 @@
     <string name="task_v3_delete_confirm">Delete</string>
     <string name="task_v3_delete_cancel">Cancel</string>
     <string name="task_v3_long_press_delete">Delete task</string>
+    <string name="task_v3_page_summary">Page %1$d of %2$d · %3$d tasks</string>
+    <string name="task_v3_page_prev">Previous</string>
+    <string name="task_v3_page_next">Next</string>
 </resources>

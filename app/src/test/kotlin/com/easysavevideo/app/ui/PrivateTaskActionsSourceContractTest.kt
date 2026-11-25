@@ -64,19 +64,22 @@ class PrivateTaskActionsSourceContractTest {
         val screen = source("save/SaveTaskScreen.kt").substringBefore("private fun SaveTaskDetail")
         for (required in listOf(
             "BackHandler(onBack = { actions.run(onBack) })",
-            // UI V3 (PPT 12): the three exits are compact text buttons; each still runs in the captured scope.
+            // Utilities keep back, optional record, and compact limits toggle inside the captured scope;
+            // explicit removal of Open library and destination history buttons from the tasks top bar.
             "TextButton(onClick = { actions.run(onBack) }", "R.string.flow_savetaskscreen_1",
-            "onLibrary?.let { open -> TextButton(onClick = { actions.run(open) }", "R.string.flow_savetaskscreen_2",
             "onRecord?.let { open -> TextButton(onClick = { actions.run(open) }", "R.string.flow_savetaskscreen_3",
             "BackHandler(enabled = phoneDetail) { actions.run { selectedTaskId = null } }",
             "BackHandler(enabled = multiSelectMode && !phoneDetail) { actions.run { multiSelectMode = false; checkedTaskIds = emptySet() } }",
-            "onClick = { actions.run { tabChoice = true } }", "onClick = { actions.run { tabChoice = false } }",
-            "onClick = { actions.run { showLimits = !showLimits } }", "onClick = { actions.run { historyOpen = !historyOpen } }",
+            "onClick = { actions.run { tabChoice = true; taskPageIndex = 0 } }", "onClick = { actions.run { tabChoice = false; taskPageIndex = 0 } }",
+            "onClick = { actions.run { showLimits = !showLimits } }",
+            "R.string.task_v3_page_prev", "R.string.task_v3_page_next",
             "onClick = { actions.run(runtime::dismissNotice) }",
             "onClick = { actions.run { recoveryAction.invoke(ticket) } }",
             "onClick = { actions.run { recoveryAction.cancel(ticket.taskId, runtime::cancel) } }",
             "onClick = { actions.run { recoveryAction.cancel(taskId, runtime::cancel) } }",
             "onClick = { actions.run { selectedTaskId = null } }")) assertTrue(required, screen.contains(required))
+        assertFalse(Regex("""R\.string\.flow_savetaskscreen_2\b""").containsMatchIn(screen))
+        assertFalse(Regex("""R\.string\.ordinary_destination_history_title\b""").containsMatchIn(screen))
         val onClickCount = Regex("onClick = ").findAll(screen).count()
         assertTrue(onClickCount >= 18)
         assertEquals(onClickCount, Regex("onClick = \\{\\s*actions\\.run").findAll(screen).count())

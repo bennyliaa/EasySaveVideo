@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_mode2_section_title">网站扫描参数（模式 2）</string>
+    <string name="settings_mode2_section_note">控制模式 2 每轮扫描的页数上限与超时时间，单轮结束后可继续扫描更多页面。</string>
+    <string name="settings_mode2_max_pages_label">单轮最多扫描页数</string>
+    <string name="settings_mode2_max_pages_value">%1$d 页</string>
+    <string name="settings_mode2_max_pages_change">修改单轮最多扫描页数，当前 %1$d 页</string>
+    <string name="settings_mode2_main_pages_label">主站最多扫描页数</string>
+    <string name="settings_mode2_main_pages_value">%1$d 页</string>
+    <string name="settings_mode2_main_pages_change">修改主站最多扫描页数，当前 %1$d 页</string>
+    <string name="settings_mode2_timeout_label">单轮扫描超时</string>
+    <string name="settings_mode2_timeout_value">%1$d 秒</string>
+    <string name="settings_mode2_timeout_change">修改单轮扫描超时，当前 %1$d 秒</string>
+</resources>

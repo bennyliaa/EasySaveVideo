@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_mode2_section_title">Site crawl budget (Mode 2)</string>
+    <string name="settings_mode2_section_note">Controls how many pages and seconds each Mode 2 scan round runs. You can continue scanning more pages after a round finishes.</string>
+    <string name="settings_mode2_max_pages_label">Total pages per round</string>
+    <string name="settings_mode2_max_pages_value">%1$d pages</string>
+    <string name="settings_mode2_max_pages_change">Change total pages per round, current %1$d pages</string>
+    <string name="settings_mode2_main_pages_label">Main site pages per round</string>
+    <string name="settings_mode2_main_pages_value">%1$d pages</string>
+    <string name="settings_mode2_main_pages_change">Change main site pages per round, current %1$d pages</string>
+    <string name="settings_mode2_timeout_label">Scan round timeout</string>
+    <string name="settings_mode2_timeout_value">%1$d s</string>
+    <string name="settings_mode2_timeout_change">Change scan round timeout, current %1$d seconds</string>
+</resources>

@@ -35,6 +35,7 @@ internal fun discoveryIntensityLabel(mode: DiscoveryMode): Int = when (mode) {
     EsvText(stringResource(R.string.settings_discovery_intensity), style = v.sectionTextStyle)
     DiscoveryIntensitySegmented(settings.mode, enabled) { onEdit(SettingsEdit.DiscoveryIntensity(it)) }
     EsvText(stringResource(R.string.settings_discovery_intensity_scope), style = v.captionTextStyle)
+    Mode2CrawlSettingsSection(settings, enabled, onEdit)
     EsvButton(stringResource(R.string.settings_discovery_defaults), { onEdit(SettingsEdit.DiscoveryDefaults) },
         enabled = enabled && settings != DiscoverySettings())
     EsvText(stringResource(R.string.settings_discovery_defaults_scope), style = v.captionTextStyle)
