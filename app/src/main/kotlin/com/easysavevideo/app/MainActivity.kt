@@ -1,13 +1,30 @@
 package com.easysavevideo.app
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.WindowInsets as ComposeWindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import com.easysavevideo.app.theme.LocalEsvVisuals
+import kotlinx.coroutines.delay
 import com.easysavevideo.app.vault.*
+import com.easysavevideo.app.safebox.SafeBoxAuthPhase
+import com.easysavevideo.app.safebox.SafeBoxScreen
+import com.easysavevideo.app.safebox.SafeBoxSettingsCard
 import com.easysavevideo.app.ui.RecordingSessionControls
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -60,12 +77,17 @@ import com.easysavevideo.app.ui.canClearBrowserDraft
 import com.easysavevideo.app.ui.ProviderManagementScreen
 import com.easysavevideo.app.save.saveRuntimeNoticeText
 import com.easysavevideo.app.save.AndroidSaveRuntime
+import com.easysavevideo.app.save.FullscreenSaveStatus
 import com.easysavevideo.app.library.destination.OrdinaryDestinationDialog
+import com.easysavevideo.app.library.destination.OrdinaryDestinationSelectionResult
 import com.easysavevideo.app.library.destination.AndroidFolderPickerHost
 import com.easysavevideo.app.save.SaveTaskScreen
 import com.easysavevideo.app.save.SaveSelectionDialog
 import com.easysavevideo.app.save.VerifiedMediaPreview
 import com.easysavevideo.app.save.LibraryMediaPreview
+import com.easysavevideo.app.save.CinemaVideoPlayerScreen
+import com.easysavevideo.app.save.PlaybackMediaInfo
+import com.easysavevideo.app.save.PlaybackSourceKind
 import com.easysavevideo.app.save.toPlaybackMediaInfo
 import com.easysavevideo.app.editor.editorEntryEnabled
 import com.easysavevideo.app.library.export.dispatchLibraryBatchRouteExit
@@ -84,6 +106,9 @@ import com.easysavevideo.app.library.exportSelectionIsCurrent
 import com.easysavevideo.app.library.thumbnail.AndroidLibraryThumbnails
 import com.easysavevideo.library.MediaReadRef
 import com.easysavevideo.library.MediaLifecycle
+import com.easysavevideo.app.recording.FullscreenRecordingPhase
+import com.easysavevideo.app.recording.FullscreenRecordingPolicy
+import com.easysavevideo.app.recording.FullscreenRecordingUiState
 import com.easysavevideo.app.recording.RecordingConsentController
 import com.easysavevideo.app.recording.RecordingScreen
 import com.easysavevideo.app.recording.RecordingPreviewHostDraw
@@ -91,6 +116,7 @@ import com.easysavevideo.app.recording.ui.AuthorizedRecordingRegionDialog
 import com.easysavevideo.app.recording.nativeregion.DefaultDisplayCaptureGeometry
 import com.easysavevideo.app.recording.ui.RecordingRegionSetup
 import com.easysavevideo.app.recording.ui.RecordingSelectionMode
+import com.easysavevideo.recording.RecordingAudioChoice
 import com.easysavevideo.save.MediaCommitReceipt
 import com.easysavevideo.core.model.TaskMethod
 import com.easysavevideo.app.discovery.AndroidDiscoveryController
@@ -103,6 +129,35 @@ import com.easysavevideo.core.model.*
 import com.easysavevideo.core.domain.EntitlementManager
 import com.easysavevideo.core.domain.FeatureGate
 import com.easysavevideo.app.entitlements.BuildEntitlements
+
+/** Shared top-center pill toast used for both in-progress save notice and save completion notice. */
+@Composable
+private fun GlobalSaveToastPill(
+    text: String,
+    failed: Boolean,
+) {
+    val toastVisuals = LocalEsvVisuals.current
+    Surface(
+        color = if (failed) toastVisuals.colors.error else toastVisuals.colors.elevated,
+        contentColor = if (failed) toastVisuals.colors.onAccent else toastVisuals.colors.text,
+        border = BorderStroke(
+            toastVisuals.borderWidth,
+            if (failed) toastVisuals.colors.error else toastVisuals.colors.accent,
+        ),
+        shape = RoundedCornerShape(999.dp),
+        shadowElevation = 6.dp,
+        modifier = Modifier.widthIn(max = 360.dp),
+    ) {
+        Text(
+            text = text,
+            color = if (failed) toastVisuals.colors.onAccent else toastVisuals.colors.text,
+            style = toastVisuals.captionTextStyle,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+        )
+    }
+}
 
 @OptIn(androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi::class)
 class MainActivity : ComponentActivity() {
@@ -204,6 +259,7 @@ class MainActivity : ComponentActivity() {
         if (preserveResume) suppressingDiscoverResumeReset = true
         try { dispatchEsvNavigation(controller.currentDestination?.route, destination, onLeaving = {
             newTabInputGeneration++
+            if (::saves.isInitialized) saves.dismissNotice()
             if (::browser.isInitialized) { browser.setJsDialogUiVisible(false); browser.setVideoPresenceUiVisible(false) }
             libraryBatchExportSelection=null
             discovery.setVisibility(isForeground, false)
@@ -267,8 +323,12 @@ class MainActivity : ComponentActivity() {
     private var pendingEditorCheckpoint by mutableStateOf<String?>(null)
     private val showingRecording get() = activeDestination == EsvDestination.RECORD
     private var recordingSelectionMode by mutableStateOf(RecordingSelectionMode.BASIC)
+    private var fullscreenRecordingRequestId by mutableStateOf<String?>(null)
+    private var fullscreenRecordingAllowSilentFallback = false
+    private var pendingSilentFullscreenRetry by mutableStateOf(false)
     // One-shot Discover quick-entry request; consumed by the next composed BrowserScreen.
     private var browserQuickPanel by mutableStateOf<com.easysavevideo.app.ui.BrowserQuickPanel?>(null)
+    private var pendingIncognitoNavigationUrl by mutableStateOf<String?>(null)
     // Set only when the activity is recreated for a configuration change while the browser was showing.
     private var resumeBrowserAfterConfiguration by mutableStateOf(false)
     private var previewReceiptState by mutableStateOf<MediaCommitReceipt?>(null)
@@ -297,6 +357,8 @@ class MainActivity : ComponentActivity() {
     private var filePrompt by mutableStateOf<SystemBrowserHost.FileChoice?>(null)
     private var choosing: SystemBrowserHost.FileChoice? = null
     private var settingsChanged = false
+    private var safeBoxSettingsChanged = false
+    private var showLegacyVaultMinutePolicy = false
     private var settingsReady by mutableStateOf(false)
     private val picker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val choice = choosing ?: return@registerForActivityResult
@@ -351,19 +413,31 @@ class MainActivity : ComponentActivity() {
             discovery.setTaskPriority(activity.saveActive, activity.recordingActive)
         }
         if (savedInstanceState == null && saves.currentRecordingId != null) {
-            initialDestination = EsvDestination.RECORD; activeDestination = initialDestination
+            initialDestination = EsvDestination.BROWSER; activeDestination = initialDestination
         }
         recordingConsent = RecordingConsentController(this,
             onGrant = { id, resultCode, data ->
+                if (id == fullscreenRecordingRequestId) fullscreenRecordingAllowSilentFallback = false
                 saves.receiveProjectionGrant(id, resultCode, data)
                 if (::privateRecording.isInitialized) privateRecording.grantOffered(id)
             }, onDenied = { id ->
+                if (id == fullscreenRecordingRequestId) {
+                    fullscreenRecordingRequestId = null
+                    fullscreenRecordingAllowSilentFallback = false
+                    if (!pendingSilentFullscreenRetry) browser.keepOrdinaryFullscreenAcrossPause = false
+                }
                 saves.abandonRecordingRequest(id)
                 if (::privateRecording.isInitialized) privateRecording.requestAbandoned(id)
             }, isRequestAllowed = saves::isRecordingRequestAllowed,
             onAudioDenied = { id ->
                 saves.recordingAudioPermissionDenied(id)
                 if (::privateRecording.isInitialized) privateRecording.requestAbandoned(id)
+                if (id == fullscreenRecordingRequestId && fullscreenRecordingAllowSilentFallback) {
+                    fullscreenRecordingRequestId = null
+                    fullscreenRecordingAllowSilentFallback = false
+                    pendingSilentFullscreenRetry = true
+                    browser.keepOrdinaryFullscreenAcrossPause = true
+                }
             }, requiresDefaultDisplay = saves::requiresDefaultDisplayRecording)
         persistence = BrowserPersistence(applicationContext, errorSink,
             acceptedVaultPolicy = { AndroidVaultRuntimeEntry.currentBinding()?.runtime?.acceptedAutoLockPolicy() },
@@ -541,6 +615,7 @@ class MainActivity : ComponentActivity() {
             }
             EsvLocaleHost(settings.appearance.language) {
             EsvThemeHost(darkTheme = settings.appearance.themeMode.useDark(isSystemInDarkTheme())) {
+            CompositionLocalProvider(com.easysavevideo.app.theme.LocalEsvDateFormat provides settings.appearance.dateFormat) {
                 val controller = rememberNavController()
                 val windowSize = calculateWindowSizeClass(this@MainActivity)
                 DisposableEffect(controller) {
@@ -581,6 +656,63 @@ class MainActivity : ComponentActivity() {
                     window.insetsController?.setSystemBarsAppearance(if (dark) 0 else lightBars, lightBars)
                 }
                 val fullscreen = browser.fullScreenView != null
+                val activeFullscreenRecordingId = saves.currentRecordingId
+                val fullscreenRecordingPhase = if (activeDestination == EsvDestination.BROWSER && fullscreen) {
+                    FullscreenRecordingPolicy.phaseFrom(
+                        snapshot = saves.recordingSnapshot,
+                        activeRecordingId = activeFullscreenRecordingId,
+                        consentInFlight = recordingConsent.requestInFlight,
+                    )
+                } else {
+                    FullscreenRecordingPhase.IDLE
+                }
+                val fullscreenRecordingState = FullscreenRecordingUiState(
+                    active = FullscreenRecordingPolicy.isActive(fullscreenRecordingPhase),
+                    phase = fullscreenRecordingPhase,
+                    canStart = !privateMode &&
+                        saves.ready &&
+                        saves.canStartSave(TaskMethod.RECORD) &&
+                        saves.currentRecordingId == null &&
+                        !recordingConsent.requestInFlight &&
+                        saves.destinations?.asking != true &&
+                        saves.destinations?.admitting != true,
+                    canPauseResume = saves.canPauseRecording(),
+                    effectiveDurationUs = saves.recordingSnapshot
+                        ?.takeIf { it.request?.requestId == activeFullscreenRecordingId }
+                        ?.effectiveDurationUs
+                        ?: 0L,
+                )
+                val latestLockOrientation by rememberUpdatedState(
+                    FullscreenRecordingPolicy.shouldLockOrientation(fullscreenRecordingState),
+                )
+                LaunchedEffect(isForeground, pendingSilentFullscreenRetry) {
+                    if (isForeground && pendingSilentFullscreenRetry) {
+                        pendingSilentFullscreenRetry = false
+                        startFullscreenRecording(RecordingAudioChoice.NONE)
+                    }
+                }
+                var wasFullscreenRecording by remember { mutableStateOf(false) }
+                LaunchedEffect(fullscreen, fullscreenRecordingState.phase, activeFullscreenRecordingId) {
+                    if (fullscreen &&
+                        fullscreenRecordingPhase in setOf(
+                            FullscreenRecordingPhase.RECORDING,
+                            FullscreenRecordingPhase.PAUSED,
+                            FullscreenRecordingPhase.RESUMING,
+                        ) &&
+                        fullscreenRecordingRequestId != null &&
+                        activeFullscreenRecordingId == fullscreenRecordingRequestId
+                    ) {
+                        wasFullscreenRecording = true
+                    } else if (!fullscreen && wasFullscreenRecording) {
+                        wasFullscreenRecording = false
+                        fullscreenRecordingRequestId?.takeIf { it == activeFullscreenRecordingId }?.let(saves::stopRecording)
+                    }
+                    if (activeFullscreenRecordingId == null && !recordingConsent.requestInFlight && !pendingSilentFullscreenRetry) {
+                        wasFullscreenRecording = false
+                        fullscreenRecordingRequestId = null
+                        browser.keepOrdinaryFullscreenAcrossPause = false
+                    }
+                }
                 var webFullscreenLandscape by remember { mutableStateOf(false) }
                 var webFullscreenManualLock by remember { mutableStateOf<Boolean?>(null) }
                 LaunchedEffect(fullscreen) {
@@ -593,7 +725,7 @@ class MainActivity : ComponentActivity() {
                     val listener = if (fullscreen) {
                         object : android.view.OrientationEventListener(this@MainActivity) {
                             override fun onOrientationChanged(orientation: Int) {
-                                if (orientation == ORIENTATION_UNKNOWN) return
+                                if (orientation == ORIENTATION_UNKNOWN || latestLockOrientation) return
                                 val physicalLandscape = when {
                                     orientation in 65..115 || orientation in 245..295 -> true
                                     orientation <= 25 || orientation >= 335 -> false
@@ -617,7 +749,7 @@ class MainActivity : ComponentActivity() {
                     } else null
                     onDispose { listener?.disable() }
                 }
-                DisposableEffect(fullscreen, webFullscreenLandscape) {
+                DisposableEffect(fullscreen) {
                     val previousCutoutMode = window.attributes.layoutInDisplayCutoutMode
                     if (fullscreen) {
                         window.insetsController?.let { controller ->
@@ -628,11 +760,6 @@ class MainActivity : ComponentActivity() {
                             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                         }
                         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        requestedOrientation = if (webFullscreenLandscape) {
-                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                        } else {
-                            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                        }
                     } else {
                         window.insetsController?.show(WindowInsets.Type.systemBars())
                         window.attributes = window.attributes.apply {
@@ -648,6 +775,15 @@ class MainActivity : ComponentActivity() {
                         }
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                }
+                LaunchedEffect(fullscreen, webFullscreenLandscape) {
+                    if (fullscreen) {
+                        requestedOrientation = if (webFullscreenLandscape) {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        } else {
+                            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        }
                     }
                 }
                 val repository = saves.libraryRepository
@@ -752,8 +888,29 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(saves.ready, showingSaveTasks, showingLibrary) {
                     if (showingSaveTasks && !showingLibrary) saves.refreshLibraryDisposition()
                 }
+                LaunchedEffect(saves.safeBox, settings.safeBox) {
+                    saves.safeBox?.applySettings(settings.safeBox)
+                }
+                LaunchedEffect(saves.safeBox?.state?.libraryRefreshGeneration, library) {
+                    if ((saves.safeBox?.state?.libraryRefreshGeneration ?: 0) > 0) {
+                        library?.refresh()
+                    }
+                }
                 LaunchedEffect(saves.downloadedPageUrls) {
                     discovery.updateDownloadedPageUrls(saves.downloadedPageUrls)
+                }
+                val observedBrowserPageKey = browser.state.selectedTab?.let { tab ->
+                    Triple(tab.context.tabId, tab.epoch, tab.address?.value?.substringBefore('#'))
+                }
+                var lastObservedBrowserPageKey by remember { mutableStateOf(observedBrowserPageKey) }
+                LaunchedEffect(observedBrowserPageKey) {
+                    if (observedBrowserPageKey != null && observedBrowserPageKey != lastObservedBrowserPageKey) {
+                        val previous = lastObservedBrowserPageKey
+                        lastObservedBrowserPageKey = observedBrowserPageKey
+                        if (previous != null) {
+                            saves.dismissNotice()
+                        }
+                    }
                 }
                 LaunchedEffect(isForeground, showingDiscovery, showingProviderManagement, showingLibrary, showingSaveTasks, showingRecording, showingEditor, previewReceipt, libraryPreviewReference) {
                     discovery.setVisibility(isForeground, showingDiscovery && !showingProviderManagement && !showingLibrary && !showingSaveTasks &&
@@ -767,12 +924,17 @@ class MainActivity : ComponentActivity() {
                 }
                 val libraryReference = libraryPreviewReference
                 val receipt = previewReceipt
+                val safeBoxVideoPreview = if (activeDestination == EsvDestination.SAFEBOX) {
+                    saves.safeBox?.state?.openMediaPreview?.takeIf { it.isVideo }
+                } else {
+                    null
+                }
                 Column(Modifier.fillMaxSize()) {
                 // While the recording panel is shown it owns the bottom navigation-bar inset.
                 Box(Modifier.weight(1f).then(if (recordingUi != null)
                     Modifier.consumeWindowInsets(ComposeWindowInsets.navigationBars) else Modifier)) {
                 EsvAppShell(controller, initialDestination, windowSize,
-                    chromeVisible = !previewHost && receipt == null && libraryReference == null && !fullscreen,
+                    chromeVisible = !previewHost && receipt == null && libraryReference == null && safeBoxVideoPreview == null && !fullscreen,
                     navigationEnabled = editor?.state?.busy != true && filePrompt == null &&
                         routeContentReady &&
                         saves.selection == null && saves.hlsPreparation == null && !saves.preparingStream &&
@@ -812,6 +974,9 @@ class MainActivity : ComponentActivity() {
                         library?.state?.items?.firstOrNull { it.itemId == receipt.mediaId },
                     ))
                 else if (libraryReference != null) {
+                    LaunchedEffect(libraryReference) {
+                        AndroidLibraryThumbnails.touchCached(libraryReference)
+                    }
                     val readyItems = library?.state?.items?.filter { it.lifecycle == MediaLifecycle.READY }.orEmpty()
                     val currentIndex = readyItems.indexOfFirst { it.readRef() == libraryReference }
                     val currentItem = readyItems.getOrNull(currentIndex)
@@ -820,23 +985,50 @@ class MainActivity : ComponentActivity() {
                         mediaInfo = currentItem?.toPlaybackMediaInfo(currentIndex, readyItems.size),
                         onPrevious = if (currentIndex > 0) ({ libraryPreviewReference = readyItems[currentIndex - 1].readRef() }) else null,
                         onNext = if (currentIndex in 0 until readyItems.lastIndex) ({ libraryPreviewReference = readyItems[currentIndex + 1].readRef() }) else null,
-                        onShare = if (exports == null || currentItem == null) null else ({
-                            libraryPreviewReference = null
-                            libraryExportPreferred = LibraryExportDestination.SHARE
-                            libraryExportReference = libraryReference
-                        }),
+                        onLoopToFirst = if (readyItems.size > 1 && currentIndex == readyItems.lastIndex) ({ libraryPreviewReference = readyItems.first().readRef() }) else null,
+                        onShare = null,
                         onExport = if (exports == null || currentItem == null) null else ({
                             libraryPreviewReference = null
                             libraryExportPreferred = null
                             libraryExportReference = libraryReference
                         }),
-                        onEdit = if (editor == null || currentItem == null || !settingsReady ||
-                            !editorEntryEnabled(true, saves.editorInitializationStatus)) null else ({
+                        onEdit = if (saves.libraryVideoCropTrim == null || currentItem == null || !settingsReady) null else ({
                             libraryPreviewReference = null
-                            editor.open(currentItem, readyItems, settings.editor)
-                            navigate(EsvDestination.EDITOR)
                             libraryExportReference = null
+                            saves.libraryVideoCropTrim?.openSession(currentItem.readRef(), currentItem.displayName)
+                            if (activeDestination != EsvDestination.LIBRARY) navigate(EsvDestination.LIBRARY)
                         }))
+                }
+                else if (safeBoxVideoPreview != null && route == EsvDestination.SAFEBOX) {
+                    val sb = saves.safeBox
+                    if (sb != null) {
+                        CinemaVideoPlayerScreen(
+                            identity = safeBoxVideoPreview.tempPlainPath,
+                            isForeground = isForeground,
+                            openPublishedMedia = { java.io.FileInputStream(java.io.File(safeBoxVideoPreview.tempPlainPath)) },
+                            onBack = { sb.closeViewer() },
+                            onReleaseUnconfirmed = saves::previewReleaseUnconfirmed,
+                            mediaInfo = PlaybackMediaInfo(
+                                title = safeBoxVideoPreview.fileName,
+                                sourceKind = PlaybackSourceKind.LIBRARY,
+                                sizeBytes = safeBoxVideoPreview.sizeBytes.takeIf { it > 0L },
+                                durationMillis = safeBoxVideoPreview.durationMs.takeIf { it > 0L },
+                                width = safeBoxVideoPreview.width.takeIf { it > 0 },
+                                height = safeBoxVideoPreview.height.takeIf { it > 0 },
+                                createdAtMillis = safeBoxVideoPreview.updatedAtMs.takeIf { it > 0L },
+                                playlistIndex = safeBoxVideoPreview.playlistIndex,
+                                playlistCount = safeBoxVideoPreview.playlistCount,
+                            ),
+                            onPrevious = if (safeBoxVideoPreview.playlistIndex > 0) ({ sb.openAdjacentVideo(-1) }) else null,
+                            onNext = if (safeBoxVideoPreview.playlistIndex < safeBoxVideoPreview.playlistCount - 1) ({ sb.openAdjacentVideo(1) }) else null,
+                            onLoopToFirst = if (safeBoxVideoPreview.playlistCount > 1 && safeBoxVideoPreview.playlistIndex == safeBoxVideoPreview.playlistCount - 1) ({ sb.openFirstVideoInFolder() }) else null,
+                            onExport = {
+                                val targetId = safeBoxVideoPreview.itemId
+                                sb.closeViewer()
+                                sb.requestExportFromPlayer(targetId)
+                            },
+                        )
+                    }
                 }
                 else if (route == EsvDestination.EDITOR && editor != null) {
                     // Capture this composition's exact entry, not a route string that can be reused.
@@ -871,15 +1063,25 @@ class MainActivity : ComponentActivity() {
                     LibraryScreen(library,
                         onBack = { libraryExportReference = null; libraryBatchExportSelection=null; backTo() },
                         onPreview = { libraryPreviewReference = it },
-                        onOpenVault = if (!AndroidVaultRuntimeEntry.ENABLED || vaultHost == null) null else {
-                            { navigate(EsvDestination.VAULT) }
-                        },
-                        onMoveToVault = if (!AndroidVaultRuntimeEntry.ENABLED || vaultHost == null) null else { ref ->
+                        onOpenVault = { navigate(EsvDestination.SAFEBOX) },
+                        onMoveToVault = { ref ->
                             if (isForeground && activeDestination == EsvDestination.LIBRARY && libraryPreviewReference == null &&
                                 previewReceipt == null && editor?.state?.busy != true && exports?.state?.busy != true &&
-                                !isDestroyed && !isFinishing && vaultHost?.runtime?.queueMoveToVault(ref) == true) {
+                                !isDestroyed && !isFinishing) {
+                                val targetItem = library.state.items.firstOrNull { it.readRef() == ref }
+                                val sb = saves.safeBox
+                                if (sb != null && targetItem != null && sb.state.phase == SafeBoxAuthPhase.UNLOCKED) {
+                                    val locCtx = esvLocalizedContext(this@MainActivity, resources.configuration, settings.appearance.language)
+                                    sb.importFromMediaLibrary(
+                                        items = listOf(targetItem),
+                                        removeOriginal = true,
+                                        libraryRepo = repository,
+                                        rootLabel = locCtx.getString(R.string.sbox_root_folder),
+                                        localizedCtx = locCtx,
+                                    )
+                                }
                                 library.dismissSelection(); libraryExportReference = null; libraryBatchExportSelection = null
-                                navigate(EsvDestination.VAULT)
+                                navigate(EsvDestination.SAFEBOX)
                             }
                         },
                         onEdit = if (editor == null || !settingsReady) null else { item ->
@@ -894,7 +1096,11 @@ class MainActivity : ComponentActivity() {
                                 saves.segmentRecording?.previewActive != true &&
                                 saves.libraryExports === expected && !isDestroyed && !isFinishing
                         },
-                        editorDiagnostic = saves.editorInitializationDiagnostic)
+                        editorDiagnostic = saves.editorInitializationDiagnostic,
+                        blackBorderCrop = saves.libraryBlackBorderCrop,
+                        videoCropTrim = saves.libraryVideoCropTrim,
+                        blackBorderCropSaveMode = settings.editor.blackBorderCropSaveMode,
+                        libraryRepository = repository)
                     val batchSelection=libraryBatchExportSelection
                     if(exports!=null && batchSelection!=null && isForeground) {
                         LibraryBatchExportDialog(batchSelection,batchSelectionIsCurrent(batchSelection,library.state),!exports.state.busy,
@@ -911,6 +1117,14 @@ class MainActivity : ComponentActivity() {
                                             isForeground && showingLibrary && libraryPreviewReference==null && !isDestroyed && !isFinishing &&
                                                 batchSelectionIsCurrent(batchSelection,library.state)
                                         })
+                                        LibraryExportDestination.SAFEBOX -> {
+                                            val sb = saves.safeBox
+                                            if (sb != null) {
+                                                val locCtx = esvLocalizedContext(this@MainActivity, resources.configuration, settings.appearance.language)
+                                                sb.exportFromMediaLibraryToRoot(batchSelection.items, locCtx.getString(R.string.sbox_root_folder), locCtx)
+                                                navigate(EsvDestination.SAFEBOX)
+                                            }
+                                        }
                                     }
                                 }
                             },onDismiss={libraryBatchExportSelection=null})
@@ -934,6 +1148,14 @@ class MainActivity : ComponentActivity() {
                                             check(isForeground && showingLibrary && libraryPreviewReference == null && !isDestroyed && !isFinishing) { "EXPORT_UI_UNAVAILABLE" }
                                             startActivity(intent)
                                         }
+                                        LibraryExportDestination.SAFEBOX -> {
+                                            val sb = saves.safeBox
+                                            if (sb != null) {
+                                                val locCtx = esvLocalizedContext(this@MainActivity, resources.configuration, settings.appearance.language)
+                                                sb.exportFromMediaLibraryToRoot(listOf(exportItem), locCtx.getString(R.string.sbox_root_folder), locCtx)
+                                                navigate(EsvDestination.SAFEBOX)
+                                            }
+                                        }
                                     }
                                 }
                             }, onDismiss = { libraryExportReference = null }, preferred = libraryExportPreferred)
@@ -941,8 +1163,8 @@ class MainActivity : ComponentActivity() {
                 }
                 else if (route == EsvDestination.LIBRARY) LibraryUnavailableScreen(onBack = { backTo() })
                 else if (route == EsvDestination.RECORD) RecordingScreen(saves.recordingSnapshot,
-                    initialSelectionMode = recordingSelectionMode,
-                    onSelectionModeChange = { recordingSelectionMode = it },
+                    initialSelectionMode = RecordingSelectionMode.BASIC,
+                    onSelectionModeChange = { recordingSelectionMode = RecordingSelectionMode.BASIC },
                     onCreationSelectionChanged = { saves.destinations?.cancelSelection() },
                     effectiveDurationUs = saves.recordingSnapshot?.effectiveDurationUs,
                     consent = recordingConsent, canStart = !privateMode && saves.ready && saves.canStartSave(TaskMethod.RECORD) && saves.currentRecordingId == null,
@@ -962,7 +1184,8 @@ class MainActivity : ComponentActivity() {
                                 evaluationRecordingPage === evaluationPage && (evaluationPage == null || evaluationPage.current())) {
                                 val evaluation = evaluationPage?.let { saves.armRecordingEvaluation(admission, it) }
                                 if (evaluationRecordingPage === evaluationPage) evaluationRecordingPage = null
-                                val id = saves.prepareRecording(choice, bounds.width(), bounds.height(), density, admission)
+                                val recPageUrl = if (!browser.isPrivateMode) browser.state.selectedTab?.takeIf { !it.incognito }?.address?.value else null
+                                val id = saves.prepareRecording(choice, bounds.width(), bounds.height(), density, admission, sourcePageUrl = recPageUrl)
                                 if (id != null) recordingConsent.begin(id, choice == com.easysavevideo.recording.RecordingAudioChoice.INTERNAL)
                                 else evaluation?.let(saves::abandonRecordingEvaluation)
                             }
@@ -1046,9 +1269,17 @@ class MainActivity : ComponentActivity() {
                             !browser.pickerInFlight && !browser.hasPendingFileChoice && browser.jsDialog == null && browser.fullScreenView == null
                     },
                     onBrowser = { navigate(EsvDestination.BROWSER) },
+                    onOpenSourceInMode1 = { url ->
+                        saves.dismissNotice()
+                        browser.dismissNotice()
+                        discovery.setSiteSearchMode(false)
+                        discovery.updateRememberedAddressDraft(url)
+                        browser.navigateFromList(url)
+                        navigate(EsvDestination.BROWSER)
+                    },
                     // "Back to browsing" returns to the open browser tab; the root switch already discarded it from the back stack.
                     onBack = { if (browsingReturnTarget(browser.state.tabs.size) == EsvDestination.BROWSER) navigate(EsvDestination.BROWSER) else backTo() },
-                    onRecord = { navigate(EsvDestination.RECORD) },
+                    onRecord = null,
                     onLibrary = { navigate(EsvDestination.LIBRARY); discovery.setVisibility(false, false) },
                     onPreview = { record -> previewReceipt = record.receipt })
                 else if (route == EsvDestination.SOURCES) {
@@ -1118,14 +1349,7 @@ class MainActivity : ComponentActivity() {
                         com.easysavevideo.app.save.SaveStopCardPreview()
                         com.easysavevideo.app.library.VaultLockedPreviewEntry()
                     } },
-                    onEvaluateCandidate = if (!BuildConfig.DEBUG) null else { target, candidate, lifecycle ->
-                        val sourceCurrent = { isForeground && activeDestination == EsvDestination.DISCOVER && !isDestroyed && !isFinishing &&
-                            !saves.scanning && saves.selection == null && !saves.preparingStream && saves.hlsPreparation == null &&
-                            saves.destinations?.asking != true && saves.segmentRecording?.previewActive != true &&
-                            previewReceipt == null && libraryPreviewReference == null && lifecycle == discovery.cardNavigationLifecycle && discovery.candidateUrl(target, candidate) != null }
-                        if (sourceCurrent() && browser.openEvaluationCandidate(candidate, discovery.state.demo, sourceCurrent) && sourceCurrent())
-                            navigate(EsvDestination.BROWSER)
-                    },
+                    onEvaluateCandidate = null,
                     addressVisit = addressVisit, addressAction = addressAction, canOpenAddress = addressPresentationCurrent,
                     canEditAddress = { canClearBrowserDraft(addressTab, browser.state.selectedTab, addressRevision,
                         browser.saveInspectionRevision, addressPresentationCurrent()) },
@@ -1136,6 +1360,7 @@ class MainActivity : ComponentActivity() {
                             val sourceCurrent = { addressPresentationCurrent() && draftCurrent() }
                             val accepted = browser.openOrdinaryAddress(input, checkNotNull(addressTab).context,
                                 addressTab.epoch, addressRevision, sourceCurrent)
+                            if (accepted && sourceCurrent()) { saves.dismissNotice(); browser.dismissNotice() }
                             if (accepted && sourceCurrent()) navigate(EsvDestination.BROWSER)
                             accepted
                         }
@@ -1159,6 +1384,18 @@ class MainActivity : ComponentActivity() {
                     onHistory = { browserQuickPanel = com.easysavevideo.app.ui.BrowserQuickPanel.HISTORY; navigate(EsvDestination.BROWSER); discovery.setVisibility(isForeground, false) },
                     onBookmarks = { browserQuickPanel = com.easysavevideo.app.ui.BrowserQuickPanel.BOOKMARKS; navigate(EsvDestination.BROWSER); discovery.setVisibility(isForeground, false) },
                     onIncognito = { browserQuickPanel = com.easysavevideo.app.ui.BrowserQuickPanel.INCOGNITO; navigate(EsvDestination.BROWSER); discovery.setVisibility(isForeground, false) },
+                    ordinaryHistory = ordinaryHistory,
+                    bookmarks = bookmarks,
+                    onOpenIncognitoUrl = { url ->
+                        saves.dismissNotice()
+                        browser.dismissNotice()
+                        pendingIncognitoNavigationUrl = url
+                        if (!browser.isPrivateMode) {
+                            browserQuickPanel = com.easysavevideo.app.ui.BrowserQuickPanel.INCOGNITO
+                        }
+                        discovery.setVisibility(isForeground, false)
+                        navigate(EsvDestination.BROWSER)
+                    },
                     onOpen = { request ->
                         com.easysavevideo.app.discovery.dispatchDiscoveryCardOpen(request, { discovery.state },
                             { discovery.cardNavigationLifecycle },
@@ -1171,14 +1408,26 @@ class MainActivity : ComponentActivity() {
                             showBrowser = { navigate(EsvDestination.BROWSER) },
                             recordOpened = { page, result -> discovery.recordSeen(page, result, SeenEvent.OPENED) })
                     }, onLibrary = { navigate(EsvDestination.LIBRARY); discovery.setVisibility(false, false) }, onLink = { url ->
+                        saves.dismissNotice(); browser.dismissNotice()
                         discovery.setVisibility(isForeground, false); browser.navigateFromList(url); navigate(EsvDestination.BROWSER)
                     })
+                }
+                else if (route == EsvDestination.SAFEBOX) {
+                    val sb = saves.safeBox
+                    if (sb != null) {
+                        SafeBoxScreen(
+                            runtime = sb,
+                            libraryItems = library?.state?.items.orEmpty(),
+                            libraryRepository = repository,
+                            onOpenSettings = { navigate(EsvDestination.SETTINGS) },
+                        )
+                    }
                 }
                 else if (route == EsvDestination.VAULT) {
                     if (AndroidVaultRuntimeEntry.ENABLED && vaultPresentation) vaultHost?.let { VaultRuntimePage(it) }
                 }
                 else if (route == EsvDestination.SETTINGS) EsvSettingsScreen(settings,
-                    onVault = { navigate(EsvDestination.VAULT) },
+                    onVault = { navigate(EsvDestination.SAFEBOX) },
                     onChange = { edit ->
                         val value = if (edit is SettingsEdit.DiscoveryEdit)
                             applyDiscoverySettingsEdit(settings, edit, settingsReady && persistence.settingsLoaded, isForeground, !isDestroyed && !isFinishing,
@@ -1202,6 +1451,10 @@ class MainActivity : ComponentActivity() {
                         if (value != null) {
                             val changedNetwork = edit is SettingsEdit.WifiOnly
                             if (changedNetwork) saves.updateSaveSettings(value.save)
+                            if (edit is SettingsEdit.SafeBoxAutoLockHours || edit is SettingsEdit.SafeBoxLockOnBackground) {
+                                safeBoxSettingsChanged = true
+                                saves.safeBox?.applySettings(value.safeBox)
+                            }
                             settingsChanged = true; settings = value
                             if (edit is SettingsEdit.Language) saves.updateRecordingNotificationLanguage(settings.appearance.language)
                             if (edit is SettingsEdit.BrowserEdit) browser.applySettings(value.browser)
@@ -1252,6 +1505,12 @@ class MainActivity : ComponentActivity() {
                             enabled = canUsePrivacy(),
                             onClearAll = discovery::clearAllMode2ScanRecords,
                         )
+                        com.easysavevideo.app.ui.shell.AppLogAndCacheSettingsSection(
+                            context = applicationContext,
+                            errorSink = errorSink,
+                            enabled = canUsePrivacy(),
+                            clearBrowserCache = browser::clearCacheWithResult,
+                        )
                         } else {
                         // This lifetime belongs to the composed Privacy section, not the whole Settings route.
                         val policyBinding = vaultBinding
@@ -1266,7 +1525,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         DisposableEffect(policyActions) { onDispose { policyActions.close() } }
-                        VaultAutoLockSettingsDetail(settings.vaultAutoLockPolicy,
+                        if (showLegacyVaultMinutePolicy) VaultAutoLockSettingsDetail(settings.vaultAutoLockPolicy,
                             enabled = policyActions.isCurrent(),
                             available = AndroidVaultRuntimeEntry.ENABLED && policyBinding != null,
                             loadFailed = settingsReadFailed,
@@ -1280,6 +1539,19 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             } })
+                        SafeBoxSettingsCard(
+                            settings = settings.safeBox,
+                            enabled = canUsePrivacy() && settingsReady && persistence.settingsLoaded,
+                            onChange = { edit ->
+                                edit.applyTo(settings)?.let { updated ->
+                                    safeBoxSettingsChanged = true
+                                    settingsChanged = true
+                                    settings = updated
+                                    saves.safeBox?.applySettings(updated.safeBox)
+                                    persistence.saveSettings(updated)
+                                }
+                            },
+                        )
                         }
                     },
                     onSources = ::openProviderManagement, onBack = { backTo() },
@@ -1300,6 +1572,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }, settingsEditable = settingsReady && persistence.settingsLoaded && isForeground && activeDestination == EsvDestination.BROWSER,
                     quickPanel = browserQuickPanel, onQuickPanelHandled = { browserQuickPanel = null },
+                    pendingIncognitoUrl = pendingIncognitoNavigationUrl,
+                    onPendingIncognitoUrlConsumed = { pendingIncognitoNavigationUrl = null },
                     resumeAfterConfiguration = resumeBrowserAfterConfiguration, onResumeHandled = { resumeBrowserAfterConfiguration = false },
                     filePrompt = filePrompt,
                     onFileCancel = { choice ->
@@ -1322,11 +1596,16 @@ class MainActivity : ComponentActivity() {
                     onManageProviders = ::openProviderManagement,
                     onSave = { saves.inspectFromUserClick(browser) },
                     onFullscreenSave = { saves.saveInBackgroundFromFullscreen(browser) },
-                    onNavigateBack = { backTo(EsvDestination.DISCOVER) },
-                    onRecording = {
-                        evaluationRecordingPage = if (BuildConfig.DEBUG && !browser.isPrivateMode && saves.canStartSave(TaskMethod.RECORD)) browser.beginEvaluationPage() else null
-                        if (browser.isPrivateMode) privateRecording.configure() else navigate(EsvDestination.RECORD)
+                    fullscreenRecordingState = fullscreenRecordingState,
+                    onFullscreenStartRecording = { startFullscreenRecording(RecordingAudioChoice.INTERNAL) },
+                    onFullscreenPauseRecording = { saves.currentRecordingId?.let(saves::pauseRecording) },
+                    onFullscreenResumeRecording = { saves.currentRecordingId?.let(saves::resumeRecording) },
+                    onFullscreenStopRecording = { saves.currentRecordingId?.let(saves::stopRecording) },
+                    onFullscreenDiscardRecording = {
+                        recordingConsent.cancel()
+                        saves.currentRecordingId?.let(saves::cancel)
                     },
+                    onNavigateBack = { backTo(EsvDestination.DISCOVER) },
                     onSaveTasks = { navigate(EsvDestination.TASKS) },
                     onLibrary = { navigate(EsvDestination.LIBRARY); discovery.setVisibility(false, false) },
                     saveScanning = saves.scanning,
@@ -1345,6 +1624,58 @@ class MainActivity : ComponentActivity() {
                 }
                 // This exact native slot is outside NavHost; route/status disposal cannot destroy a live Surface.
                 vaultHost?.let { VaultPlaybackSurfaceHost(it) }
+                val suppressToastsForRecording = fullscreen &&
+                    FullscreenRecordingPolicy.shouldSuppressCaptureOverlays(fullscreenRecordingPhase)
+                val globalCompletionToast = saves.completionToast
+                LaunchedEffect(globalCompletionToast?.id, suppressToastsForRecording) {
+                    val current = globalCompletionToast ?: return@LaunchedEffect
+                    if (suppressToastsForRecording) return@LaunchedEffect
+                    delay(3_000L)
+                    saves.dismissCompletionToast(current.id)
+                }
+                val globalFullscreenSaveToast = saves.fullscreenSaveToast
+                LaunchedEffect(globalFullscreenSaveToast?.id, suppressToastsForRecording) {
+                    val current = globalFullscreenSaveToast ?: return@LaunchedEffect
+                    if (suppressToastsForRecording) return@LaunchedEffect
+                    delay(3_000L)
+                    saves.dismissFullscreenSaveToast(current.id)
+                }
+                if (!suppressToastsForRecording && (globalCompletionToast != null || globalFullscreenSaveToast != null)) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .zIndex(20f)
+                            .statusBarsPadding()
+                            .padding(top = if (fullscreen) 56.dp else 12.dp, start = 16.dp, end = 16.dp),
+                    ) {
+                        globalFullscreenSaveToast?.let { saveToast ->
+                            val failed = saveToast.status != FullscreenSaveStatus.SAVING
+                            val statusTextRes = when (saveToast.status) {
+                                FullscreenSaveStatus.SAVING -> R.string.fullscreen_save_status_saving
+                                FullscreenSaveStatus.UNSUPPORTED_USE_RECORD -> R.string.fullscreen_save_status_unsupported_use_record
+                                FullscreenSaveStatus.WIFI_REQUIRED -> R.string.fullscreen_save_status_wifi_required
+                                FullscreenSaveStatus.FAILED -> R.string.fullscreen_save_status_failed
+                            }
+                            GlobalSaveToastPill(
+                                text = stringResource(statusTextRes),
+                                failed = failed,
+                            )
+                        }
+                        globalCompletionToast?.let { completion ->
+                            GlobalSaveToastPill(
+                                text = stringResource(
+                                    if (completion.succeeded) R.string.global_save_completed_toast
+                                    else R.string.global_save_failed_toast,
+                                    completion.displayName,
+                                    completion.format,
+                                ),
+                                failed = !completion.succeeded,
+                            )
+                        }
+                    }
+                }
                 } // Route viewport; controls stay reachable on every ordinary/private route.
                 if (recordingUi != null) RecordingSessionControls(recordingUi)
                 }
@@ -1365,6 +1696,7 @@ class MainActivity : ComponentActivity() {
             }
             }
             }
+            }
         }
         persistence.start { loaded, checkpoint, failed ->
             if (!settingsChanged) { settings = loaded }
@@ -1377,8 +1709,10 @@ class MainActivity : ComponentActivity() {
             if (persistence.settingsLoaded) {
                 settings = settings.copy(save = saves.initializeSaveSettings(loaded.save),
                     vaultAutoLockPolicy = vaultBinding?.runtime?.initializeAutoLockPolicy(loaded.vaultAutoLockPolicy)
-                        ?: loaded.vaultAutoLockPolicy)
+                        ?: loaded.vaultAutoLockPolicy,
+                    safeBox = if (safeBoxSettingsChanged) settings.safeBox else loaded.safeBox)
             }
+            saves.safeBox?.applySettings(settings.safeBox)
             if (settingsChanged && persistence.settingsLoaded) persistence.saveSettings(settings)
             saves.updateRecordingNotificationLanguage(settings.appearance.language)
             settingsReady = true
@@ -1426,6 +1760,96 @@ class MainActivity : ComponentActivity() {
         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address.value)).addCategory(Intent.CATEGORY_BROWSABLE)) }
         catch (_: ActivityNotFoundException) { browser.showNotice(runtimeText.get(RuntimeMessageCopy.MAIN_SYSTEM_BROWSER_UNAVAILABLE)) }
     }
+    private fun startFullscreenRecording(audioChoice: RecordingAudioChoice) {
+        if (browser.isPrivateMode) {
+            privateRecording.configure()
+            return
+        }
+        if (!isForeground ||
+            activeDestination != EsvDestination.BROWSER ||
+            browser.fullScreenView == null ||
+            !saves.ready ||
+            !saves.canStartSave(TaskMethod.RECORD) ||
+            saves.currentRecordingId != null ||
+            recordingConsent.requestInFlight ||
+            saves.destinations?.asking == true ||
+            saves.destinations?.admitting == true ||
+            isDestroyed ||
+            isFinishing
+        ) {
+            return
+        }
+        val bounds = windowManager.maximumWindowMetrics.bounds
+        val density = resources.configuration.densityDpi
+        val defaultTitle = esvLocalizedContext(this, resources.configuration, settings.appearance.language)
+            .getString(R.string.fullscreen_record_default_title)
+        val pageTitle = browser.state.selectedTab?.title?.takeIf { it.isNotBlank() } ?: defaultTitle
+        val evaluationPage = if (BuildConfig.DEBUG && !browser.isPrivateMode && saves.canStartSave(TaskMethod.RECORD)) browser.beginEvaluationPage() else null
+        browser.keepOrdinaryFullscreenAcrossPause = true
+        val destinations = saves.destinations
+        if (destinations == null) {
+            browser.keepOrdinaryFullscreenAcrossPause = false
+            saves.emitFullscreenRecordingFailedToast()
+            return
+        }
+        destinations.selectNonInteractive(
+            isCurrent = {
+                !browser.isPrivateMode &&
+                    isForeground &&
+                    activeDestination == EsvDestination.BROWSER &&
+                    browser.fullScreenView != null &&
+                    !isDestroyed &&
+                    !isFinishing &&
+                    saves.currentRecordingId == null
+            },
+            onTerminal = { result ->
+                if (result !is OrdinaryDestinationSelectionResult.Accepted) {
+                    if (!pendingSilentFullscreenRetry) browser.keepOrdinaryFullscreenAcrossPause = false
+                    saves.emitFullscreenRecordingFailedToast()
+                }
+            },
+            accepted = { admission ->
+                if (!browser.isPrivateMode &&
+                    isForeground &&
+                    activeDestination == EsvDestination.BROWSER &&
+                    browser.fullScreenView != null &&
+                    !isDestroyed &&
+                    !isFinishing &&
+                    saves.currentRecordingId == null
+                ) {
+                    val evaluation = evaluationPage?.takeIf { it.current() }?.let { saves.armRecordingEvaluation(admission, it) }
+                    val fullscreenPageUrl = if (!browser.isPrivateMode) browser.state.selectedTab?.takeIf { !it.incognito }?.address?.value else null
+                    val id = saves.prepareRecording(
+                        choice = audioChoice,
+                        width = bounds.width(),
+                        height = bounds.height(),
+                        density = density,
+                        admission = admission,
+                        displayTitle = pageTitle,
+                        sourcePageUrl = fullscreenPageUrl,
+                    )
+                    if (id != null) {
+                        fullscreenRecordingRequestId = id
+                        fullscreenRecordingAllowSilentFallback = (audioChoice == RecordingAudioChoice.INTERNAL)
+                        if (!recordingConsent.begin(id, audioChoice == RecordingAudioChoice.INTERNAL)) {
+                            if (fullscreenRecordingRequestId == id) {
+                                fullscreenRecordingRequestId = null
+                                fullscreenRecordingAllowSilentFallback = false
+                                if (!pendingSilentFullscreenRetry) browser.keepOrdinaryFullscreenAcrossPause = false
+                            }
+                            evaluation?.let(saves::abandonRecordingEvaluation)
+                        }
+                    } else {
+                        evaluation?.let(saves::abandonRecordingEvaluation)
+                        browser.keepOrdinaryFullscreenAcrossPause = false
+                        saves.emitFullscreenRecordingFailedToast()
+                    }
+                } else {
+                    browser.keepOrdinaryFullscreenAcrossPause = false
+                }
+            },
+        )
+    }
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("esv_destination", activeDestination.route)
         // A configuration change recreates the WebView; reopen the current address once (never a save).
@@ -1456,6 +1880,14 @@ class MainActivity : ComponentActivity() {
         }
         if (::saves.isInitialized) saves.segmentRecording?.setPreviewHostFocused(hasFocus)
     }
+    override fun onStart() {
+        super.onStart()
+        if (::saves.isInitialized) saves.safeBox?.onAppForegrounded()
+    }
+    override fun onStop() {
+        if (!isChangingConfigurations && ::saves.isInitialized) saves.safeBox?.onAppBackgrounded()
+        super.onStop()
+    }
     override fun onResume() { super.onResume(); libraryResumeSequence++; isForeground = true;
         vaultHost?.let { host ->
             host.attach()
@@ -1477,6 +1909,7 @@ class MainActivity : ComponentActivity() {
         filePrompt = null // Host.pause retires only non-picker choices; picker identity stays in choosing.
         newTabInputGeneration++; evaluationExport?.onPause(); if (::diagnostics.isInitialized) diagnostics.onPause(); if (::providerManagement.isInitialized) providerManagement.setActive(false); if (::saves.isInitialized) { saves.editor?.setForeground(false); saves.libraryExports?.cancelBatchForBackground() }; libraryExportReference = null; libraryBatchExportSelection=null; isForeground = false; if (::saves.isInitialized) saves.setForeground(false); if (::discovery.isInitialized) discovery.setVisibility(false, showingDiscovery); if (::browser.isInitialized) browser.pause(); super.onPause() }
     override fun onDestroy() {
+        if (isFinishing && ::saves.isInitialized) saves.safeBox?.onAppExited()
         evaluationExport?.close(); evaluationExport = null
         if (::saves.isInitialized) saveEvaluation.finish(saves::finishSaveEvaluation)
         vaultLockObserver?.let { unregisterReceiver(it) }; vaultLockObserver = null

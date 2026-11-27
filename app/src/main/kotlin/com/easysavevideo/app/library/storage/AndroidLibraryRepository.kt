@@ -5,8 +5,12 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import com.easysavevideo.library.*
+import com.easysavevideo.library.edit.*
 import com.easysavevideo.library.export.*
+import com.easysavevideo.app.editor.storage.EditRecordCodec
+import com.easysavevideo.app.library.crop.BlackBorderCropPolicy
 import com.easysavevideo.app.library.export.ExportRecordCodec
+import com.easysavevideo.core.model.BlackBorderCropSaveMode
 import com.easysavevideo.save.MediaCommitReceipt
 import java.io.File
 import java.io.IOException
@@ -350,6 +354,359 @@ internal class AndroidLibraryRepository(
     }
 
     fun requireOrdinaryAdmission(ref: MediaReadRef): Unit = guard { requireReady(ref); Unit }
+
+    internal data class CroppedMediaSpec(
+        val newMediaId: String,
+        val artifactId: String,
+        val operationId: String,
+        val sizeBytes: Long,
+        val sha256: String,
+        val durationMillis: Long,
+        val width: Int,
+        val height: Int,
+    )
+
+    internal fun commitCroppedItem(
+        sourceRef: MediaReadRef,
+        spec: CroppedMediaSpec,
+        saveMode: BlackBorderCropSaveMode,
+        backupKind: com.easysavevideo.app.library.crop.BackupNamingKind = com.easysavevideo.app.library.crop.BackupNamingKind.BLACK_BORDER,
+    ): MediaReadRef = guard {
+        LibraryIds.requireValid(spec.operationId)
+        require(UUID.fromString(spec.newMediaId).toString() == spec.newMediaId)
+        require(UUID.fromString(spec.artifactId).toString() == spec.artifactId)
+        require(spec.sizeBytes > 0L && spec.sha256.matches(Regex("[a-f0-9]{64}")))
+        require(spec.width > 0 && spec.height > 0 && spec.durationMillis > 0L)
+
+        val initial = readItem(sourceRef.itemId) ?: throw LibraryFailure(LibraryError.NOT_FOUND)
+        if (initial.lifecycle != MediaLifecycle.READY || initial.readRef() != sourceRef) {
+            throw LibraryFailure(LibraryError.STALE_REVISION)
+        }
+        requireNoMove(initial.itemId, initial.representationGeneration)
+        requireNoActiveOrdinaryOperation(sourceRef)
+        initial.folderId?.let(::requireFolder)
+
+        var deleteOpId: String? = null
+        val exclusive = leases.tryAcquireWrite(sourceRef.itemId, spec.operationId) ?: run {
+            leases.cancelWriteIntent(sourceRef.itemId, spec.operationId)
+            throw LibraryFailure(LibraryError.BUSY)
+        }
+        try {
+            val provDurationUs = (spec.durationMillis.coerceAtLeast(300L) * 1_000L)
+                .coerceIn(EditLimits.MIN_SEGMENT_DURATION_US, EditLimits.MAX_OUTPUT_DURATION_US)
+            val provScale = maxOf(
+                1.0,
+                spec.width.toDouble() / EditLimits.MAX_DIMENSION.toDouble(),
+                spec.height.toDouble() / EditLimits.MAX_DIMENSION.toDouble(),
+                kotlin.math.sqrt((spec.width.toLong() * spec.height.toLong()).toDouble() / EditLimits.MAX_PIXELS.toDouble()),
+            )
+            val provW = (((spec.width / provScale).toInt() and -2)).coerceIn(2, EditLimits.MAX_DIMENSION)
+            val provH = (((spec.height / provScale).toInt() and -2)).coerceIn(2, EditLimits.MAX_DIMENSION)
+            val editReq = EditRequest(spec.operationId, listOf(EditSegment(sourceRef, 0L, provDurationUs, NormalizedCrop.FULL)))
+            val editExp = EditOutputExpectation(
+                durationUs = provDurationUs,
+                width = provW,
+                height = provH,
+                frameRate = 30,
+                audio = EditAudioProfile.Silent,
+                durationToleranceUs = 1_000_000L,
+                audioPrimingToleranceUs = 0L,
+            )
+            val editOutRef = EditOutputRef(spec.operationId, spec.artifactId)
+            val editEv = EditVerificationEvidence(
+                output = editOutRef,
+                expectation = editExp,
+                bytes = spec.sizeBytes,
+                sha256 = spec.sha256,
+                actualDurationUs = provDurationUs,
+                actualWidth = provW,
+                actualHeight = provH,
+                rotationDegrees = 0,
+                videoMime = "video/avc",
+                audioMime = null,
+                audioSampleRate = null,
+                audioChannels = null,
+                firstVideoPtsUs = 0L,
+                lastVideoPtsUs = (provDurationUs - 33_333L).coerceAtLeast(0L),
+                videoSamples = editExp.videoFrameCount,
+                audioSamples = 0L,
+                decodedVideoFrames = editExp.videoFrameCount,
+                audioDecodedFrames = 0L,
+                videoOutputEos = true,
+                audioOutputEos = true,
+                nativeReleaseConfirmed = true,
+                containerExtentVerified = true,
+            )
+
+            transaction { db ->
+                val fresh = readItem(sourceRef.itemId) ?: throw LibraryFailure(LibraryError.NOT_FOUND)
+                if (fresh.lifecycle != MediaLifecycle.READY || fresh.readRef() != sourceRef || fresh.revision > Long.MAX_VALUE - 2) {
+                    throw LibraryFailure(LibraryError.STALE_REVISION)
+                }
+                requireNoMove(fresh.itemId, fresh.representationGeneration)
+                fresh.folderId?.let(::requireFolder)
+
+                when (saveMode) {
+                    BlackBorderCropSaveMode.KEEP_BACKUP -> {
+                        val startAttempt = if (backupKind == com.easysavevideo.app.library.crop.BackupNamingKind.VIDEO_CROP) {
+                            val folderArgs = if (fresh.folderId == null) emptyArray() else arrayOf(fresh.folderId)
+                            val maxExisting = db.rawQuery(
+                                "SELECT display_name FROM library_item WHERE ${parentSelection("folder_id", fresh.folderId)} AND lifecycle='READY'",
+                                folderArgs,
+                            ).use { c ->
+                                var hi = 0
+                                while (c.moveToNext()) {
+                                    if (!c.isNull(0)) {
+                                        val n = BlackBorderCropPolicy.extractVideoCropBakNumber(c.getString(0), fresh.displayName) ?: 0
+                                        if (n > hi) hi = n
+                                    }
+                                }
+                                hi
+                            }
+                            if (maxExisting >= 2) (maxExisting - 1) else 0
+                        } else {
+                            0
+                        }
+                        var backupName: String? = null
+                        for (attempt in startAttempt..(startAttempt + 256)) {
+                            val candidate = BlackBorderCropPolicy.backupDisplayName(fresh.displayName, attempt, backupKind)
+                            val free = runCatching {
+                                requireUniqueName(fresh.folderId, candidate, excludingItem = fresh.itemId)
+                                true
+                            }.getOrDefault(false)
+                            if (free) {
+                                backupName = candidate
+                                break
+                            }
+                        }
+                        val resolvedBackup = backupName ?: throw LibraryFailure(LibraryError.ALREADY_EXISTS)
+                        if (db.update(
+                                "library_item",
+                                ContentValues().apply {
+                                    put("display_name", resolvedBackup)
+                                    put("name_key", LibraryNames.key(resolvedBackup))
+                                    put("revision", fresh.revision + 1)
+                                },
+                                "item_id=? AND revision=? AND lifecycle='READY'",
+                                arrayOf(fresh.itemId, fresh.revision.toString()),
+                            ) != 1
+                        ) {
+                            throw LibraryFailure(LibraryError.STALE_REVISION)
+                        }
+                    }
+                    BlackBorderCropSaveMode.OVERWRITE -> {
+                        val delOp = UUID.randomUUID().toString()
+                        deleteOpId = delOp
+                        if (db.update(
+                                "library_item",
+                                ContentValues().apply {
+                                    put("lifecycle", "DELETE_PENDING")
+                                    put("revision", fresh.revision + 1)
+                                },
+                                "item_id=? AND revision=? AND generation=? AND lifecycle='READY'",
+                                arrayOf(fresh.itemId, fresh.revision.toString(), fresh.representationGeneration.toString()),
+                            ) != 1
+                        ) {
+                            throw LibraryFailure(LibraryError.STALE_REVISION)
+                        }
+                        if (db.update(
+                                "media_representation",
+                                ContentValues().apply { put("state", "DELETE_PENDING") },
+                                "item_id=? AND generation=? AND state='READY'",
+                                arrayOf(fresh.itemId, fresh.representationGeneration.toString()),
+                            ) != 1
+                        ) {
+                            throw LibraryFailure(LibraryError.RECOVERY_REQUIRED)
+                        }
+                        recordOperation(
+                            db,
+                            delOp,
+                            "DELETE_ITEM",
+                            fresh.itemId,
+                            fresh.revision,
+                            fingerprint("DELETE_ITEM", fresh.itemId, fresh.revision, fresh.representationGeneration.toString()),
+                            fresh.revision + 1,
+                            "DELETE_PENDING",
+                        )
+                    }
+                }
+
+                requireUniqueName(fresh.folderId, fresh.displayName)
+                val now = System.currentTimeMillis().coerceAtLeast(0L)
+                db.insertOrThrow("edit_job", null, ContentValues().apply {
+                    put("operation_id", spec.operationId)
+                    put("fingerprint", editReq.fingerprint())
+                    put("artifact_id", spec.artifactId)
+                    put("media_id", spec.newMediaId)
+                    put("phase", "SUCCEEDED")
+                    put("cancelled", 0)
+                    put("request", EditRecordCodec.request(editReq))
+                    put("expectation", EditRecordCodec.expectation(editExp))
+                    put("evidence", EditRecordCodec.evidence(editEv))
+                    put("created_at", now)
+                })
+                val representationId = UUID.nameUUIDFromBytes(("ordinary-crop-v1:" + spec.newMediaId).toByteArray(Charsets.UTF_8)).toString()
+                db.insertOrThrow("library_item", null, ContentValues().apply {
+                    put("item_id", spec.newMediaId)
+                    putNull("origin_commit_id")
+                    put("origin_edit_id", spec.operationId)
+                    put("revision", 1L)
+                    put("lifecycle", "READY")
+                    put("privacy_class", "ORDINARY")
+                    nullable("folder_id", fresh.folderId)
+                    put("representation_id", representationId)
+                    put("generation", 1L)
+                    put("display_name", fresh.displayName)
+                    put("name_key", LibraryNames.key(fresh.displayName))
+                    put("created_at", now)
+                    put("date_kind", "SAVED")
+                    put("duration_millis", spec.durationMillis.coerceAtLeast(1L))
+                    put("width", spec.width)
+                    put("height", spec.height)
+                })
+                db.insertOrThrow("media_representation", null, ContentValues().apply {
+                    put("representation_id", representationId)
+                    put("item_id", spec.newMediaId)
+                    put("generation", 1L)
+                    put("kind", "ORDINARY_FILE_V1")
+                    put("opaque_locator", spec.newMediaId)
+                    put("state", "READY")
+                    put("size_bytes", spec.sizeBytes)
+                    put("sha256", spec.sha256)
+                })
+                LibrarySchema.bumpVersion(db)
+            }
+        } finally {
+            exclusive.close()
+        }
+
+        deleteOpId?.let { finishDelete(sourceRef.itemId, it) }
+        MediaReadRef(spec.newMediaId, 1L, 1L)
+    }
+
+    internal fun importVaultVideoItem(
+        desiredDisplayName: String,
+        spec: CroppedMediaSpec,
+    ): MediaReadRef = guard {
+        LibraryIds.requireValid(spec.operationId)
+        require(UUID.fromString(spec.newMediaId).toString() == spec.newMediaId)
+        require(UUID.fromString(spec.artifactId).toString() == spec.artifactId)
+        require(spec.sizeBytes > 0L && spec.sha256.matches(Regex("[a-f0-9]{64}")))
+        require(spec.width > 0 && spec.height > 0 && spec.durationMillis > 0L)
+
+        val baseName = LibraryNames.validate(
+            desiredDisplayName.trim().removeSuffix(".mp4").removeSuffix(".MP4").trim().ifEmpty { "Video" },
+        )
+        val provDurationUs = (spec.durationMillis.coerceAtLeast(300L) * 1_000L)
+            .coerceIn(EditLimits.MIN_SEGMENT_DURATION_US, EditLimits.MAX_OUTPUT_DURATION_US)
+        val provScale = maxOf(
+            1.0,
+            spec.width.toDouble() / EditLimits.MAX_DIMENSION.toDouble(),
+            spec.height.toDouble() / EditLimits.MAX_DIMENSION.toDouble(),
+            kotlin.math.sqrt((spec.width.toLong() * spec.height.toLong()).toDouble() / EditLimits.MAX_PIXELS.toDouble()),
+        )
+        val provW = (((spec.width / provScale).toInt() and -2)).coerceIn(2, EditLimits.MAX_DIMENSION)
+        val provH = (((spec.height / provScale).toInt() and -2)).coerceIn(2, EditLimits.MAX_DIMENSION)
+        val selfRef = MediaReadRef(spec.newMediaId, 1L, 1L)
+        val editReq = EditRequest(spec.operationId, listOf(EditSegment(selfRef, 0L, provDurationUs, NormalizedCrop.FULL)))
+        val editExp = EditOutputExpectation(
+            durationUs = provDurationUs,
+            width = provW,
+            height = provH,
+            frameRate = 30,
+            audio = EditAudioProfile.Silent,
+            durationToleranceUs = 1_000_000L,
+            audioPrimingToleranceUs = 0L,
+        )
+        val editOutRef = EditOutputRef(spec.operationId, spec.artifactId)
+        val editEv = EditVerificationEvidence(
+            output = editOutRef,
+            expectation = editExp,
+            bytes = spec.sizeBytes,
+            sha256 = spec.sha256,
+            actualDurationUs = provDurationUs,
+            actualWidth = provW,
+            actualHeight = provH,
+            rotationDegrees = 0,
+            videoMime = "video/avc",
+            audioMime = null,
+            audioSampleRate = null,
+            audioChannels = null,
+            firstVideoPtsUs = 0L,
+            lastVideoPtsUs = (provDurationUs - 33_333L).coerceAtLeast(0L),
+            videoSamples = editExp.videoFrameCount,
+            audioSamples = 0L,
+            decodedVideoFrames = editExp.videoFrameCount,
+            audioDecodedFrames = 0L,
+            videoOutputEos = true,
+            audioOutputEos = true,
+            nativeReleaseConfirmed = true,
+            containerExtentVerified = true,
+        )
+
+        transaction { db ->
+            var resolvedName: String? = null
+            for (attempt in 0..128) {
+                val suffix = if (attempt == 0) "" else " (${attempt + 1})"
+                val maxBase = (LibraryLimits.MAX_NAME_UTF8_BYTES - suffix.toByteArray(Charsets.UTF_8).size).coerceAtLeast(1)
+                val trimmed = baseName.take(maxBase).trimEnd().ifEmpty { "Video" }
+                val candidate = LibraryNames.validate(trimmed + suffix)
+                val free = runCatching {
+                    requireUniqueName(null, candidate)
+                    true
+                }.getOrDefault(false)
+                if (free) {
+                    resolvedName = candidate
+                    break
+                }
+            }
+            val finalName = resolvedName ?: throw LibraryFailure(LibraryError.ALREADY_EXISTS)
+            val now = System.currentTimeMillis().coerceAtLeast(0L)
+            db.insertOrThrow("edit_job", null, ContentValues().apply {
+                put("operation_id", spec.operationId)
+                put("fingerprint", editReq.fingerprint())
+                put("artifact_id", spec.artifactId)
+                put("media_id", spec.newMediaId)
+                put("phase", "SUCCEEDED")
+                put("cancelled", 0)
+                put("request", EditRecordCodec.request(editReq))
+                put("expectation", EditRecordCodec.expectation(editExp))
+                put("evidence", EditRecordCodec.evidence(editEv))
+                put("created_at", now)
+            })
+            val representationId = UUID.nameUUIDFromBytes(("ordinary-safebox-export-v1:" + spec.newMediaId).toByteArray(Charsets.UTF_8)).toString()
+            db.insertOrThrow("library_item", null, ContentValues().apply {
+                put("item_id", spec.newMediaId)
+                putNull("origin_commit_id")
+                put("origin_edit_id", spec.operationId)
+                put("revision", 1L)
+                put("lifecycle", "READY")
+                put("privacy_class", "ORDINARY")
+                putNull("folder_id")
+                put("representation_id", representationId)
+                put("generation", 1L)
+                put("display_name", finalName)
+                put("name_key", LibraryNames.key(finalName))
+                put("created_at", now)
+                put("date_kind", "IMPORTED")
+                put("duration_millis", spec.durationMillis.coerceAtLeast(1L))
+                put("width", spec.width)
+                put("height", spec.height)
+            })
+            db.insertOrThrow("media_representation", null, ContentValues().apply {
+                put("representation_id", representationId)
+                put("item_id", spec.newMediaId)
+                put("generation", 1L)
+                put("kind", "ORDINARY_FILE_V1")
+                put("opaque_locator", spec.newMediaId)
+                put("state", "READY")
+                put("size_bytes", spec.sizeBytes)
+                put("sha256", spec.sha256)
+            })
+            LibrarySchema.bumpVersion(db)
+        }
+        MediaReadRef(spec.newMediaId, 1L, 1L)
+    }
     private fun moveFenced(itemId: String, generation: Long): Boolean = database().rawQuery(
         "SELECT 1 FROM library_vault_move WHERE item_id=? AND generation=? AND phase<>'CANCELLED' LIMIT 1",
         arrayOf(itemId, generation.toString())).use { it.moveToFirst() }

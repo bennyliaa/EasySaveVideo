@@ -14,7 +14,7 @@ class CentralSaveDestinationContractTest {
         val s=read("src/main/kotlin/com/easysavevideo/app/ui/shell/EsvSettingsScreen.kt")
             .substringAfter("SettingsCategory.SAVE -> {").substringBefore("SettingsCategory.EDITOR ->")
         assertTrue(s.contains("SettingsEdit.WifiOnly(it)"));assertTrue(s.contains("saveDestination()"))
-        assertTrue(s.indexOf("ui_save_wifi_description")<s.indexOf("saveDestination()"))
+        assertTrue(s.indexOf("SettingsEdit.WifiOnly(it)")<s.indexOf("saveDestination()"))
     }
     @Test fun centralEntryHasNoNewPreferenceOwnerOrDuplicateNoticeDialog() {
         val s=read("src/main/kotlin/com/easysavevideo/app/ui/shell/CentralSaveDestinationSettings.kt")

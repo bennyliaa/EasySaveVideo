@@ -12,7 +12,7 @@ class SaveMethodSettingsWiringContractTest {
     @Test fun centralSaveSettingsExposeThreeIndependentDisposableSwitches() {
         val central = source("kotlin/com/easysavevideo/app/ui/shell/EsvSettingsScreen.kt")
         assertTrue(central.contains("saveMethodsEditable: Boolean = false"))
-        assertTrue(central.contains("SaveMethodSettingsDetail(settings.save,saveMethodsEditable,onChange)"))
+        assertFalse(central.contains("SaveMethodSettingsDetail("))
         val ui = source("kotlin/com/easysavevideo/app/ui/shell/SaveMethodSettingsDetail.kt")
         for (needed in listOf("rememberUpdatedState(editable)", "rememberUpdatedState(onEdit)",
             "SaveMethodSettingsActions({enabledNow}) { editNow(it) }", "onDispose { actions.close() }",

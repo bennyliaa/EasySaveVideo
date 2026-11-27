@@ -67,7 +67,8 @@ class Mode2ScanCheckpointPersistenceTest {
                 exec1.shutdownNow()
             }
 
-            // Session 2 (simulated app restart): restored state + auto-resume on same URL.
+            // Session 2 (simulated app restart): clean initial address/results (no auto-prefill),
+            // while saved relay checkpoint remains on disk and auto-resumes when opening the site.
             val exec2 = Executors.newSingleThreadExecutor()
             val c2 = Mode2SiteDiscoveryController(
                 blacklistStore = blacklistStore,
@@ -78,13 +79,13 @@ class Mode2ScanCheckpointPersistenceTest {
                 checkpointStore = Mode2ScanCheckpointStore(backing),
             )
             try {
-                assertEquals(siteUrl, c2.state.restoredEntryUrl)
-                assertEquals(7, c2.state.items.size)
-                assertTrue(c2.state.hasCurrentCheckpoint)
-                assertTrue(c2.state.canContinueScan)
+                assertNull(c2.state.restoredEntryUrl)
+                assertTrue(c2.state.items.isEmpty())
+                assertFalse(c2.state.hasCurrentCheckpoint)
                 assertEquals(1, c2.state.savedCheckpointCount)
+                assertTrue(c2.hasSavedCheckpointFor(siteUrl))
 
-                // Re-submitting the same site without keyword auto-resumes from checkpoint.
+                // Opening the site via ">" after app restart auto-resumes from checkpoint into round 2.
                 c2.updateCrawlBudget(maxPages = 8, maxMainSitePages = 8, roundTimeoutSeconds = 20)
                 assertTrue(c2.startSiteCrawl(siteUrl))
                 exec2.submit {}.get(10, TimeUnit.SECONDS)
@@ -92,32 +93,79 @@ class Mode2ScanCheckpointPersistenceTest {
                 assertEquals(14, c2.state.items.size)
                 assertFalse(c2.state.canContinueScan)
                 assertEquals(2, c2.state.scanRound)
-
-                // Searching a keyword without an address is rejected cleanly.
-                assertFalse(c2.searchKeyword("Clip", ""))
-                assertEquals(Mode2StatusKind.MISSING_SITE_URL, c2.state.statusMessageKey)
-
-                // Searching a keyword on the same site maintains an independent checkpoint.
-                c2.updateCrawlBudget(maxPages = 8, maxMainSitePages = 8, roundTimeoutSeconds = 20)
-                assertTrue(c2.searchKeyword("Clip", siteUrl))
-                exec2.submit {}.get(10, TimeUnit.SECONDS)
-
                 assertTrue(c2.state.hasCurrentCheckpoint)
-                assertEquals(2, c2.state.savedCheckpointCount)
 
-                // Clear current (site, keyword) checkpoint only; no-keyword checkpoint remains.
-                assertTrue(c2.clearCurrentScanRecord())
-                assertFalse(c2.state.hasCurrentCheckpoint)
+                // Clearing results wipes on-screen list only, leaving saved relay checkpoint intact.
+                c2.clearResults()
                 assertTrue(c2.state.items.isEmpty())
                 assertEquals(1, c2.state.savedCheckpointCount)
+                assertTrue(c2.hasSavedCheckpointFor(siteUrl))
 
-                // Clear all scan checkpoints globally.
-                c2.clearAllScanRecords()
+                // Clear scan record by input URL deletes the saved checkpoint; next scan starts fresh from round 1.
+                assertTrue(c2.clearCurrentScanRecord(siteUrl))
                 assertEquals(0, c2.state.savedCheckpointCount)
-                assertFalse(c2.state.hasCurrentCheckpoint)
+                assertFalse(c2.hasSavedCheckpointFor(siteUrl))
+
+                c2.updateCrawlBudget(maxPages = 4, maxMainSitePages = 4, roundTimeoutSeconds = 20)
+                assertTrue(c2.startSiteCrawl(siteUrl))
+                exec2.submit {}.get(10, TimeUnit.SECONDS)
+
+                assertEquals(7, c2.state.items.size)
+                assertTrue(c2.state.canContinueScan)
+                assertEquals(1, c2.state.scanRound)
+                assertEquals(1, c2.state.savedCheckpointCount)
             } finally {
                 c2.close()
                 exec2.shutdownNow()
+            }
+
+            // Session 2b (simulated app restart before clear button tap)
+            val exec2b = Executors.newSingleThreadExecutor()
+            val c2b = Mode2SiteDiscoveryController(
+                blacklistStore = blacklistStore,
+                crawler = BoundedSiteVideoCrawler(allowLoopbackForDebug = true),
+                dispatchToMain = { it() },
+                executor = exec2b,
+                ownsCrawler = true,
+                checkpointStore = Mode2ScanCheckpointStore(backing),
+            )
+            try {
+                assertNull(c2b.state.restoredEntryUrl)
+                assertTrue(c2b.hasSavedCheckpointFor(siteUrl))
+                assertTrue(c2b.clearCurrentScanRecord(siteUrl))
+                assertFalse(c2b.hasSavedCheckpointFor(siteUrl))
+                assertEquals(0, c2b.state.savedCheckpointCount)
+
+                c2b.updateCrawlBudget(maxPages = 8, maxMainSitePages = 8, roundTimeoutSeconds = 20)
+                assertTrue(c2b.startSiteCrawl(siteUrl))
+                exec2b.submit {}.get(10, TimeUnit.SECONDS)
+                assertEquals(1, c2b.state.scanRound)
+                assertEquals(1, c2b.state.savedCheckpointCount)
+
+                // Searching a keyword without an address is rejected cleanly.
+                assertFalse(c2b.searchKeyword("Clip", ""))
+                assertEquals(Mode2StatusKind.MISSING_SITE_URL, c2b.state.statusMessageKey)
+
+                // Searching a keyword on the same site maintains an independent checkpoint.
+                assertTrue(c2b.searchKeyword("Clip", siteUrl))
+                exec2b.submit {}.get(10, TimeUnit.SECONDS)
+
+                assertTrue(c2b.state.hasCurrentCheckpoint)
+                assertEquals(2, c2b.state.savedCheckpointCount)
+
+                // Clear current (site, keyword) checkpoint only; no-keyword checkpoint remains.
+                assertTrue(c2b.clearCurrentScanRecord())
+                assertFalse(c2b.state.hasCurrentCheckpoint)
+                assertTrue(c2b.state.items.isEmpty())
+                assertEquals(1, c2b.state.savedCheckpointCount)
+
+                // Clear all scan checkpoints globally.
+                c2b.clearAllScanRecords()
+                assertEquals(0, c2b.state.savedCheckpointCount)
+                assertFalse(c2b.state.hasCurrentCheckpoint)
+            } finally {
+                c2b.close()
+                exec2b.shutdownNow()
             }
 
             // Session 3: clean slate after clearing all checkpoints.

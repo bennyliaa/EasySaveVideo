@@ -27,7 +27,7 @@ class ShellNavigationLayoutTest {
     @Test fun subminimumFourTargetWidthUsesRailWithoutChangingDestinations() {
         assertTrue(layout(width = 215f).rail)
         assertFalse(layout(width = 216f).rail)
-        assertEquals(listOf("discover", "tasks", "record", "library"), EsvDestination.roots.map { it.route })
+        assertEquals(listOf("discover", "tasks", "library", "safebox"), EsvDestination.roots.map { it.route })
     }
     @Test fun actualNavigationHorizontalInsetsCountBeforeChoosingBottomBar() {
         assertTrue(shellNavigationLayout(240f, 800f, 2f, false, false, 25f).rail)

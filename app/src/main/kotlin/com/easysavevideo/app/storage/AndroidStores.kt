@@ -10,10 +10,10 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-/** Corrupt or legacy concurrency values never accidentally enable a second Direct task. */
+/** Corrupt or legacy concurrency values fall back to the default (3) within 1..5. */
 internal fun readDirectConcurrencyPreference(read: () -> Int): Int = try {
-    read().takeIf { it in 1..2 } ?: 1
-} catch (_: ClassCastException) { 1 }
+    read().takeIf { it in 1..5 } ?: 3
+} catch (_: ClassCastException) { 3 }
 
 /** Primitive settings only. All calls are made on the bounded single IO executor. */
 class AndroidSettingsStore(context: Context,
@@ -40,18 +40,26 @@ class AndroidSettingsStore(context: Context,
         mode2RoundTimeoutSeconds = prefs.getInt("discovery_mode2_timeout_sec", 25).coerceIn(10, 120),
     ), save = SaveSettings(
         wifiOnly = prefs.getBoolean("save_wifi_only", false),
-        maxConcurrentDirectTasks = readDirectConcurrencyPreference { prefs.getInt("save_direct_concurrency", 1) },
+        maxConcurrentDirectTasks = readDirectConcurrencyPreference { prefs.getInt("save_direct_concurrency", 3) },
         directEnabled = readSaveMethodPreference { prefs.getBoolean("save_direct_enabled", true) },
         streamEnabled = readSaveMethodPreference { prefs.getBoolean("save_stream_enabled", true) },
         recordEnabled = readSaveMethodPreference { prefs.getBoolean("save_record_enabled", true) },
     ), vaultAutoLockPolicy = readVaultAutoLockPreference { prefs.getString("vault_auto_lock_policy", null) },
-    editor = EditorSettings(EditorCompressionMode.fromKey(prefs.getString("editor_default_compression", null))),
+    safeBox = SafeBoxSettings(
+        autoLockHours = runCatching { prefs.getInt("safebox_auto_lock_hours", 1) }.getOrDefault(1).coerceIn(1, 720),
+        lockOnBackground = runCatching { prefs.getBoolean("safebox_lock_on_background", false) }.getOrDefault(false),
+    ),
+    editor = EditorSettings(
+        EditorCompressionMode.fromKey(prefs.getString("editor_default_compression", null)),
+        BlackBorderCropSaveMode.fromKey(prefs.getString("editor_black_border_save_mode", null)),
+    ),
     appearance = AppearanceSettings(
         ThemeMode.fromKey(prefs.getString("ui_theme_mode", null)),
         if (Build.VERSION.SDK_INT >= 33) {
             val locales = application.getSystemService(android.app.LocaleManager::class.java).applicationLocales
             AppLanguage.fromTag(if (locales.isEmpty) "" else locales[0].toLanguageTag())
         } else AppLanguage.fromTag(prefs.getString("ui_language", null)),
+        AppDateFormat.fromKey(prefs.getString("ui_date_format", null)),
     )).also { loadedSuccessfully = true }
     }
     override fun save(settings: AppSettings) = save(settings, includeSaveNetworkPreference = true,
@@ -83,7 +91,11 @@ class AndroidSettingsStore(context: Context,
             .putInt("discovery_mode2_max_main_pages", settings.discovery.mode2MaxMainSitePages)
             .putInt("discovery_mode2_timeout_sec", settings.discovery.mode2RoundTimeoutSeconds)
             .putString("editor_default_compression", settings.editor.defaultCompression.key)
+            .putString("editor_black_border_save_mode", settings.editor.blackBorderCropSaveMode.key)
+            .putInt("safebox_auto_lock_hours", settings.safeBox.autoLockHours.coerceIn(1, 720))
+            .putBoolean("safebox_lock_on_background", settings.safeBox.lockOnBackground)
             .putString("ui_theme_mode", settings.appearance.themeMode.key)
+            .putString("ui_date_format", settings.appearance.dateFormat.key)
             .apply { if (Build.VERSION.SDK_INT < 33) putString("ui_language", settings.appearance.language.tag) }.commit()
         }
         if (Build.VERSION.SDK_INT >= 33) {
@@ -137,6 +149,18 @@ class AndroidErrorSink(context: Context) : ErrorSink, AutoCloseable {
                 directory.listFiles().orEmpty().sortedByDescending { it.name }.drop(5).forEach { it.delete() }
             }
         } }
+    }
+    fun clearAll(onDone: (() -> Unit)? = null) {
+        val clearTask = {
+            runCatching { directory.listFiles().orEmpty().forEach { it.deleteRecursively() } }
+            runCatching { onDone?.invoke() }
+        }
+        if (!executor.isShutdown) {
+            val scheduled = runCatching { executor.execute { clearTask() } }.isSuccess
+            if (!scheduled) clearTask()
+        } else {
+            clearTask()
+        }
     }
     override fun close() { executor.shutdown() }
 }

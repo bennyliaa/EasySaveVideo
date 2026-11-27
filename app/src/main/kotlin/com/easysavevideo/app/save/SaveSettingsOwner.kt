@@ -38,7 +38,7 @@ internal class SaveSettingsOwner {
 
     /** Does not confirm an unknown Wi-Fi preference or grant network-policy authority. */
     @Synchronized fun updateConcurrency(count: Int): SaveSettings? {
-        if (!knownConcurrency || count !in 1..2) return null
+        if (!knownConcurrency || count !in 1..5) return null
         current = current.copy(maxConcurrentDirectTasks = count)
         return current
     }

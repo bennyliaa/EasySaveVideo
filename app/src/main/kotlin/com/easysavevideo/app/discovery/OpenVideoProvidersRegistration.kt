@@ -53,7 +53,7 @@ object OpenVideoProvidersRegistration {
     const val KEY_BING_BASE_URL = "bing_video_base_url"
 
     private val lock = Any()
-    private var cachedBing: Pair<String, BingVideoSearchProvider>? = null
+    private var cachedBing: Triple<String, Boolean, BingVideoSearchProvider>? = null
 
     fun isBingVideoEnabled(context: Context): Boolean = readBoolean(context, KEY_BING_VIDEO_ENABLED, true)
 
@@ -87,16 +87,20 @@ object OpenVideoProvidersRegistration {
         return providersForConfig(
             bingVideoEnabled = isBingVideoEnabled(app),
             bingBaseUrl = bingBaseUrl(app),
+            blacklistedDomains = { SiteBlacklistStore.readBlockedDomains(app) },
+            cacheWithBlacklist = true,
         )
     }
 
     internal fun providersForConfig(
         bingVideoEnabled: Boolean = true,
         bingBaseUrl: String = BingVideoSearchProvider.DEFAULT_BASE_URL,
+        blacklistedDomains: () -> Set<String> = { emptySet() },
+        cacheWithBlacklist: Boolean = false,
     ): List<VideoSearchProvider> = buildList {
         if (bingVideoEnabled) {
             val safeBaseUrl = validatePublicBaseUrl(bingBaseUrl) ?: BingVideoSearchProvider.DEFAULT_BASE_URL
-            runCatching { bingProvider(safeBaseUrl) }.getOrNull()?.let(::add)
+            runCatching { bingProvider(safeBaseUrl, blacklistedDomains, cacheWithBlacklist) }.getOrNull()?.let(::add)
         }
     }
 
@@ -124,13 +128,17 @@ object OpenVideoProvidersRegistration {
         }
     }
 
-    private fun bingProvider(baseUrl: String): BingVideoSearchProvider = synchronized(lock) {
+    private fun bingProvider(
+        baseUrl: String,
+        blacklistedDomains: () -> Set<String>,
+        cacheWithBlacklist: Boolean,
+    ): BingVideoSearchProvider = synchronized(lock) {
         val existing = cachedBing
-        if (existing != null && existing.first == baseUrl) {
-            existing.second
+        if (existing != null && existing.first == baseUrl && existing.second == cacheWithBlacklist) {
+            existing.third
         } else {
-            BingVideoSearchProvider(baseUrl).also { created ->
-                cachedBing = baseUrl to created
+            BingVideoSearchProvider(baseUrl, blacklistedDomains = blacklistedDomains).also { created ->
+                cachedBing = Triple(baseUrl, cacheWithBlacklist, created)
             }
         }
     }

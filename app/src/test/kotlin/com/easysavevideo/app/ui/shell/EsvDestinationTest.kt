@@ -12,6 +12,9 @@ class EsvDestinationTest {
     }
     @Test fun editorAndBrowserRemainSecondaryAndSettingsDoesNotBecomeAFifthRoot() {
         assertEquals(4, EsvDestination.roots.size)
+        assertTrue(EsvDestination.SAFEBOX in EsvDestination.roots)
+        assertEquals(EsvDestination.SAFEBOX, EsvDestination.roots[3])
+        assertFalse(EsvDestination.RECORD in EsvDestination.roots)
         assertFalse(EsvDestination.SETTINGS in EsvDestination.roots)
         assertFalse(EsvDestination.EDITOR in EsvDestination.roots)
         assertEquals(EsvDestination.LIBRARY, EsvDestination.EDITOR.root)

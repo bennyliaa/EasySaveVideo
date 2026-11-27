@@ -108,13 +108,15 @@ class DiscoveryNavigationSourceContractTest {
     }
     @Test fun recoveryButtonsAreWiredOnlyToExistingUiDestinations() {
         val screen = source("ui/DiscoveryScreen.kt")
-        val block = screen.substringAfter("discoveryBodyRecovery(bodyState)?.let").substringBefore("EsvSecondaryButton(stringResource(R.string.flow_discoveryscreen_14)")
+        val block = screen.substringAfter("discoveryBodyRecovery(bodyState)?.let").substringBefore("if (canClearMode1Results)")
         assertTrue(block.contains("dispatchDiscoveryBodyRecovery(recovery, state, controller.state"))
         assertTrue(block.contains("cardNavigationLifecycle, controller.cardNavigationLifecycle"))
         assertTrue(block.contains("openSources = { options = false; onManageProviders() }"))
         assertTrue(block.contains("openFilters = { options = true }"))
         assertFalse(block.contains("controller.retry")); assertFalse(block.contains("submitFilterDraft"))
         assertFalse(block.contains("enableCommons")); assertFalse(block.contains("onSettings"))
+        assertFalse(screen.contains("R.string.flow_discoveryscreen_14"))
+        assertFalse(screen.contains("onClick = onBrowser"))
     }
     @Test fun navigationUsesExistingLifecycleInvalidatedBeforeQueuedRefresh() {
         val controller = source("discovery/AndroidDiscoveryController.kt")

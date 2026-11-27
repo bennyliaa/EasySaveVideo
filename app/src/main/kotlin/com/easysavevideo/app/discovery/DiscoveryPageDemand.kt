@@ -29,7 +29,7 @@ internal class DiscoveryPageDemand {
         val next = targetPage(target, currentPage, lifecycle) ?: return null
         if (!allowed) return null
         if (!stillCurrent()) { cancel(); return null }
-        if (status.availableCount > 0) {
+        if (status.materializedPages > next || status.availableCount > 0) {
             if (materialize(next)) { cancel(); return next }
         } else if (DiscoveryPagerPolicy.roundSettled(status)) cancel()
         return null

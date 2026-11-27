@@ -2,6 +2,7 @@ package com.easysavevideo.app.browser.history
 
 import com.easysavevideo.app.ui.shell.EsvDialog
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -75,25 +76,30 @@ fun HistoryPanel(runtime: AndroidHistoryRuntime, listState: LazyListState,
                 EsvText(stringResource(R.string.history_privacy, HistoryPolicy.MAX_ITEMS, 30), style = v.captionTextStyle)
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState,
-                verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
+                verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
                 items(state.items, key = { it.id }) { item ->
                     // Capture this revision while rendering; an old click must never mint a new token.
                     val rowToken = runtime.row(item)
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                        EsvText(item.title, maxLines = 2)
+                    val cardShape = RoundedCornerShape(v.cardCorner)
+                    Column(Modifier.fillMaxWidth()
+                        .background(v.colors.elevated, cardShape)
+                        .border(v.borderWidth, esvCardBorderColor(), cardShape)
+                        .padding(v.spacingCompact),
+                        verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+                        EsvText(item.title, style = esvCompactBodyStyle(), maxLines = 2)
                         EsvText(item.address, style = v.captionTextStyle.copy(textDirection = TextDirection.Ltr),
-                            color = v.colors.muted, maxLines = 3)
+                            color = v.colors.muted, maxLines = 2)
                         EsvText(stringResource(R.string.history_visited, historyVisitedDate(item.visitedAtMillis, locale)),
                             style = v.captionTextStyle, color = v.colors.muted)
                         val openDescription = stringResource(R.string.history_open_description, item.title)
                         val removeDescription = stringResource(R.string.history_remove_description, item.title)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
-                            verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                            verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
                             EsvButton(stringResource(R.string.history_open), onClick = {
                                 if (canAct() && prompt == null) rowToken?.let(onOpen)
                             }, enabled = status.rowsEnabled && active && rowToken != null && prompt == null,
                                 modifier = Modifier.semantics { contentDescription = openDescription })
-                            EsvButton(stringResource(R.string.history_remove), onClick = {
+                            EsvDestructiveButton(stringResource(R.string.history_remove), onClick = {
                                 if (canAct() && prompt == null) rowToken?.let { token ->
                                     runtime.requestRemove(token)?.let { prompt = HistoryPanelPrompt(it, runtime.state, canAct) }
                                 }

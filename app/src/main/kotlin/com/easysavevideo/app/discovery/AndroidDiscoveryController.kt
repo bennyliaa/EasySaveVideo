@@ -77,8 +77,6 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
     // Session-only ordinary Discover address input draft (never populated from Browser tabs or private mode).
     var rememberedAddressDraft by mutableStateOf("")
         private set
-    internal var lastAutoRestoredMode2Url: String? = null
-        private set
     @Volatile private var downloadedPageUrls: Set<String> = emptySet()
     private var blacklistSubscription: AutoCloseable? = null
     private val thumbnails = AndroidDiscoveryThumbnails()
@@ -420,7 +418,8 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
             sourceConfigurationKey = if (demo) null else VerificationConfigurationPolicy.configurationKey(
                 SearxngSourceRegistration.configurationKey(expectedConfiguration,
                     commonsEnabled == true, registry.all().map { it.descriptor }), verification),
-            blacklistedDomains = { blacklistStore.blockedDomains })
+            blacklistedDomains = { blacklistStore.blockedDomains },
+            progressivePageFill = !demo)
         unavailable = false; pageIndex = 0; initialized = false
         val c = coordinator!!
         // Publish the reference first: a concurrent write now fences this coordinator directly.
@@ -720,7 +719,10 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
                     }
                     val page = c.page(from + 1)
                     if (page != null) {
-                        if (lifecycle == pageLifecycle.get() && foreground && visible) pageIndex = from + 1
+                        if (lifecycle == pageLifecycle.get() && foreground && visible) {
+                            pageIndex = from + 1
+                            c.demandPageFill(from + 1)
+                        }
                         nextPageDemand.cancel()
                     }
                     else c.requestMore()
@@ -746,6 +748,7 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
                 if (checkpoint.pool.pages.none { it.pageIndex == index }) return@submit
                 nextPageDemand.cancel()
                 pageIndex = index
+                c.demandPageFill(index)
                 notice = null
                 refresh()
             } finally { thumbnailAppliedIntent.set(thumbnailIntent) }
@@ -860,20 +863,15 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         siteSearchModeState = enabled
         if (!enabled) mode2SiteController.pause()
     }
-    internal fun markMode2AutoRestored(url: String?) {
-        if (!closed.get()) lastAutoRestoredMode2Url = url
-    }
     fun updateRememberedAddressDraft(value: String) {
         if (closed.get()) return
         rememberedAddressDraft = value.take(8193)
         if (rememberedAddressDraft.isBlank()) {
-            lastAutoRestoredMode2Url = mode2SiteController.state.restoredEntryUrl
             mode2SiteController.clearRestoredEntryUrl()
         }
     }
     fun clearRememberedAddressDraft() {
         rememberedAddressDraft = ""
-        lastAutoRestoredMode2Url = mode2SiteController.state.restoredEntryUrl
         mode2SiteController.clearRestoredEntryUrl()
     }
     fun updateDownloadedPageUrls(urls: Set<String>) {
@@ -894,15 +892,34 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         val added = blacklistStore.addDomain(urlOrHost) ?: return null
         val currentBlocked = blacklistStore.blockedDomains
         blockedDomains = currentBlocked
-        thumbnails.withdraw()
+        val filteredResults = state.results.filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, currentBlocked) }
+        val filteredPending = state.pendingCandidates.filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, currentBlocked) }
+        if (filteredResults.isEmpty()) thumbnails.withdraw()
         state = state.copy(
-            results = state.results.filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, currentBlocked) },
-            pendingCandidates = state.pendingCandidates.filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, currentBlocked) },
+            results = filteredResults,
+            pendingCandidates = filteredPending,
         )
-        mode2SiteController.removeBlacklisted(currentBlocked)
         submit {
             val c = coordinator ?: return@submit
             c.applyBlacklist(currentBlocked)
+            val after = c.currentCheckpoint()
+            if (after != null) {
+                val maxIdx = (after.pool.pages.size - 1).coerceAtLeast(0)
+                if (pageIndex > maxIdx) pageIndex = maxIdx
+                val targetPage = after.pool.pages.firstOrNull { it.pageIndex == pageIndex }
+                val needsFill = targetPage == null || targetPage.orderedResultIds.size < settings.pageSize
+                if (needsFill && after.profile.query.isNotBlank() && after.queryAuthorized &&
+                    initialized && !unavailable && foreground && visible
+                ) {
+                    ensureFreshOsSignalsForExplicitDemand(c)
+                    if (!closed.get() && coordinator === c && foreground && visible && !unavailable) {
+                        pageDemandPending = true
+                        c.demandPageFill(pageIndex)
+                    }
+                    refresh(readOnly = false)
+                    return@submit
+                }
+            }
             refresh(readOnly = true)
         }
         return added
@@ -1103,7 +1120,6 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
             val applyMain = {
                 if (!closed.get()) {
                     blockedDomains = updated
-                    mode2SiteController.removeBlacklisted(updated)
                 }
             }
             if (Looper.myLooper() == Looper.getMainLooper()) applyMain() else main.post(applyMain)

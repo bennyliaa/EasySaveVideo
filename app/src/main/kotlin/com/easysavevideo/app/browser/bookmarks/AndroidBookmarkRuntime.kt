@@ -21,6 +21,12 @@ class AndroidBookmarkRuntime private constructor(context: Context) {
     init { load() }
     fun load() { requireMain(); controller.load(); watch() }
     fun add(page: BookmarkPageToken) { requireMain(); controller.add(page); watch() }
+    fun addManual(rawAddress: String, rawTitle: String?): Boolean {
+        requireMain()
+        val ok = controller.addManual(rawAddress, rawTitle)
+        if (ok) watch()
+        return ok
+    }
     fun remove(item: BrowserBookmark) { requireMain(); controller.remove(item); watch() }
     fun addressForOpen(item: BrowserBookmark): String? { requireMain(); return controller.addressForOpen(item) }
     fun stalePage() { requireMain(); controller.stalePage() }

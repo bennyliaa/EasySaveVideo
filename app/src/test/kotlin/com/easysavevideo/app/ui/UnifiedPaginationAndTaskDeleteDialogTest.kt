@@ -139,18 +139,21 @@ class UnifiedPaginationAndTaskDeleteDialogTest {
         assertTrue(siteModePanel.contains("R.string.discovery_site_mode_challenge_guide"))
         assertTrue(siteModePanel.contains("R.string.discovery_site_mode_challenge_open_browser"))
         assertTrue(siteModePanel.contains("R.string.discovery_site_mode_challenge_retry"))
-        assertTrue(siteModePanel.contains("R.string.discovery_site_mode_challenge_blacklist"))
+        assertFalse(siteModePanel.contains("R.string.discovery_site_mode_challenge_blacklist"))
         assertTrue(siteModePanel.contains("R.string.discovery_site_mode_status_challenge_partial"))
 
         val discoveryScreen = File(appDir, "src/main/kotlin/com/easysavevideo/app/ui/DiscoveryScreen.kt").readText()
         assertTrue(discoveryScreen.contains("EsvPaginationBar("))
-        assertTrue(discoveryScreen.contains("mode2State.restoredEntryUrl"))
-        assertTrue(discoveryScreen.contains("controller.lastAutoRestoredMode2Url"))
+        assertFalse(discoveryScreen.contains("lastAutoRestoredMode2Url"))
+        assertTrue(discoveryScreen.contains("hasSavedRecordForInput"))
+        assertTrue(discoveryScreen.contains("clearCurrentScanRecord(renderedAddress, draft.query)"))
         assertTrue(discoveryScreen.contains("ESV_PAGER_PAGE_SIZE_CHOICES"))
         assertTrue(discoveryScreen.contains("onOpenChallengeInBrowser"))
 
         val mode2Controller = File(appDir, "src/main/kotlin/com/easysavevideo/app/discovery/Mode2SiteDiscoveryController.kt").readText()
         assertTrue(mode2Controller.contains("fun clearRestoredEntryUrl()"))
+        assertTrue(mode2Controller.contains("resumeFromCheckpoint: Boolean = true"))
+        assertTrue(mode2Controller.contains("fun hasSavedCheckpointFor("))
 
         val browserScreen = File(appDir, "src/main/kotlin/com/easysavevideo/app/ui/BrowserScreen.kt").readText()
         assertTrue(browserScreen.contains("AnimatedVisibility("))
@@ -160,10 +163,10 @@ class UnifiedPaginationAndTaskDeleteDialogTest {
         assertTrue(browserScreen.contains("onFullscreenSave: () -> Unit = onSave"))
         assertTrue(browserScreen.contains("onNavigateBack: (() -> Unit)? = null"))
         val fullscreenOverlay = browserScreen.substringAfter("visible = fullscreenControlsVisible")
+        val exitIdx = fullscreenOverlay.indexOf("R.string.flow_browserscreen_22")
         val saveIdx = fullscreenOverlay.indexOf("R.string.browser_v2_save_video")
         val rotateIdx = fullscreenOverlay.indexOf("R.string.player_rotate_landscape")
-        val exitIdx = fullscreenOverlay.indexOf("R.string.flow_browserscreen_22")
-        assertTrue("Expected fullscreen Save button left of Rotate and Exit", saveIdx > 0 && rotateIdx > saveIdx && exitIdx > rotateIdx)
+        assertTrue("Expected fullscreen Exit button on far left before Save and Rotate", exitIdx > 0 && saveIdx > exitIdx && rotateIdx > saveIdx)
 
         val browserHost = File(appDir, "src/main/kotlin/com/easysavevideo/app/browser/SystemBrowserHost.kt").readText()
         assertTrue(browserHost.contains("history.remove(tab.context.tabId)"))
@@ -211,5 +214,104 @@ class UnifiedPaginationAndTaskDeleteDialogTest {
         assertTrue(FullscreenControlsOverlayPolicy.nextVisibilityOnTap(currentlyVisible = true, yFraction = 0.85f))
         assertTrue(FullscreenControlsOverlayPolicy.nextVisibilityOnTap(currentlyVisible = true, yFraction = 1.0f))
         assertTrue(FullscreenControlsOverlayPolicy.AUTO_HIDE_DELAY_MS >= 3_000L)
+    }
+
+    @Test
+    fun nineRequestsUiAndRuntimeContractsPresent() {
+        val librarySrc = File(appDir, "src/main/kotlin/com/easysavevideo/app/library/LibraryScreen.kt").readText()
+        assertTrue(librarySrc.contains("runtime.takeItemReadRef(media)?.let(onPreview)"))
+        assertTrue(librarySrc.contains("libraryDate(media, LocalConfiguration.current.locales[0])"))
+        assertFalse(librarySrc.contains("val savedTime = dateLabel(media)"))
+
+        val playerSrc = File(appDir, "src/main/kotlin/com/easysavevideo/app/save/MediaPlayerScreen.kt").readText()
+        assertTrue(playerSrc.contains("R.string.player_loop_mode_loop"))
+        assertTrue(playerSrc.contains("R.string.player_loop_mode_single"))
+
+        val browserSrc = File(appDir, "src/main/kotlin/com/easysavevideo/app/ui/BrowserScreen.kt").readText()
+        assertTrue(browserSrc.contains("R.string.player_loop_mode_loop"))
+        assertTrue(browserSrc.contains("R.string.player_loop_mode_single"))
+        assertTrue(browserSrc.contains("onFullscreenDoubleTap"))
+
+        val gestureSrc = File(appDir, "src/main/kotlin/com/easysavevideo/app/ui/FullscreenVideoGestureLayout.kt").readText()
+        assertTrue(gestureSrc.contains("onFullscreenDoubleTap"))
+
+        val mainSrc = File(appDir, "src/main/kotlin/com/easysavevideo/app/MainActivity.kt").readText()
+        assertTrue(mainSrc.contains("saves.completionToast"))
+        assertTrue(mainSrc.contains("AppLogAndCacheSettingsSection"))
+
+        val geckoSrc = File(appDir, "src/main/kotlin/com/easysavevideo/app/browser/gecko/GeckoRuntimeOwner.kt").readText()
+        assertTrue(geckoSrc.contains(".debugLogging(false)"))
+    }
+
+    @Test
+    fun fiveBugsFullscreenIsolationNoticeResetAndBackHistoryContractsPresent() {
+        val gestureSrc = File(appDir, "src/main/kotlin/com/easysavevideo/app/ui/FullscreenVideoGestureLayout.kt").readText()
+        val intercept = gestureSrc.substringAfter("override fun onInterceptTouchEvent(").substringBefore("override fun onTouchEvent(")
+        assertTrue(intercept.contains("return fullscreenActive && targetView != null"))
+        assertTrue(gestureSrc.contains("MotionEvent.ACTION_DOWN ->"))
+        assertTrue(gestureSrc.contains("MotionEvent.ACTION_POINTER_UP ->"))
+
+        val contentJs = File(appDir, "src/main/assets/esv-gecko-bridge/content.js").readText()
+        assertTrue(contentJs.contains("function applyFullscreenControlSuppression(hide)"))
+        assertTrue(contentJs.contains("document.addEventListener('fullscreenchange'"))
+        assertTrue(contentJs.contains("msg.cmd === 'setFullscreenControlsHidden'"))
+        assertTrue(contentJs.contains("v.controls = false"))
+
+        val bridgeSrc = File(appDir, "src/main/kotlin/com/easysavevideo/app/browser/gecko/GeckoPageBridge.kt").readText()
+        assertTrue(bridgeSrc.contains("fun setFullscreenControlsHidden("))
+        assertTrue(bridgeSrc.contains("\"fullscreenControlsResult\""))
+
+        val browserScreen = File(appDir, "src/main/kotlin/com/easysavevideo/app/ui/BrowserScreen.kt").readText()
+        assertTrue(browserScreen.contains("val canGoBackInTab = browser.selectedCanGoBack() && browser.selectedView() != null"))
+        assertTrue(browserScreen.contains("val noticePageKey ="))
+        assertTrue(browserScreen.contains("onDismissSaveNotice()"))
+        assertTrue(browserScreen.contains("val bottomBarInteraction = remember { MutableInteractionSource() }"))
+
+        val mainSrc = File(appDir, "src/main/kotlin/com/easysavevideo/app/MainActivity.kt").readText()
+        assertTrue(mainSrc.contains("saves.dismissNotice(); browser.dismissNotice()"))
+    }
+
+    @Test
+    fun fourRefinementsScrubBarEarlyBackBlacklistScopeAndTopSaveToastsContractsPresent() {
+        val browserScreen = File(appDir, "src/main/kotlin/com/easysavevideo/app/ui/BrowserScreen.kt").readText()
+        assertTrue(browserScreen.contains("FullscreenVideoScrubBar("))
+        assertTrue(browserScreen.contains("activeColor = visuals.colors.accent"))
+        assertTrue(browserScreen.contains("val thumbRadius = (if (dragging) 7.dp else 5.dp).toPx()"))
+        assertFalse(browserScreen.contains("Slider("))
+        assertFalse(browserScreen.contains("activeFullscreenSaveToast"))
+
+        val mainSrc = File(appDir, "src/main/kotlin/com/easysavevideo/app/MainActivity.kt").readText()
+        val toastSection = mainSrc.substringAfter("val globalCompletionToast = saves.completionToast")
+            .substringBefore("LaunchedEffect(browser.state.selectedTab")
+        assertTrue(toastSection.contains("val globalFullscreenSaveToast = saves.fullscreenSaveToast"))
+        assertTrue(toastSection.contains("GlobalSaveToastPill("))
+        assertTrue(toastSection.contains("Alignment.TopCenter"))
+        assertEquals(2, Regex("delay\\(3_000L\\)").findAll(toastSection).count())
+        assertFalse(toastSection.contains("delay(2_000L)"))
+
+        val hostSrc = File(appDir, "src/main/kotlin/com/easysavevideo/app/browser/SystemBrowserHost.kt").readText()
+        assertTrue(hostSrc.contains("inTabBackStack"))
+        assertTrue(hostSrc.contains("private fun nativeGeckoCanGoBack("))
+        assertTrue(hostSrc.contains("private fun captureOriginUrlForInTabNavigation("))
+        assertTrue(hostSrc.contains("private fun pushInTabBackOrigin("))
+        assertTrue(hostSrc.contains("private fun navigateBackToUncommittedOrigin("))
+        assertTrue(hostSrc.contains("backCapabilityRevision"))
+
+        val mode2Controller = File(appDir, "src/main/kotlin/com/easysavevideo/app/discovery/Mode2SiteDiscoveryController.kt").readText()
+        assertFalse(mode2Controller.contains("SiteBlacklistPolicy.isBlocked("))
+        assertTrue(mode2Controller.contains("blockedDomains = { emptySet() }"))
+
+        val manifestJson = File(appDir, "src/main/assets/esv-gecko-bridge/manifest.json").readText()
+        assertTrue(manifestJson.contains("\"all_frames\": true"))
+
+        val contentJs = File(appDir, "src/main/assets/esv-gecko-bridge/content.js").readText()
+        assertTrue(contentJs.contains("data-esv-fs-root"))
+        assertTrue(contentJs.contains("data-esv-fs-keep"))
+        assertTrue(contentJs.contains("IS_TOP_FRAME"))
+        assertTrue(contentJs.contains("MutationObserver"))
+
+        val backgroundJs = File(appDir, "src/main/assets/esv-gecko-bridge/background.js").readText()
+        assertTrue(backgroundJs.contains("forwardFsCmd"))
+        assertTrue(backgroundJs.contains("esvSubframeFsCmd"))
     }
 }

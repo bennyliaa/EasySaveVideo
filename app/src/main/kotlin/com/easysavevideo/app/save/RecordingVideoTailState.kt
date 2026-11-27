@@ -6,6 +6,7 @@ import com.easysavevideo.save.SaveError
 import com.easysavevideo.save.SaveFailure
 import kotlin.math.abs
 import java.io.RandomAccessFile
+import java.math.BigInteger
 
 /** Raw identities are produced solely by the recording verifier's complete local MP4 scan. */
 internal data class RecordingTailSample(val timeUs: Long, val flags: Int, val inputBytes: Int, val sha256: String)
@@ -70,7 +71,8 @@ internal class RecordingSampleScan(
         if (video) {
             val boundary = boundaries.getOrNull(nextBoundary)
             if (boundary != null && boundary.sampleIndex == count) {
-                if (sample.flags != 1 || abs(sample.timeUs - boundary.ptsUs) > 100) reject()
+                val boundaryToleranceUs = maxOf(100L, minOf(5_000L, count * 2L))
+                if (sample.flags != 1 || abs(sample.timeUs - boundary.ptsUs) > boundaryToleranceUs) reject()
                 actualBoundaries.add(RecordingResumeBoundary(count, sample.timeUs)); nextBoundary++
             }
             if (sample.flags == 1) {
@@ -104,8 +106,9 @@ internal class RecordingSampleScan(
     /** Exact stts duration avoids Android's version-dependent tkhd/mdhd KEY_DURATION semantics. */
     fun finish(timing: RecordingTrackTiming): RecordingTrackEvidence {
         active()
+        val spanToleranceUs = maxOf(100L, minOf(5_000L, count * 2L))
         if (count != expectedSamples || count != timing.sampleCount || count <= 0 || nextBoundary != boundaries.size ||
-            abs((last - first) - timing.spanUs) > 100 || timing.lastDurationUs !in 1..1_000_000 ||
+            abs((last - first) - timing.spanUs) > spanToleranceUs || timing.lastDurationUs !in 1..1_000_000 ||
             (video && midpointOffsetUs != timing.spanUs / 2)) reject()
         if (video) {
             finishGop(null)
@@ -230,6 +233,62 @@ internal class RecordingVideoFormatState(private val width: Int, private val hei
     }
 }
 
+/**
+ * Resolves bounded audio decode verification targets during the full sequential audio scan.
+ * Exact track endpoints ([firstPtsUs], [lastPtsUs]) are never snapped; synthetic midpoint and
+ * video-track resume boundary timestamps snap to the nearest observed real audio sample (preferring
+ * the first sample at or after the boundary) so legitimate pause/resume AudioRecord latency gaps
+ * do not cause false INVALID_MEDIA failures while still proving real AAC decode across every epoch.
+ */
+internal class RecordingAudioProbeTargets(
+    private val firstPtsUs: Long,
+    private val lastPtsUs: Long,
+    resumeBoundaryPtsUs: List<Long>,
+) {
+    private val rawTargets: List<Long>
+    private val resolved: LongArray
+    private val bestDistance: LongArray
+
+    init {
+        val unique = LinkedHashSet<Long>()
+        val midpoint = firstPtsUs + (lastPtsUs - firstPtsUs) / 2
+        if (midpoint in firstPtsUs..lastPtsUs) unique.add(midpoint)
+        for (pts in resumeBoundaryPtsUs) {
+            if (pts in firstPtsUs..lastPtsUs) unique.add(pts)
+        }
+        rawTargets = unique.toList()
+        resolved = LongArray(rawTargets.size) { -1L }
+        bestDistance = LongArray(rawTargets.size) { Long.MAX_VALUE }
+    }
+
+    fun observe(sampleTimeUs: Long) {
+        for (i in rawTargets.indices) {
+            val target = rawTargets[i]
+            val current = resolved[i]
+            if (current >= target) continue
+            if (sampleTimeUs >= target) {
+                resolved[i] = sampleTimeUs
+                bestDistance[i] = sampleTimeUs - target
+            } else {
+                val dist = target - sampleTimeUs
+                if (dist <= bestDistance[i]) {
+                    resolved[i] = sampleTimeUs
+                    bestDistance[i] = dist
+                }
+            }
+        }
+    }
+
+    fun targets(): List<Long> {
+        val ordered = LinkedHashSet<Long>()
+        for (i in rawTargets.indices) {
+            val pts = resolved[i]
+            if (pts >= 0L) ordered.add(pts)
+        }
+        return ordered.toList()
+    }
+}
+
 /** Local ISO BMFF timing only, kept separate from any transport or HLS conservation contract. */
 internal data class RecordingTrackTiming(
     val sampleCount: Long, val timescale: Long, val durationTicks: Long, val lastDurationTicks: Long,
@@ -253,6 +312,9 @@ internal data class RecordingTrackTiming(
  */
 internal object RecordingMp4TimingProbe {
     private data class Atom(val type: String, val payload: Long, val end: Long)
+    private fun mulDiv(value: Long, scale: Long, movieScale: Long): Long =
+        BigInteger.valueOf(value).multiply(BigInteger.valueOf(scale)).divide(BigInteger.valueOf(movieScale)).longValueExact()
+
     fun read(input: RandomAccessFile, checkpoint: () -> Unit): Map<String, RecordingTrackTiming> {
         var boxes = 0
         fun invalid(): Nothing = throw SaveFailure(SaveError.INVALID_MEDIA)
@@ -280,11 +342,43 @@ internal object RecordingMp4TimingProbe {
             input.seek(at); return input.readInt().toLong() and 0xffffffffL
         }
         val moov = children(0, input.length()).filter { it.type == "moov" }.singleOrNull() ?: invalid()
+        val mvhdAtoms = children(moov.payload, moov.end).filter { it.type == "mvhd" }
+        if (mvhdAtoms.size > 1) invalid()
+        val mvhdScale = mvhdAtoms.singleOrNull()?.let { mvhd ->
+            val versionAndFlags = uint(mvhd.payload, mvhd)
+            val version = versionAndFlags ushr 24
+            if (versionAndFlags and 0xffffffL != 0L || version !in 0L..1L) invalid()
+            val scale = uint(mvhd.payload + if (version == 1L) 20L else 12L, mvhd)
+            if (scale !in 1..1_000_000_000L) invalid()
+            scale
+        }
         val tracks = children(moov.payload, moov.end).filter { it.type == "trak" }
         if (tracks.size !in 1..2) invalid()
         val result = linkedMapOf<String, RecordingTrackTiming>()
         for (track in tracks) {
             checkpoint()
+            val edtsAtoms = children(track.payload, track.end).filter { it.type == "edts" }
+            if (edtsAtoms.size > 1) invalid()
+            val leadingEmptyEdit = edtsAtoms.singleOrNull()?.let { edts ->
+                val elst = only(edts, "elst")
+                val versionAndFlags = uint(elst.payload, elst)
+                val version = versionAndFlags ushr 24
+                if (versionAndFlags and 0xffffffL != 0L || version !in 0L..1L) invalid()
+                val entryCount = uint(elst.payload + 4, elst)
+                val stride = if (version == 1L) 20L else 12L
+                if (entryCount > 8L || elst.end - elst.payload != 8L + entryCount * stride) invalid()
+                if (entryCount == 2L && mvhdScale != null) {
+                    fun entry(index: Int): Pair<Long, Long> {
+                        input.seek(elst.payload + 8L + index * stride)
+                        val seg = if (version == 1L) input.readLong() else (input.readInt().toLong() and 0xffffffffL)
+                        val media = if (version == 1L) input.readLong() else input.readInt().toLong()
+                        return seg to media
+                    }
+                    val (seg0, media0) = entry(0)
+                    val (seg1, media1) = entry(1)
+                    if (media0 == -1L && seg0 > 0L && media1 == 0L && seg1 > 0L) seg0 to seg1 else null
+                } else null
+            }
             val mdia = only(track, "mdia")
             val handler = only(mdia, "hdlr")
             if (handler.end - handler.payload < 12) invalid()
@@ -318,8 +412,24 @@ internal object RecordingMp4TimingProbe {
                 if (ticks > Long.MAX_VALUE - addition) invalid()
                 count += run; ticks += addition; lastDelta = delta
             }
+            // MediaMuxer computes mdhd from microsecond bounds while stts quantizes per-sample deltas;
+            // allow bounded cumulative rounding drift (100us minimum, 2us/sample up to 5ms max).
+            val driftUs = maxOf(100L, minOf(5_000L, count * 2L))
+            val plainTolerance = 1L + (scale * driftUs + 999_999L) / 1_000_000L
+            val mdhdMatches = abs(ticks - declaredTicks) <= plainTolerance || (leadingEmptyEdit != null && mvhdScale != null && run {
+                val (emptySeg, mediaSeg) = leadingEmptyEdit
+                if (emptySeg / mvhdScale > 24L * 60 * 60 || mediaSeg / mvhdScale > 24L * 60 * 60) false
+                else {
+                    val editTolerance = plainTolerance + (scale + mvhdScale - 1L) / mvhdScale
+                    val emptyTicks = mulDiv(emptySeg, scale, mvhdScale)
+                    val mediaTicks = mulDiv(mediaSeg, scale, mvhdScale)
+                    abs(mediaTicks - ticks) <= editTolerance &&
+                        emptyTicks <= Long.MAX_VALUE - ticks &&
+                        abs((ticks + emptyTicks) - declaredTicks) <= editTolerance
+                }
+            })
             if (ticks <= 0 || ticks / scale > 24L * 60 * 60 || lastDelta > scale ||
-                (if (count == 1L) ticks != lastDelta else ticks <= lastDelta) || declaredTicks <= 0 || abs(ticks - declaredTicks) > 1) invalid()
+                (if (count == 1L) ticks != lastDelta else ticks <= lastDelta) || declaredTicks <= 0 || !mdhdMatches) invalid()
             result[kind] = RecordingTrackTiming(count, scale, ticks, lastDelta)
         }
         if (!result.containsKey("vide")) invalid()

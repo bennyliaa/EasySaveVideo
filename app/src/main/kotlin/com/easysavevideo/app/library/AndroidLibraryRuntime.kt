@@ -290,6 +290,17 @@ class AndroidLibraryRuntime internal constructor(
         return ref
     }
 
+    /** Consume an exact ready media card reference directly for single-tap playback. */
+    fun takeItemReadRef(item: MediaItem): MediaReadRef? {
+        ui.requireCurrentThread()
+        if (!available() || state.busy || state.loading || !state.ready || state.move != null ||
+            item.lifecycle != MediaLifecycle.READY || state.items.none { it == item }) return null
+        val ref = item.readRef()
+        userIntent()
+        state = state.copy(selected = null, editor = null, deletion = null)
+        return ref
+    }
+
     fun dismissSelection() {
         ui.requireCurrentThread()
         userIntent()
@@ -301,6 +312,37 @@ class AndroidLibraryRuntime internal constructor(
         if (!available() || state.busy || state.loading || state.move != null) return
         userIntent()
         state = state.copy(selected = null, editor = LibraryNameEditor(null, state.query.folderId, ""), deletion = null)
+    }
+
+    fun createFolderAtRoot() {
+        ui.requireCurrentThread()
+        if (!available() || state.busy || state.loading || state.move != null) return
+        userIntent()
+        state = state.copy(selected = null, editor = LibraryNameEditor(null, null, ""), deletion = null)
+    }
+
+    fun renameFolderDirect(folder: LibraryFolder) {
+        ui.requireCurrentThread()
+        if (!available() || state.busy || state.loading || state.move != null) return
+        userIntent()
+        val sel = LibrarySelection.Folder(folder)
+        state = state.copy(selected = sel, editor = LibraryNameEditor(sel, folder.parentId, folder.displayName), deletion = null)
+    }
+
+    fun requestDeleteFolderDirect(folder: LibraryFolder) {
+        ui.requireCurrentThread()
+        if (!available() || state.busy || state.loading || state.move != null) return
+        if (state.pendingDeletes.size >= LibraryLimits.MAX_DELETE_BATCH) {
+            state = state.copy(notice = text.get(RuntimeMessageCopy.LIBRARY_DELETE_QUEUE_FULL))
+            return
+        }
+        if (folder.itemCount != 0 || folder.childFolderCount != 0) {
+            state = state.copy(notice = text.get(RuntimeMessageCopy.LIBRARY_FOLDER_HAS_CONTENT, folder.itemCount, folder.childFolderCount))
+            return
+        }
+        userIntent()
+        val sel = LibrarySelection.Folder(folder)
+        state = state.copy(selected = sel, deletion = LibraryDeleteSelection(sel), editor = null)
     }
 
     fun rename() {
@@ -459,7 +501,10 @@ class AndroidLibraryRuntime internal constructor(
                 }
                 is LibrarySelection.Folder -> {
                     repository.deleteEmptyFolder(target.id, target.revision, operationId)
-                    MutationResult()
+                    MutationResult(
+                        redirectToParent = state.query.folderId == target.id,
+                        parentFolderId = target.folder.parentId,
+                    )
                 }
             }
         }
@@ -533,7 +578,11 @@ class AndroidLibraryRuntime internal constructor(
     fun unavailableExport() { ui.requireCurrentThread(); state = state.copy(notice = text.get(RuntimeMessageCopy.LIBRARY_EXPORT_UNAVAILABLE)) }
 
     private data class Loaded(val page: LibraryPage, val folder: LibraryFolder?, val folders: List<LibraryFolder>, val pending: Set<String>, val deleteReport: PendingDeleteReport?, val deleteUnknown: Boolean)
-    private data class MutationResult(val pendingDeleteId: String? = null)
+    private data class MutationResult(
+        val pendingDeleteId: String? = null,
+        val redirectToParent: Boolean = false,
+        val parentFolderId: String? = null,
+    )
 
     private fun load(query: LibraryQuery, retryPending: Boolean = false, preserveSelection: Boolean = false,
         returningPicker: LibraryPickerPageReturn? = null) {
@@ -624,8 +673,12 @@ class AndroidLibraryRuntime internal constructor(
             catch (_: Exception) { Result.failure(LibraryFailure(LibraryError.STORAGE_FAILURE)) }
             ui.post {
                 if (disposed) return@post
+                var nextQuery = state.query.copy(cursor = null)
                 result.fold(onSuccess = { outcome ->
                     val pending = outcome.pendingDeleteId
+                    if (outcome.redirectToParent) {
+                        nextQuery = state.query.copy(folderId = outcome.parentFolderId, cursor = null)
+                    }
                     state = state.copy(busy = false, move = null,
                         pendingDeletes = if (pending == null) state.pendingDeletes else state.pendingDeletes + pending,
                         pendingDeleteCount = if (pending == null) state.pendingDeleteCount else state.pendingDeleteCount + 1,
@@ -633,7 +686,7 @@ class AndroidLibraryRuntime internal constructor(
                 }, onFailure = { throwable ->
                     state = state.copy(busy = false, move = null, notice = text.get(libraryErrorCopy((throwable as LibraryFailure).code)))
                 })
-                if (state.foreground) load(state.query.copy(cursor = null))
+                if (state.foreground) load(nextQuery)
             }
         }
         if (!work.submit(job)) state = state.copy(busy = false, notice = text.get(libraryErrorCopy(LibraryError.BUSY)))

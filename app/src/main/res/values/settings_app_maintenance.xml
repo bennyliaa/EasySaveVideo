@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_app_maintenance_title">App logs &amp; cache</string>
+    <string name="settings_app_maintenance_summary">Sensitive inputs such as URLs, search keywords, task names, and file names are redacted from logs. Clear stored app logs and cached files here.</string>
+    <string name="settings_app_maintenance_button">Clear app logs &amp; cache</string>
+    <string name="settings_app_maintenance_confirm_title">Clear app logs &amp; cache?</string>
+    <string name="settings_app_maintenance_confirm_body">This removes stored diagnostic logs, temporary app caches, and browser cache. Saved videos and bookmarks are kept.</string>
+    <string name="settings_app_maintenance_confirm_action">Clear now</string>
+    <string name="settings_app_maintenance_cancel">Cancel</string>
+    <string name="settings_app_maintenance_done">Cleared %1$d cached/log items (%2$s)</string>
+    <string name="settings_app_maintenance_done_cache_only">App logs and cache cleared.</string>
+</resources>

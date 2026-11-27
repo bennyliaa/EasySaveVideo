@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -13,19 +14,24 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.easysavevideo.app.R
 import com.easysavevideo.app.theme.*
@@ -33,6 +39,7 @@ import com.easysavevideo.app.ui.EsvGlyphs
 import com.easysavevideo.core.model.TaskMethod
 import com.easysavevideo.core.model.TaskState
 import com.easysavevideo.save.SaveRecord
+import java.util.Locale
 
 /** Scenic SkinKit wave thumbnail used by task list cards (PPT 12) and task detail header (PPT 13). */
 @Composable
@@ -79,7 +86,7 @@ internal fun TaskVisualThumbnail(method: TaskMethod, failed: Boolean, modifier: 
     }
 }
 
-/** PPT 12 list card: method, repository state and progress. Tapping opens the details or toggles selection. */
+/** PPT 12 list card: method, date/time, source URL, repository state and progress. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun TaskListCard(
@@ -87,14 +94,23 @@ internal fun TaskListCard(
     selected: Boolean,
     onSelect: () -> Unit,
     fileName: String? = null,
+    createdAtMillis: Long? = null,
+    sourceUrl: String? = null,
+    onOpenSourceUrl: ((String) -> Unit)? = null,
     multiSelect: Boolean = false,
     checked: Boolean = false,
     onLongSelect: (() -> Unit)? = null,
 ) {
     val v = LocalEsvVisuals.current
+    val dateFormat = LocalEsvDateFormat.current
+    val locales = LocalConfiguration.current.locales
+    val locale = if (locales.isEmpty) Locale.ROOT else locales[0]
+    val formattedDate = createdAtMillis?.takeIf { it > 0L }?.let { formatEsvDateTime(it, dateFormat, locale) }.orEmpty()
     val label = stringResource(R.string.task_v3_open)
     val longLabel = stringResource(R.string.task_v3_long_press_delete)
-    val failed = record.task.state == TaskState.FAILED
+    val openSourceDesc = stringResource(R.string.task_v8_open_source_mode1_desc)
+    val failed = record.task.state == TaskState.FAILED ||
+        (record.task.state == TaskState.WAITING_USER && (record.error != null || (record.request.method == TaskMethod.RECORD && record.transfer == null)))
     val highlighted = if (multiSelect) checked else selected
     Row(Modifier.fillMaxWidth()
         .border(if (highlighted) 2.dp else v.borderWidth, if (highlighted) v.colors.accent else v.colors.border.copy(alpha = 0.18f), RoundedCornerShape(v.cardCorner))
@@ -122,7 +138,6 @@ internal fun TaskListCard(
                 if (checked) Icon(EsvGlyphs.check, null, Modifier.size(14.dp), tint = v.colors.onAccent)
             }
         }
-        TaskVisualThumbnail(record.request.method, failed, Modifier.size(width = 64.dp, height = 52.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
                 EsvText(
@@ -131,14 +146,14 @@ internal fun TaskListCard(
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
                 )
-                val badgeBg = when (record.task.state) {
-                    TaskState.FAILED -> v.colors.error.copy(alpha = 0.10f)
-                    TaskState.SUCCEEDED -> v.colors.accent.copy(alpha = 0.12f)
+                val badgeBg = when {
+                    failed -> v.colors.error.copy(alpha = 0.10f)
+                    record.task.state == TaskState.SUCCEEDED -> v.colors.accent.copy(alpha = 0.12f)
                     else -> v.colors.elevated
                 }
-                val badgeFg = when (record.task.state) {
-                    TaskState.FAILED -> v.colors.error
-                    TaskState.SUCCEEDED -> v.colors.text
+                val badgeFg = when {
+                    failed -> v.colors.error
+                    record.task.state == TaskState.SUCCEEDED -> v.colors.text
                     else -> v.colors.muted
                 }
                 Box(
@@ -149,15 +164,64 @@ internal fun TaskListCard(
                 }
                 if (!multiSelect) Icon(EsvGlyphs.more, contentDescription = null, modifier = Modifier.size(16.dp), tint = v.colors.muted)
             }
-            if (fileName != null) {
+            val methodLabel = stringResource(taskMethodTextResource(record.request.method))
+            val metaLine = when {
+                fileName != null && formattedDate.isNotEmpty() -> "$methodLabel · $formattedDate"
+                fileName != null -> methodLabel
+                formattedDate.isNotEmpty() -> formattedDate
+                else -> ""
+            }
+            if (metaLine.isNotEmpty()) {
                 EsvText(
-                    "${stringResource(taskMethodTextResource(record.request.method))} · ${stringResource(R.string.flow_task_id, record.task.taskId.take(8))}",
+                    metaLine,
                     style = v.captionTextStyle,
                     color = v.colors.muted,
                     maxLines = 1,
                 )
-            } else {
-                EsvText(stringResource(R.string.flow_task_id, record.task.taskId.take(8)), style = v.captionTextStyle, color = v.colors.muted)
+            }
+            val hasSourceUrl = !sourceUrl.isNullOrBlank()
+            val canOpenSource = hasSourceUrl && !multiSelect && onOpenSourceUrl != null
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(v.corner))
+                    .then(
+                        if (canOpenSource) {
+                            Modifier
+                                .background(v.colors.accent.copy(alpha = 0.08f), RoundedCornerShape(v.corner))
+                                .clickable(role = Role.Button, onClickLabel = openSourceDesc) {
+                                    onOpenSourceUrl?.invoke(sourceUrl!!)
+                                }
+                                .semantics { contentDescription = openSourceDesc }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                        } else {
+                            Modifier.padding(vertical = 2.dp)
+                        },
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = EsvGlyphs.link,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = if (canOpenSource) v.colors.accent else v.colors.muted,
+                )
+                Text(
+                    text = if (hasSourceUrl) {
+                        stringResource(R.string.task_v8_source_url_prefix, sourceUrl!!)
+                    } else {
+                        stringResource(R.string.task_v8_source_url_unknown)
+                    },
+                    style = v.captionTextStyle.copy(
+                        color = if (canOpenSource) v.colors.accent else v.colors.muted,
+                        fontWeight = if (canOpenSource) FontWeight.Medium else FontWeight.Normal,
+                        textDirection = TextDirection.Ltr,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
             }
             // Finished cards repeat only the repository's verification evidence; nothing is estimated.
             if (record.task.state == TaskState.SUCCEEDED) record.verification?.let { evidence ->
@@ -219,13 +283,17 @@ internal fun TaskStageList(record: SaveRecord) {
                     EsvText(stringResource(when (status) {
                         TaskStageStatus.PENDING -> R.string.task_v3_status_pending
                         TaskStageStatus.ACTIVE -> R.string.task_v3_status_active
-                        TaskStageStatus.WAITING -> R.string.task_v3_status_waiting
+                        TaskStageStatus.WAITING -> if (record.error != null || (record.request.method == TaskMethod.RECORD && record.transfer == null)) {
+                            R.string.task_v3_status_failed
+                        } else {
+                            R.string.flow_status_interrupted
+                        }
                         TaskStageStatus.DONE -> R.string.task_v3_status_done
                         TaskStageStatus.FAILED -> R.string.task_v3_status_failed
                         TaskStageStatus.CANCELLED -> R.string.task_v3_status_cancelled
-                    }), style = v.captionTextStyle, color = when (status) {
-                        TaskStageStatus.ACTIVE -> v.colors.accent
-                        TaskStageStatus.FAILED -> v.colors.error
+                    }), style = v.captionTextStyle, color = when {
+                        status == TaskStageStatus.ACTIVE -> v.colors.accent
+                        status == TaskStageStatus.FAILED || (status == TaskStageStatus.WAITING && (record.error != null || (record.request.method == TaskMethod.RECORD && record.transfer == null))) -> v.colors.error
                         else -> v.colors.muted
                     })
                 }

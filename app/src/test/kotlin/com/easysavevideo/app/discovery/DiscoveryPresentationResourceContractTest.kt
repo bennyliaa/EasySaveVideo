@@ -51,13 +51,9 @@ class DiscoveryPresentationResourceContractTest {
         assertEquals(1, Regex("val rightsCopy = rightsPresentationCopy\\(\\)").findAll(screen).count())
         for (call in listOf(
             "DiscoveryPresentationPolicy.sortLabel(order, presentationCopy)",
-            "DiscoveryPresentationPolicy.statisticsText(stringResource(R.string.discovery_copy_45), statistics.currentProfile, presentationCopy)",
-            "DiscoveryPresentationPolicy.statisticsText(stringResource(R.string.discovery_copy_46), statistics.allProfiles, presentationCopy)",
-            "DiscoveryPresentationPolicy.retentionNotice(copy = presentationCopy)",
-            "DiscoveryPresentationPolicy.providerProgressText(progress, presentationCopy)",
             "RightsPresentationPolicy.summary(result.rights, rightsCopy)",
             "RightsPresentationPolicy.details(snapshot, rightsCopy)")) assertTrue(call, screen.contains(call))
-        assertEquals(7, Regex("""(?:DiscoveryPresentationPolicy\.(?:sortLabel|statisticsText|retentionNotice|providerProgressText)|RightsPresentationPolicy\.(?:summary|details))\(""")
+        assertEquals(3, Regex("""(?:DiscoveryPresentationPolicy\.(?:sortLabel|statisticsText|retentionNotice|providerProgressText)|RightsPresentationPolicy\.(?:summary|details))\(""")
             .findAll(screen).count())
         // The existing movable panel reads the latest content lambda, including its current copy.
         assertTrue(screen.contains("val optionsContentState = rememberUpdatedState(optionsContent)"))

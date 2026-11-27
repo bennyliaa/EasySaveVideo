@@ -39,7 +39,7 @@ class SaveMethodPreferencesPersistenceTest {
             }
         }
         assertEquals(0, prefs.writes)
-        assertEquals(SaveSettings(false, 1, false, false, false), prefs.methods)
+        assertEquals(SaveSettings(false, 3, false, false, false), prefs.methods)
     }
 
     @Test fun absentAcceptedOwnerOmitsKeysButStandaloneLoadedStoreCanSave() {

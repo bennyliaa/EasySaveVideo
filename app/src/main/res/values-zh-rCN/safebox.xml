@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_safebox_nav">保险箱</string>
+    <string name="sbox_title">保险箱</string>
+    <string name="sbox_lock_now">锁定</string>
+    <string name="sbox_remaining_time">自动锁定剩余 %1$s</string>
+
+    <string name="sbox_setup_title">设置保险箱密码</string>
+    <string name="sbox_setup_warning">请设置 6 位及以上的密码。重要提示：忘记密码将永久打不开保险箱，内部文件无法找回，请务必牢记！</string>
+    <string name="sbox_password_label">输入密码（6 位及以上）</string>
+    <string name="sbox_password_confirm_label">再次确认密码</string>
+    <string name="sbox_password_show">显示</string>
+    <string name="sbox_password_hide">隐藏</string>
+    <string name="sbox_setup_submit">确认设置并进入保险箱</string>
+    <string name="sbox_err_too_short">密码长度至少需要 6 位</string>
+    <string name="sbox_err_mismatch">两次输入的密码不一致</string>
+    <string name="sbox_err_wrong_password">密码错误，请重新输入</string>
+    <string name="sbox_err_op_failed">操作未完成，请重试</string>
+
+    <string name="sbox_unlock_title">解锁保险箱</string>
+    <string name="sbox_unlock_hint">请输入保险箱密码以查看和管理加密文件。忘记密码将永久无法打开保险箱。</string>
+    <string name="sbox_unlock_submit">立即解锁</string>
+
+    <string name="sbox_folders_header">文件夹</string>
+    <string name="sbox_root_folder">根目录</string>
+    <string name="sbox_new_folder">新建文件夹</string>
+    <string name="sbox_rename">重命名</string>
+    <string name="sbox_delete">删除</string>
+    <string name="sbox_move">移动</string>
+    <string name="sbox_move_to_folder">移动到文件夹</string>
+    <string name="sbox_export">导出</string>
+    <string name="sbox_import">导入</string>
+    <string name="sbox_new_text">新建文本</string>
+    <string name="sbox_multi_select">选择</string>
+    <string name="sbox_cancel">取消</string>
+    <string name="sbox_confirm">确认</string>
+    <string name="sbox_save">保存</string>
+    <string name="sbox_close">关闭</string>
+    <string name="sbox_edit">编辑</string>
+    <string name="sbox_view_only">只读预览</string>
+
+    <string name="sbox_split_narrower">左栏调窄</string>
+    <string name="sbox_split_wider">左栏调宽</string>
+    <string name="sbox_split_ratio_label">左栏 %1$d%%</string>
+    <string name="sbox_hide_folders">隐藏目录</string>
+    <string name="sbox_show_folders">显示目录</string>
+    <string name="sbox_current_folder_badge">当前目录：%1$s</string>
+
+    <string name="sbox_empty_files">当前文件夹暂无文件，可点击上方“导入”或“新建文本”。</string>
+    <string name="sbox_selected_count">已选 %1$d 项</string>
+    <string name="sbox_select_page">全选本页</string>
+    <string name="sbox_page_compact">%1$d/%2$d</string>
+    <string name="sbox_page_prev">上一页</string>
+    <string name="sbox_page_next">下一页</string>
+    <string name="sbox_page_size_item">%1$d条/页</string>
+
+    <string name="sbox_dialog_new_folder_title">新建文件夹</string>
+    <string name="sbox_dialog_rename_folder_title">重命名文件夹</string>
+    <string name="sbox_dialog_delete_folder_title">删除文件夹</string>
+    <string name="sbox_dialog_delete_folder_body">确认删除文件夹“%1$s”及其内部的 %2$d 个加密文件吗？删除后不可恢复。</string>
+    <string name="sbox_folder_name_label">文件夹名称</string>
+    <string name="sbox_err_name_empty">名称不能为空</string>
+    <string name="sbox_err_name_exists">已存在同名项目</string>
+
+    <string name="sbox_import_title">导入到“%1$s”</string>
+    <string name="sbox_import_from_device">从手机目录 / 外接存储盘导入（任意文件）</string>
+    <string name="sbox_import_from_device_desc">支持选择视频、文本文档、办公文档、图片等任意格式文件（含已连接的外接存储盘）</string>
+    <string name="sbox_import_from_library">从应用媒体库导入视频</string>
+    <string name="sbox_import_from_library_desc">从媒体库勾选已保存的视频加密转入当前文件夹</string>
+    <string name="sbox_import_remove_source">导入完成后同时从普通媒体库移除原视频</string>
+    <string name="sbox_import_library_empty">当前媒体库没有可导入的视频</string>
+    <string name="sbox_import_confirm_count">确认导入（%1$d）</string>
+
+    <string name="sbox_new_text_title">新建文本文件</string>
+    <string name="sbox_file_name_label">文件名称</string>
+    <string name="sbox_text_content_label">文本内容</string>
+    <string name="sbox_text_editor_title">文本查看与编辑</string>
+    <string name="sbox_docx_viewer_title">文档内容预览</string>
+    <string name="sbox_text_saved">文本文件已加密保存</string>
+
+    <string name="sbox_rename_file_title">重命名文件</string>
+    <string name="sbox_delete_files_title">删除加密文件</string>
+    <string name="sbox_delete_files_body">确认从保险箱永久删除所选的 %1$d 个文件吗？</string>
+    <string name="sbox_move_files_title">将 %1$d 个文件移动到其他文件夹</string>
+    <string name="sbox_move_no_other_folders">当前暂无其他文件夹，可在下方直接新建并移入。</string>
+    <string name="sbox_move_create_and_move">新建文件夹并移入</string>
+    <string name="sbox_move_create_btn">新建并移入</string>
+    <string name="sbox_toast_moved">已将 %1$d 个文件移动到“%2$s”</string>
+    <string name="sbox_lib_export_safebox">导出到保险箱</string>
+    <string name="sbox_lib_export_safebox_note">加密导出副本到保险箱，默认存放在“根目录”文件夹里</string>
+    <string name="sbox_pending_root_export_banner">待导出 %1$d 个视频到保险箱“根目录”，请完成密码验证后自动存入</string>
+    <string name="sbox_toast_exported_to_root">已导出 %1$d 个视频到保险箱“根目录”</string>
+
+    <string name="sbox_export_title">导出 %1$d 个文件</string>
+    <string name="sbox_export_to_folder">导出到手机目录 / 外接存储盘</string>
+    <string name="sbox_export_to_folder_desc">选择手机存储目录或已连接的外接存储盘文件夹导出明文副本</string>
+    <string name="sbox_export_single_as">另存为单个文件</string>
+    <string name="sbox_export_to_library">导出到应用媒体库</string>
+    <string name="sbox_export_to_library_desc">将兼容的 MP4 视频导出到应用媒体库</string>
+
+    <string name="sbox_file_details_title">文件详情</string>
+    <string name="sbox_file_meta_size">大小：%1$s</string>
+    <string name="sbox_file_meta_updated">修改时间：%1$s</string>
+    <string name="sbox_open_view">打开查看</string>
+
+    <string name="sbox_busy_working">正在处理加密文件…</string>
+    <string name="sbox_toast_imported">已导入 %1$d 个文件到保险箱</string>
+    <string name="sbox_toast_exported">已成功导出 %1$d 个文件</string>
+    <string name="sbox_toast_deleted">已删除 %1$d 项</string>
+
+    <string name="sbox_settings_heading">保险箱安全与自动锁定</string>
+    <string name="sbox_settings_autolock_title">自动锁定时间（小时）</string>
+    <string name="sbox_settings_autolock_desc">解锁后到达设定时长将自动锁定（默认 1 小时）；应用退出后重新打开始终需要输入密码。</string>
+    <string name="sbox_settings_hours_option">%1$d 小时</string>
+    <string name="sbox_settings_hours_default">1 小时（默认）</string>
+    <string name="sbox_settings_hours_current">当前自动锁定时间：%1$d 小时</string>
+    <string name="sbox_settings_hours_minus">-1 小时</string>
+    <string name="sbox_settings_hours_plus">+1 小时</string>
+    <string name="sbox_settings_bg_lock_title">切换到后台立即锁定</string>
+    <string name="sbox_settings_bg_lock_desc">开启后应用切换到后台即马上锁定保险箱；关闭时不马上锁定，自动锁定倒计时继续计时。</string>
+</resources>

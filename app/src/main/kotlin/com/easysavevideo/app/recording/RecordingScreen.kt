@@ -58,13 +58,16 @@ fun RecordingScreen(
     val v = LocalEsvVisuals.current
     var audioChoice by remember { mutableStateOf<RecordingAudioChoice?>(null) }
     var detailsOpen by remember { mutableStateOf(false) }
-    var mode by remember(initialSelectionMode) { mutableStateOf(initialSelectionMode) }
+    val advancedModesAvailable = false
+    var mode by remember(initialSelectionMode, advancedModesAvailable) {
+        mutableStateOf(if (advancedModesAvailable) initialSelectionMode else RecordingSelectionMode.BASIC)
+    }
     var selectedRecipe by remember { mutableStateOf<RegionCaptureRecipe?>(null) }
     var editingSetup by remember { mutableStateOf<RecordingRegionSetup?>(null) }
     val active = segments?.active ?: (snapshot?.state?.let(::recordingHasActiveSession) == true)
     val selectionCurrent = recordingSelectionIsCurrent(selectedRecipe, regionSetup)
-    val advancedMode = mode != RecordingSelectionMode.BASIC
-    val previewMode = mode == RecordingSelectionMode.AUTHORIZED_FRAME
+    val advancedMode = advancedModesAvailable && mode != RecordingSelectionMode.BASIC
+    val previewMode = advancedModesAvailable && mode == RecordingSelectionMode.AUTHORIZED_FRAME
     val startAllowed = when (mode) {
         RecordingSelectionMode.BASIC -> canStart
         RecordingSelectionMode.PROPORTIONAL -> regionSetup?.canStart == true && onStartRegion != null && selectionCurrent
@@ -159,11 +162,12 @@ fun RecordingScreen(
                                 )
                             }
                         }
-                        if (regionSetup != null) {
+                        if (regionSetup != null && advancedModesAvailable) {
                             // PPT 15: modes as one horizontal pill bar at normal scales, wrapping cleanly at large text.
                             RecordingChipRow { itemModifier, singleRow ->
                                 RecordingModeChip(stringResource(R.string.final_copy_76), !advancedMode, itemModifier, !singleRow) { selectMode(RecordingSelectionMode.BASIC) }
-                                RecordingModeChip(stringResource(R.string.final_copy_77), mode == RecordingSelectionMode.PROPORTIONAL, itemModifier, !singleRow) { selectMode(RecordingSelectionMode.PROPORTIONAL) }
+                                if (onStartRegion != null)
+                                    RecordingModeChip(stringResource(R.string.final_copy_77), mode == RecordingSelectionMode.PROPORTIONAL, itemModifier, !singleRow) { selectMode(RecordingSelectionMode.PROPORTIONAL) }
                                 if (onStartAuthorizedPreview != null)
                                     RecordingModeChip(stringResource(R.string.final_copy_78), previewMode, itemModifier, !singleRow) { selectMode(RecordingSelectionMode.AUTHORIZED_FRAME) }
                             }

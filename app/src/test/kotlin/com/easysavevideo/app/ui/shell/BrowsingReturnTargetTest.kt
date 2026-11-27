@@ -15,7 +15,7 @@ class BrowsingReturnTargetTest {
     @Test fun tasksBackNavigatesToTheBrowserInsteadOfPoppingToTheDiscoverRoot() {
         val root = listOf(File("src/main/kotlin"), File("app/src/main/kotlin")).first { it.isDirectory }
         val main = File(root, "com/easysavevideo/app/MainActivity.kt").readText()
-        val tasks = main.substringAfter("onBrowser = { navigate(EsvDestination.BROWSER) },").substringBefore("onRecord = { navigate(EsvDestination.RECORD) }")
+        val tasks = main.substringAfter("onBrowser = { navigate(EsvDestination.BROWSER) },").substringBefore("onRecord = null")
         assertTrue(tasks.contains("onBack = { if (browsingReturnTarget(browser.state.tabs.size) == EsvDestination.BROWSER) navigate(EsvDestination.BROWSER) else backTo() }"))
         // The destination saved across configuration changes is the active route itself, including the browser.
         assertTrue(main.contains("outState.putString(\"esv_destination\", activeDestination.route)"))

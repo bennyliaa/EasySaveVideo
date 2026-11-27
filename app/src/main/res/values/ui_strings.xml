@@ -15,6 +15,12 @@
     <string name="ui_light">Light</string>
     <string name="ui_dark">Dark</string>
     <string name="ui_language">Language</string>
+    <string name="ui_date_format">Date format</string>
+    <string name="ui_date_ymd_dash">2026-11-26 20:30 (Year-Month-Day)</string>
+    <string name="ui_date_ymd_slash">2026/11/26 20:30 (Year/Month/Day)</string>
+    <string name="ui_date_dmy_slash">26/11/2026 20:30 (Day/Month/Year)</string>
+    <string name="ui_date_mdy_slash">11/26/2026 20:30 (Month/Day/Year)</string>
+    <string name="ui_date_system">Follow system locale</string>
     <string name="ui_chinese">简体中文</string>
     <string name="ui_english">English</string>
     <string name="ui_defaults_offline">The default theme works offline. Appearance changes do not restart tasks.</string>

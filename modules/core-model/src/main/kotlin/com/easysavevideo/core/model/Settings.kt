@@ -28,6 +28,15 @@ data class BrowserSettings(
 ) {
     init { require(maxActiveWebViews in 1..4) }
 }
+data class SafeBoxSettings(
+    val autoLockHours: Int = 1,
+    val lockOnBackground: Boolean = false,
+) {
+    init {
+        require(autoLockHours in 1..720)
+    }
+}
+
 data class AppSettings(
     val schemaVersion: Int = 1,
     val browser: BrowserSettings = BrowserSettings(),
@@ -36,6 +45,7 @@ data class AppSettings(
     val editor: EditorSettings = EditorSettings(),
     val save: SaveSettings = SaveSettings(),
     val vaultAutoLockPolicy: VaultAutoLockPolicy = VaultAutoLockPolicy.IMMEDIATE,
+    val safeBox: SafeBoxSettings = SafeBoxSettings(),
 ) { init { require(schemaVersion == 1) } }
 
 /** Stable values are additive; existing v1 browser/discovery preferences remain readable. */
@@ -52,7 +62,21 @@ enum class AppLanguage(val tag: String) {
     SYSTEM(""), CHINESE("zh-CN"), ENGLISH("en");
     companion object { fun fromTag(tag: String?) = entries.firstOrNull { it.tag == tag } ?: SYSTEM }
 }
-data class AppearanceSettings(val themeMode: ThemeMode = ThemeMode.SYSTEM, val language: AppLanguage = AppLanguage.SYSTEM)
+enum class AppDateFormat(val key: String) {
+    YMD_DASH("ymd_dash"),
+    YMD_SLASH("ymd_slash"),
+    DMY_SLASH("dmy_slash"),
+    MDY_SLASH("mdy_slash"),
+    SYSTEM("system");
+    companion object {
+        fun fromKey(key: String?) = entries.firstOrNull { it.key == key } ?: YMD_DASH
+    }
+}
+data class AppearanceSettings(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val language: AppLanguage = AppLanguage.SYSTEM,
+    val dateFormat: AppDateFormat = AppDateFormat.YMD_DASH,
+)
 interface SettingsStore {
     fun load(): AppSettings
     fun save(settings: AppSettings)
@@ -65,17 +89,29 @@ enum class EditorCompressionMode(val key: String) {
         fun fromKey(key: String?) = entries.firstOrNull { it.key == key } ?: ORIGINAL_QUALITY
     }
 }
-data class EditorSettings(val defaultCompression: EditorCompressionMode = EditorCompressionMode.ORIGINAL_QUALITY)
+
+/** How Media Library black-border cropping saves output relative to the original video. */
+enum class BlackBorderCropSaveMode(val key: String) {
+    KEEP_BACKUP("keep_backup"), OVERWRITE("overwrite");
+    companion object {
+        fun fromKey(key: String?) = entries.firstOrNull { it.key == key } ?: KEEP_BACKUP
+    }
+}
+
+data class EditorSettings(
+    val defaultCompression: EditorCompressionMode = EditorCompressionMode.ORIGINAL_QUALITY,
+    val blackBorderCropSaveMode: BlackBorderCropSaveMode = BlackBorderCropSaveMode.KEEP_BACKUP,
+)
 
 /** Additive save preferences. Method switches admit new tasks only, never control accepted work. */
 data class SaveSettings(
     val wifiOnly: Boolean = false,
-    val maxConcurrentDirectTasks: Int = 1,
+    val maxConcurrentDirectTasks: Int = 3,
     val directEnabled: Boolean = true,
     val streamEnabled: Boolean = true,
     val recordEnabled: Boolean = true,
 ) {
-    init { require(maxConcurrentDirectTasks in 1..2) }
+    init { require(maxConcurrentDirectTasks in 1..5) }
 
     /** Browsing and editing remain available even when every save method is disabled. */
     fun isMethodEnabled(method: TaskMethod): Boolean = when (method) {

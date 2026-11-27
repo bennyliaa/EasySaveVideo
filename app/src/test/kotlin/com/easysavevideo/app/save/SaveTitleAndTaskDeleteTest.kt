@@ -167,7 +167,7 @@ class SaveTitleAndTaskDeleteTest {
         val tabsPos = screen.indexOf("item(key = \"esv:task-tabs\")")
         assertTrue(utilityPos in 0 until tabsPos)
         assertTrue(screen.contains("LocalMinimumInteractiveComponentSize provides Dp.Unspecified"))
-        assertTrue(screen.contains("lineHeight = 14.sp"))
+        assertTrue(screen.contains("lineHeight = 13.sp"))
         assertTrue(screen.contains("runtime.deleteTasks(ids)"))
         assertTrue(screen.contains("runtime.taskDisplayNames[record.task.taskId]"))
     }

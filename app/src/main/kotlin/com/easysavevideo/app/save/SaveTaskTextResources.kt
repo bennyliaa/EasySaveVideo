@@ -42,7 +42,11 @@ internal fun taskStateTextResource(record: SaveRecord) = when (record.task.state
         SavePhase.CANCELLING -> R.string.flow_status_cancelling
         else -> R.string.flow_status_running
     }
-    TaskState.WAITING_USER -> R.string.flow_status_waiting
+    TaskState.WAITING_USER -> if (record.error != null || (record.request.method == TaskMethod.RECORD && record.transfer == null)) {
+        R.string.flow_status_failed
+    } else {
+        R.string.flow_status_interrupted
+    }
     TaskState.INTERRUPTED -> R.string.flow_status_interrupted
     TaskState.SUCCEEDED -> R.string.flow_status_completed
     TaskState.FAILED -> R.string.flow_status_failed

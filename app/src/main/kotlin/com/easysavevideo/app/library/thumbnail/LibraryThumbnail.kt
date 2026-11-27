@@ -32,7 +32,10 @@ fun LibraryThumbnail(
 ) {
     val v = LocalEsvVisuals.current
     val state = thumbnails.state(item)
-    SideEffect { if (visible) thumbnails.request(item) else thumbnails.cancel(item) }
+    SideEffect {
+        if (visible && state !is ThumbnailState.Ready) thumbnails.request(item)
+        else if (!visible) thumbnails.cancel(item)
+    }
     DisposableEffect(thumbnails, item.itemId, item.revision, item.representationGeneration) {
         onDispose { thumbnails.cancel(item) }
     }

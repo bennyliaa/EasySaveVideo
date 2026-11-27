@@ -6,7 +6,7 @@
     <string name="discovery_options_section_layout_budget">布局与请求预算</string>
     <string name="discovery_options_columns_label">网格列数（当前 %1$d 列）</string>
     <string name="discovery_options_intensity_label">并发请求强度</string>
-    <string name="discovery_options_sort_title">本地排序</string>
+    <string name="discovery_options_sort_title">排序方式</string>
     <string name="discovery_options_draft_modified">草稿已修改</string>
     <string name="discovery_options_sources_selected">已选 %1$d 项</string>
     <string name="discovery_options_sources_reset_all">全部来源</string>
@@ -27,7 +27,7 @@
     <string name="discovery_options_notes_hide">收起说明</string>
     <string name="discovery_options_source_toggle_add">选择来源 %1$s（%2$s）</string>
     <string name="discovery_options_source_toggle_remove">取消选择来源 %1$s（%2$s）</string>
-    <string name="discovery_options_reset_draft_short">放弃草稿并恢复</string>
+    <string name="discovery_options_reset_draft_short">重置筛选</string>
     <string name="discovery_options_status_enabled">已启用</string>
     <string name="discovery_options_status_disabled">未启用</string>
 </resources>

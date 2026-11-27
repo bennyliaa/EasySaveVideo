@@ -33,10 +33,12 @@ internal class AndroidDiscoveryThumbnailFrame(bitmap: Bitmap) : DiscoveryThumbna
 internal class CommonsThumbnailLane(
     private val execute: (Runnable) -> Unit,
     private val deliver: (Runnable) -> Boolean,
+    private val maxConcurrent: Int = 1,
 ) : DiscoveryThumbnailLane {
+    init { require(maxConcurrent in 1..16) }
     private class Work { var completion: Runnable? = null; val delivered = AtomicBoolean(false) }
     private val lock = Any()
-    private var active: Work? = null
+    private val activeWorks = HashSet<Work>()
     private var poisoned = false
     private val current = ThreadLocal<Work>()
     private val available = CopyOnWriteArrayList<() -> Unit>()
@@ -47,8 +49,8 @@ internal class CommonsThumbnailLane(
     fun poison() { synchronized(lock) { poisoned = true } }
     override fun submit(task: Runnable): Boolean {
         val work = synchronized(lock) {
-            if (active != null || poisoned) return false
-            Work().also { active = it }
+            if (activeWorks.size >= maxConcurrent || poisoned) return false
+            Work().also { activeWorks += it }
         }
         try {
             execute(Runnable {
@@ -61,9 +63,9 @@ internal class CommonsThumbnailLane(
                     else if (!deliver(Runnable {
                         if (!work.delivered.compareAndSet(false, true)) return@Runnable
                         // The worker, response close and cancellation drain already returned.
-                        synchronized(lock) { if (active === work) active = null }
+                        synchronized(lock) { activeWorks.remove(work) }
                         completion.run()
-                        if (synchronized(lock) { active == null && !poisoned }) available.forEach { it() }
+                        if (synchronized(lock) { activeWorks.size < maxConcurrent && !poisoned }) available.forEach { it() }
                     })) poison()
                 }
             })
@@ -72,15 +74,16 @@ internal class CommonsThumbnailLane(
     }
     fun postCompletion(task: Runnable) {
         val work = checkNotNull(current.get())
-        synchronized(lock) { check(active === work && work.completion == null); work.completion = task }
+        synchronized(lock) { check(work in activeWorks && work.completion == null); work.completion = task }
     }
 }
 
 /** Handler/lane/poison/HTTP cooldown survive controller and page replacement. */
 private object CommonsImageProcess {
+    private const val CONCURRENCY = 6
     val main = Handler(Looper.getMainLooper())
-    private val executor = Executors.newSingleThreadExecutor { task -> Thread(task, "esv-discovery-image").apply { isDaemon = true } }
-    val lane = CommonsThumbnailLane({ executor.execute(it) }, { main.post(it) })
+    private val executor = Executors.newFixedThreadPool(CONCURRENCY) { task -> Thread(task, "esv-discovery-image").apply { isDaemon = true } }
+    val lane = CommonsThumbnailLane({ executor.execute(it) }, { main.post(it) }, maxConcurrent = CONCURRENCY)
     private var reader: CommonsThumbnailReader? = null
     @Synchronized fun reader(context: Context): CommonsThumbnailReader = reader
         ?: CommonsThumbnailReader(context.applicationContext).also { reader = it }
@@ -96,10 +99,14 @@ internal data class DiscoveryThumbnailImageState(val status: DiscoveryThumbnailS
 
 internal class AndroidDiscoveryThumbnails : AutoCloseable {
     private data class Display(val binding: DiscoveryThumbnailBinding, val image: ImageBitmap, val bytes: Long)
+    private data class LruEntry(val sessionId: String, val sessionEpoch: Long, val image: ImageBitmap, val bytes: Long)
     private val generation = AtomicLong(0)
     private val closed = AtomicBoolean(false)
     private val capabilities = ConcurrentHashMap<String, DiscoveryThumbnailCapability>()
     private val images = linkedMapOf<String, Display>() // Main-thread drawing lifetime only.
+    private val sessionLru = object : LinkedHashMap<String, LruEntry>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LruEntry>?): Boolean = size > 120
+    }
     private var revision by mutableStateOf(0L)
     private var appliedGeneration = -1L
     private var visibleGeneration by mutableStateOf(0L)
@@ -118,7 +125,7 @@ internal class AndroidDiscoveryThumbnails : AutoCloseable {
     private val session = DiscoveryThumbnailSession(
         DiscoveryThumbnailBudget(256, 144, CommonsThumbnailPolicy.MAX_FRAME, 16, 16, 10_000),
         CommonsImageProcess.lane, dispatcher, CommonsImageProcess.lane::poison,
-        { binding, frame ->
+        onFrame = { binding, frame ->
             if (frame is AndroidDiscoveryThumbnailFrame && !closed.get() && appliedGeneration == generation.get() &&
                 capabilities[binding.resultId]?.binding == binding) {
                 val next = frame.displayImage()
@@ -127,10 +134,17 @@ internal class AndroidDiscoveryThumbnails : AutoCloseable {
                 if (next != null && bytes <= CommonsThumbnailPolicy.MAX_RETAINED &&
                     (binding.resultId in images || images.size < 16)) {
                     images[binding.resultId] = Display(binding, next, frame.allocationBytes)
+                    results.firstOrNull { it.resultId == binding.resultId }?.let { res ->
+                        sessionLru[cacheKey(res)] = LruEntry(binding.session.sessionId, binding.session.epoch, next, frame.allocationBytes)
+                    }
                     revision++
                 }
             }
-        })
+        },
+        maxConcurrent = 6,
+    )
+
+    private fun cacheKey(result: VideoSearchResult): String = result.thumbnailUrl ?: result.fingerprint
 
     private val laneSubscription = CommonsImageProcess.lane.subscribeAvailable {
         if (!closed.get() && appliedGeneration == generation.get())
@@ -164,13 +178,26 @@ internal class AndroidDiscoveryThumbnails : AutoCloseable {
         dispatcher.requireCurrentThread()
         if (closed.get() || expectedGeneration != generation.get()) return
         val epoch = expectedGeneration
-        if (this.page != page || this.results != results || appliedGeneration != epoch) {
-            capabilities.values.forEach { it.close() }; capabilities.clear(); images.clear()
-            session.updatePage(page.stamp, page.revision, results, false)
+        val prevPage = this.page
+        val sameLogicalPage = enabled && viewportEnabled && appliedGeneration == epoch &&
+            prevPage != null && prevPage.stamp == page.stamp &&
+            prevPage.revision == page.revision && prevPage.pageIndex == page.pageIndex
+        if (sameLogicalPage) {
+            val nextBindings = results.associate { it.resultId to DiscoveryThumbnailBinding.of(page.stamp, page.revision, it) }
+            val obsolete = capabilities.keys.filter { id -> capabilities[id]?.binding != nextBindings[id] }
+            obsolete.forEach { capabilities.remove(it)?.close(); images.remove(it) }
+            images.keys.removeAll { id -> images[id]?.binding != nextBindings[id] }
+            this.page = page; this.results = results; appliedGeneration = epoch
+            session.syncSamePageResults(page.stamp, page.revision, results, enabled)
+        } else {
+            if (this.page != page || this.results != results || appliedGeneration != epoch) {
+                capabilities.values.forEach { it.close() }; capabilities.clear(); images.clear()
+                session.updatePage(page.stamp, page.revision, results, false)
+            }
+            this.page = page; this.results = results; appliedGeneration = epoch
+            viewportEnabled = enabled
+            session.updatePage(page.stamp, page.revision, results, enabled)
         }
-        this.page = page; this.results = results; appliedGeneration = epoch
-        viewportEnabled = enabled
-        session.updatePage(page.stamp, page.revision, results, enabled)
         val visible = if (enabled) visibleIds.distinct().filter { id -> results.any { it.resultId == id } }.take(16).toSet() else emptySet()
         val removed = capabilities.keys.filter { it !in visible }
         removed.forEach { capabilities.remove(it)?.close(); images.remove(it) }
@@ -178,6 +205,18 @@ internal class AndroidDiscoveryThumbnails : AutoCloseable {
         session.setVisible(visible)
         if (enabled) for (result in results.filter { it.resultId in visible }) {
             val binding = DiscoveryThumbnailBinding.of(page.stamp, page.revision, result)
+            if (images[result.resultId]?.binding == binding) continue
+            val cached = sessionLru[cacheKey(result)]?.takeIf {
+                it.sessionId == page.stamp.sessionId && it.sessionEpoch == page.stamp.epoch
+            }
+            if (cached != null) {
+                val previous = images[result.resultId]?.bytes ?: 0L
+                val bytes = images.values.sumOf { it.bytes } - previous + cached.bytes
+                if (bytes <= CommonsThumbnailPolicy.MAX_RETAINED && (result.resultId in images || images.size < 16)) {
+                    images[result.resultId] = Display(binding, cached.image, cached.bytes)
+                    continue
+                }
+            }
             val capability = capabilities[result.resultId] ?: CommonsThumbnailPolicy.issueAtGeneration(epoch, generation::get) {
                 issue(binding, result, epoch)
             }?.also { capabilities[result.resultId] = it }
@@ -192,9 +231,10 @@ internal class AndroidDiscoveryThumbnails : AutoCloseable {
         if (page == null || closed.get() || appliedGeneration != generation.get())
             return DiscoveryThumbnailImageState(DiscoveryThumbnailStatus.INACTIVE)
         val binding = DiscoveryThumbnailBinding.of(page.stamp, page.revision, result)
-        val status = session.status(binding)
         val image = images[result.resultId]?.takeIf { it.binding == binding }?.image
-        return DiscoveryThumbnailImageState(status, image)
+        if (image != null) return DiscoveryThumbnailImageState(DiscoveryThumbnailStatus.DELIVERED, image)
+        val status = session.status(binding)
+        return DiscoveryThumbnailImageState(status, null)
     }
 
     override fun close() {
@@ -202,7 +242,7 @@ internal class AndroidDiscoveryThumbnails : AutoCloseable {
         laneSubscription.close()
         withdraw()
         // Dedicated Handler is never removed by AndroidDiscoveryController.close().
-        CommonsImageProcess.main.post { session.close(); images.clear(); capabilities.clear(); revision++ }
+        CommonsImageProcess.main.post { session.close(); images.clear(); sessionLru.clear(); capabilities.clear(); revision++ }
     }
 
     companion object {

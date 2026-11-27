@@ -14,16 +14,16 @@ class SaveSettingsOwnerTest {
         assertEquals(SaveSettings(), owner.snapshot())
     }
     @Test fun successfulLoadInitializesBothFields() {
-        for (wifi in listOf(false, true)) for (count in 1..2) {
+        for (wifi in listOf(false, true)) for (count in 1..5) {
             val owner = SaveSettingsOwner()
             assertEquals(SaveSettings(wifi, count), owner.initialize(SaveSettings(wifi, count)))
             assertTrue(owner.wifiKnown); assertTrue(owner.concurrencyKnown)
         }
     }
     @Test fun earlyWifiEditDoesNotClaimConcurrencyAndLoadedConcurrencyStillArrives() {
-        for (earlyWifi in listOf(false, true)) for (loadedCount in 1..2) {
+        for (earlyWifi in listOf(false, true)) for (loadedCount in 1..5) {
             val owner = SaveSettingsOwner()
-            assertEquals(SaveSettings(earlyWifi, 1), owner.updateWifiOnly(earlyWifi))
+            assertEquals(SaveSettings(earlyWifi, 3), owner.updateWifiOnly(earlyWifi))
             assertTrue(owner.wifiKnown); assertFalse(owner.concurrencyKnown)
             assertNull(owner.updateConcurrency(2))
             assertEquals(SaveSettings(earlyWifi, loadedCount), owner.initialize(SaveSettings(!earlyWifi, loadedCount)))
@@ -34,7 +34,7 @@ class SaveSettingsOwnerTest {
         val owner = SaveSettingsOwner()
         owner.updateWifiOnly(true)
         assertNull(owner.updateConcurrency(2))
-        assertEquals(SaveSettings(true, 1), owner.snapshot())
+        assertEquals(SaveSettings(true, 3), owner.snapshot())
         assertFalse(owner.concurrencyKnown)
         assertEquals(SaveSettings(true, 2), owner.initialize(SaveSettings(false, 2)))
     }
@@ -59,7 +59,7 @@ class SaveSettingsOwnerTest {
     @Test fun invalidRuntimeCountsAreRejectedWithoutChangingEitherField() {
         val owner = SaveSettingsOwner()
         owner.initialize(SaveSettings(true, 2))
-        for (count in listOf(Int.MIN_VALUE, -1, 0, 3, Int.MAX_VALUE)) {
+        for (count in listOf(Int.MIN_VALUE, -1, 0, 6, Int.MAX_VALUE)) {
             assertNull(owner.updateConcurrency(count))
             assertEquals(SaveSettings(true, 2), owner.snapshot())
         }

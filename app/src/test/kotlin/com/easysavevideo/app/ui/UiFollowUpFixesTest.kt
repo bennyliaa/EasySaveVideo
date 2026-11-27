@@ -15,14 +15,13 @@ class UiFollowUpFixesTest {
         .parse(File(app, "main/res/$locale/$file")).getElementsByTagName("string")
         .let { n -> (0 until n.length).associate { n.item(it).attributes.getNamedItem("name").nodeValue to n.item(it).textContent } }
 
-    @Test fun newTabUsesOneResourceForTheTabTitleAndTheTabStripButton() {
+    @Test fun newTabUsesOneResourceForTheTabTitleWithoutExtraTabStripEntryButton() {
         val browser = source("ui/BrowserScreen.kt")
-        assertEquals(2, Regex("""R\.string\.flow_new_tab\b""").findAll(browser).count())
+        assertEquals(1, Regex("""R\.string\.flow_new_tab\b""").findAll(browser).count())
         assertFalse(browser.contains("R.string.flow_browserscreen_4)"))
+        assertFalse(browser.contains("browser.newTab()"))
         for (locale in listOf("values", "values-zh-rCN")) assertFalse(strings(locale, "flow_strings.xml").containsKey("flow_browserscreen_4"))
         assertEquals("新标签", strings("values-zh-rCN", "flow_states.xml").getValue("flow_new_tab"))
-        // The plus sign is an icon, not part of the copy.
-        assertTrue(browser.contains("Icon(EsvGlyphs.plus, contentDescription = null, Modifier.size(visuals.iconSize))"))
     }
 
     @Test fun wrappedNewTabModeButtonsKeepVerticalSkinKitSpacing() {

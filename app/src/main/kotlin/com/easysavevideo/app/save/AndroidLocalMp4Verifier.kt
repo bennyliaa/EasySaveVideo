@@ -252,7 +252,7 @@ class AndroidLocalMp4Verifier private constructor(
                 }
                 audioFormats.forEach { (track, format, duration) ->
                     if (recordingScan != null) decodeRecordingAudioPositions(extractor, track, format,
-                        recordingScan.audio!!, recordingScan.resumeBoundaries, ::checkpoint)
+                        recordingScan.audio!!, recordingScan.audioProbeTargets, ::checkpoint)
                     else if (transfer.streamExpectation != null) decodeStreamAudio(extractor, track, format, duration, ::checkpoint)
                     else decodePositions(extractor, track, format, duration, ::checkpoint)
                 }
@@ -276,7 +276,11 @@ class AndroidLocalMp4Verifier private constructor(
                 }
                 val actualDurationMillis = recordingScan?.let { maxOf(it.video.endPtsUs, it.audio?.endPtsUs ?: 0) / 1000 }
                     ?: durationMillis
-                if (recordingScan != null && abs(metadataDuration - actualDurationMillis) > 1)
+                val metadataDurationToleranceMs = recordingScan?.let {
+                    val maxSamples = maxOf(it.video.sampleCount, it.audio?.sampleCount ?: 0L)
+                    (maxOf(1_000L, minOf(5_000L, maxSamples * 2L)) + 999L) / 1_000L + 1L
+                } ?: 2L
+                if (recordingScan != null && abs(metadataDuration - actualDurationMillis) > metadataDurationToleranceMs)
                     throw SaveFailure(SaveError.INVALID_MEDIA)
                 return VerificationEvidence(artifact.artifactId, size, sha256, true,
                     videos, audios, actualDurationMillis, width, height, false, positions, true,
@@ -312,6 +316,7 @@ class AndroidLocalMp4Verifier private constructor(
         val audio: RecordingTrackEvidence?,
         val selectedGops: List<RecordingSelectedGop>,
         val resumeBoundaries: List<RecordingResumeBoundary>,
+        val audioProbeTargets: List<Long>,
     )
 
     /** RECORD has its own full sample walk and identity set; no Stream expectation is synthesized. */
@@ -327,7 +332,7 @@ class AndroidLocalMp4Verifier private constructor(
             timing.values.sumOf { it.sampleCount } > 10_000_000) throw SaveFailure(SaveError.UNSUPPORTED_MEDIA)
         val sampleBuffer = ByteBuffer.allocateDirect(MAX_SAMPLE_BYTES)
         var inspectedBytes = 0L
-        fun scan(track: Int, video: Boolean, sampleCount: Long): Pair<RecordingTrackEvidence, RecordingSampleScan> {
+        fun scan(track: Int, video: Boolean, sampleCount: Long, audioProbe: RecordingAudioProbeTargets? = null): Pair<RecordingTrackEvidence, RecordingSampleScan> {
             val trackTiming = timing[if (video) "vide" else "soun"] ?: throw SaveFailure(SaveError.INVALID_MEDIA)
             val scan = RecordingSampleScan(video, sampleCount, if (video) trackTiming.spanUs / 2 else 0,
                 if (video) boundaries else emptyList(), checkpoint)
@@ -350,6 +355,7 @@ class AndroidLocalMp4Verifier private constructor(
                     inspectedBytes += count
                     if (inspectedBytes > 2L * 1024 * 1024 * 1024) throw SaveFailure(SaveError.BYTE_LIMIT_EXCEEDED)
                     scan.sample(RecordingTailSample(time, flags, count, hashSample(sampleBuffer)))
+                    audioProbe?.observe(time)
                     extractor.advance()
                 }
                 checkpoint(); sampleBuffer.clear()
@@ -359,15 +365,20 @@ class AndroidLocalMp4Verifier private constructor(
             } finally { extractor.unselectTrack(track) }
         }
         val (video, videoScan) = scan(videoTrack, true, expected.video.sampleCount)
+        val observedBoundaries = videoScan.observedResumeBoundaries()
+        var audioProbeTargets: List<Long> = emptyList()
         val audio = expected.audio?.let {
             val (track, format) = audioFormats.single()
             if (format.getString(MediaFormat.KEY_MIME) != "audio/mp4a-latm" ||
                 format.getInteger(MediaFormat.KEY_SAMPLE_RATE) != expected.actualProfile.audioSampleRate ||
                 format.getInteger(MediaFormat.KEY_CHANNEL_COUNT) != expected.actualProfile.audioChannels)
                 throw SaveFailure(SaveError.UNSUPPORTED_MEDIA)
-            scan(track, false, it.sampleCount).first
+            val probe = RecordingAudioProbeTargets(it.firstPtsUs, it.lastPtsUs, observedBoundaries.map { b -> b.ptsUs })
+            val scannedAudio = scan(track, false, it.sampleCount, probe).first
+            audioProbeTargets = probe.targets()
+            scannedAudio
         }
-        return InspectedRecording(video, audio, videoScan.selectedGops(), videoScan.observedResumeBoundaries())
+        return InspectedRecording(video, audio, videoScan.selectedGops(), observedBoundaries, audioProbeTargets)
     }
 
     private fun checkRecordingSampleFlags(flags: Int) {
@@ -472,12 +483,12 @@ class AndroidLocalMp4Verifier private constructor(
 
     /** Bounded actual AAC readability at start/middle/end and each in-range resume boundary. */
     private fun decodeRecordingAudioPositions(extractor: MediaExtractor, track: Int, format: MediaFormat,
-        expected: RecordingTrackEvidence, resumeBoundaries: List<RecordingResumeBoundary>, checkpoint: () -> Unit) {
+        expected: RecordingTrackEvidence, probeTargets: List<Long>, checkpoint: () -> Unit) {
         val rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
         val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-        val targets = linkedSetOf(expected.firstPtsUs, expected.firstPtsUs + (expected.lastPtsUs - expected.firstPtsUs) / 2,
-            expected.lastPtsUs)
-        resumeBoundaries.map { it.ptsUs }.filter { it in expected.firstPtsUs..expected.lastPtsUs }.forEach(targets::add)
+        val targets = linkedSetOf(expected.firstPtsUs)
+        probeTargets.filter { it in expected.firstPtsUs..expected.lastPtsUs }.forEach(targets::add)
+        targets.add(expected.lastPtsUs)
         if (targets.size > RecordingGopBounds.MAX_GOPS) throw SaveFailure(SaveError.UNSUPPORTED_MEDIA)
         var decoder: MediaCodec? = null
         var started = false

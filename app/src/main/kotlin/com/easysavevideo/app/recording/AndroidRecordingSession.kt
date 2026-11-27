@@ -80,6 +80,7 @@ class AndroidRecordingSession internal constructor(
     private var regionObservation: CaptureGeometryObservation? = null
     private var observedDisplayGeometry: CaptureDisplayGeometry? = null
     private var regionGl: RegionGlCapture? = null
+    private var basicGl: BasicDisplayGlCapture? = null
     private var currentOutput: NativeRecordingOutput? = null
     private var segmentIndex = 0
     private var segmentOpen = false
@@ -152,6 +153,7 @@ class AndroidRecordingSession internal constructor(
     private var initialWidth = 0
     private var initialHeight = 0
     private var initialRotation = 0
+    private var appliedDisplaySize: BasicCaptureSize? = null
     private var sourceDisplay: Display? = null
     private var windowContext: Context? = null
     private var lastEnvironmentCheckUs = 0L
@@ -416,10 +418,19 @@ class AndroidRecordingSession internal constructor(
             if (recipe != null) {
                 regionGl = RegionGlCapture(recipe, video.frameRate)
                 requireNotNull(regionGl).initialize(requireNotNull(surface))
+                createCaptureDisplay(initialWidth, initialHeight, density, requireNotNull(regionGl).sourceSurface)
+            } else {
+                basicGl = BasicDisplayGlCapture(
+                    canvasWidth = video.width,
+                    canvasHeight = video.height,
+                    frameRate = video.frameRate,
+                    initialRotation = initialRotation,
+                    initialSourceWidth = initialWidth,
+                    initialSourceHeight = initialHeight,
+                )
+                val initialGlSource = requireNotNull(basicGl).initialize(requireNotNull(surface))
+                createCaptureDisplay(initialGlSource.width, initialGlSource.height, density, requireNotNull(basicGl).sourceSurface)
             }
-            createCaptureDisplay(if (recipe == null) video.width else initialWidth,
-                if (recipe == null) video.height else initialHeight, density,
-                regionGl?.sourceSurface ?: requireNotNull(surface))
         }
         checkpoint()
         requestKeyframe()
@@ -434,6 +445,7 @@ class AndroidRecordingSession internal constructor(
             density, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, target, null, null)
             ?: fail(RecordingError.CAPTURE_UNAVAILABLE)
         privateCapture?.nativeCaptureAcquired()
+        appliedDisplaySize = BasicCaptureSize(width, height, density)
         basicGeometry?.displayCreated(width, height, density)
         applyBasicGeometry() // Also consumes a callback that arrived during display creation.
     }
@@ -615,6 +627,10 @@ class AndroidRecordingSession internal constructor(
             val contentNotBeforeNs = maxOf(sourceConfirmedAtNs.get(), firstRecordingFrameUs * 1000)
             var worked = regionGl?.pump(!pausedBetweenSegments && regionSourceReady(),
                 maxOf(segmentStartedUs * 1000, contentNotBeforeNs), contentNotBeforeNs, ::confirmRegionFrame) ?: false
+            worked = basicGl?.pump(
+                encode = !pausedBetweenSegments && requireNotNull(timeline).state != RecordingTimelineState.PAUSED,
+                earliestFrameNs = segmentStartedUs * 1000,
+            ) == true || worked
             if (pausedBetweenSegments) {
                 if (now - lastProgressUs >= 250_000) { progress(RecordingState.PAUSED); lastProgressUs = now }
                 if (!worked) idleBriefly()
@@ -652,6 +668,7 @@ class AndroidRecordingSession internal constructor(
                 }
                 if (requireNotNull(timeline).resume(now)) {
                     pausedAtUs = null
+                    basicGl?.resetCadence()
                     progress(RecordingState.RESUMING)
                     requestKeyframe()
                 }
@@ -776,19 +793,31 @@ class AndroidRecordingSession internal constructor(
 
     private fun applyBasicGeometry() {
         val geometry = basicGeometry ?: return
+        val gl = basicGl
+        gl?.updateDisplayRotation(sourceDisplay?.rotation ?: initialRotation)
         geometry.applyLatest(ownerIsLive = {
             !ended && !finalizing && !cancelled.get() && stopReason.get() == null &&
                 !Thread.currentThread().isInterrupted && lease.occupied && !lease.releaseUnconfirmed &&
                 privateCapture?.isStopRequested != true
         }) { next ->
-            // The one display and codec input Surface are unchanged. API32+ documents centered,
-            // aspect-preserving system fitting. Actual pixels, especially API31, need device QA.
-            try {
-                requireNotNull(virtualDisplay).resize(next.width, next.height, next.densityDpi)
-            } catch (_: OutOfMemoryError) {
-                fail(RecordingError.BUFFER_LIMIT)
-            } catch (_: RuntimeException) {
-                fail(RecordingError.CAPTURE_UNAVAILABLE)
+            // On API < 32, SurfaceFlinger crops rather than downscaling a mismatched VirtualDisplay
+            // into the fixed encoder Surface, so keep VirtualDisplay matched to the video canvas
+            // unless backed by our resizable OES SurfaceTexture adapter.
+            val target = if (Build.VERSION.SDK_INT < 32 && gl == null) {
+                val canvas = requireNotNull(videoProfile)
+                BasicCaptureSize(canvas.width, canvas.height, next.densityDpi)
+            } else gl?.clampSourceSize(next) ?: next
+            if (target != appliedDisplaySize) {
+                try {
+                    gl?.updateSourceSize(target.width, target.height)
+                    gl?.updateDisplayRotation(sourceDisplay?.rotation ?: initialRotation)
+                    requireNotNull(virtualDisplay).resize(target.width, target.height, target.densityDpi)
+                    appliedDisplaySize = target
+                } catch (_: OutOfMemoryError) {
+                    fail(RecordingError.BUFFER_LIMIT)
+                } catch (_: RuntimeException) {
+                    fail(RecordingError.CAPTURE_UNAVAILABLE)
+                }
             }
         }
     }
@@ -1070,9 +1099,10 @@ class AndroidRecordingSession internal constructor(
         var confirmed = true
         fun release(action: () -> Unit) { try { action() } catch (_: Exception) { confirmed = false } }
         if (callbackRegistered) release { projection.unregisterCallback(projectionCallback); callbackRegistered = false }
-        release { virtualDisplay?.release(); virtualDisplay = null }
+        release { virtualDisplay?.release(); virtualDisplay = null; appliedDisplaySize = null }
         if (!releaseOutputResources(finalized && !pausedBetweenSegments)) confirmed = false
         regionGl?.let { gl -> release { if (gl.release()) regionGl = null else confirmed = false } }
+        basicGl?.let { gl -> release { if (gl.release()) basicGl = null else confirmed = false } }
         release { projection.stop() }
         if (!confirmed) nativeReleaseUnconfirmed = true
         if (nativeReleaseUnconfirmed) lease.keepAlive(this)
@@ -1084,6 +1114,7 @@ class AndroidRecordingSession internal constructor(
         var confirmed = true
         fun release(action: () -> Unit) { try { action() } catch (_: Exception) { confirmed = false } }
         regionGl?.let { gl -> release { gl.clearEncoderSurface() } }
+        basicGl?.let { gl -> release { gl.clearEncoderSurface() } }
         audioRecord?.let { recorder ->
             if (audioRecordStarted) try { recorder.stop() } catch (_: RuntimeException) { /* release is authoritative */ }
             release { recorder.release(); audioRecord = null; audioRecordStarted = false }

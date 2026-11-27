@@ -16,5 +16,11 @@ class EditorSettingsTest {
     @Test fun stablePreferenceKeysRoundTrip() {
         assertEquals(listOf("original_quality", "save_space"), EditorCompressionMode.entries.map { it.key })
         EditorCompressionMode.entries.forEach { assertEquals(it, EditorCompressionMode.fromKey(it.key)) }
+        assertEquals(BlackBorderCropSaveMode.KEEP_BACKUP, AppSettings().editor.blackBorderCropSaveMode)
+        listOf(null, "", "unknown", "OVERWRITE").forEach {
+            assertEquals(BlackBorderCropSaveMode.KEEP_BACKUP, BlackBorderCropSaveMode.fromKey(it))
+        }
+        assertEquals(listOf("keep_backup", "overwrite"), BlackBorderCropSaveMode.entries.map { it.key })
+        BlackBorderCropSaveMode.entries.forEach { assertEquals(it, BlackBorderCropSaveMode.fromKey(it.key)) }
     }
 }

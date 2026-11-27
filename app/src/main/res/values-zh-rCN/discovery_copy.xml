@@ -26,7 +26,7 @@
     <string name="discovery_copy_24">关</string>
     <string name="discovery_copy_25">已应用安全搜索：%1$s</string>
     <string name="discovery_copy_26">关键词与以下筛选仅在点击“查找”或“应用草稿查找”后一起生效。关闭选项或切换页面会保留草稿；应用重建或重启后恢复已应用资料。</string>
-    <string name="discovery_copy_27">全部当前启用来源</string>
+    <string name="discovery_copy_27">全部来源</string>
     <string name="discovery_copy_28">加入筛选：</string>
     <string name="discovery_copy_29">移除此限制，恢复全部来源</string>
     <string name="discovery_copy_30">移除 %1$s 限制</string>

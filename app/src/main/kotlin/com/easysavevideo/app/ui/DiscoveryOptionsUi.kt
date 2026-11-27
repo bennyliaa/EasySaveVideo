@@ -469,12 +469,14 @@ internal fun DiscoveryOptionsAdvancedToggle(
                 style = esvSubheadingStyle().copy(fontWeight = FontWeight.SemiBold),
                 maxLines = 2,
             )
-            EsvText(
-                text = subtitle,
-                style = v.captionTextStyle,
-                color = v.colors.muted,
-                maxLines = 2,
-            )
+            if (subtitle.isNotBlank()) {
+                EsvText(
+                    text = subtitle,
+                    style = v.captionTextStyle,
+                    color = v.colors.muted,
+                    maxLines = 2,
+                )
+            }
         }
         Icon(
             imageVector = EsvGlyphs.chevron,

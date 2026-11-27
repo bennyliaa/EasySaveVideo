@@ -229,26 +229,136 @@ internal fun DiscoveryHeroBanner(modifier: Modifier = Modifier) {
     }
 }
 
-/** History, bookmarks and Incognito open existing browser surfaces; nothing is pre-authorized here. */
+/** History, bookmarks and Incognito quick entries on the Discover page. */
 @Composable
-internal fun DiscoveryQuickEntries(enabled: Boolean, onHistory: () -> Unit, onBookmarks: () -> Unit, onIncognito: () -> Unit) {
+internal fun DiscoveryQuickEntries(
+    enabled: Boolean,
+    onHistory: () -> Unit,
+    onBookmarks: () -> Unit,
+    onIncognito: () -> Unit,
+    incognitoActive: Boolean = false,
+) {
     val v = LocalEsvVisuals.current
     val shape = RoundedCornerShape(v.cardCorner)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-        listOf(Triple(EsvGlyphs.history, R.string.ui_history, onHistory), Triple(EsvGlyphs.bookmark, R.string.ui_bookmarks, onBookmarks),
-            Triple(EsvGlyphs.incognito, R.string.ui_incognito, onIncognito)).forEach { (icon, label, action) ->
+        val entries = listOf(
+            Triple(EsvGlyphs.history, R.string.ui_history, onHistory),
+            Triple(EsvGlyphs.bookmark, R.string.ui_bookmarks, onBookmarks),
+            Triple(
+                EsvGlyphs.incognito,
+                if (incognitoActive) R.string.disc_v8_incognito_chip_on else R.string.ui_incognito,
+                onIncognito,
+            ),
+        )
+        entries.forEachIndexed { index, (icon, label, action) ->
+            val highlighted = index == 2 && incognitoActive
             Column(Modifier.weight(1f).heightIn(min = 60.dp)
                 .clip(shape)
-                .background(v.colors.surface, shape)
-                .border(v.borderWidth, esvCardBorderColor(), shape)
+                .background(if (highlighted) v.colors.accent.copy(alpha = 0.12f) else v.colors.surface, shape)
+                .border(v.borderWidth, esvCardBorderColor(selected = highlighted), shape)
                 .clickable(enabled = enabled, role = Role.Button, onClick = action)
                 .padding(horizontal = v.spacingSmall, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall, Alignment.CenterVertically)) {
-                Box(Modifier.size(34.dp).background(v.colors.accent.copy(alpha = 0.12f), CircleShape),
-                    contentAlignment = Alignment.Center) {
-                    DiscoveryGlyph(icon, tint = v.colors.accent)
+                Box(Modifier.size(34.dp).background(
+                    if (highlighted) v.colors.accent else v.colors.accent.copy(alpha = 0.12f),
+                    CircleShape,
+                ), contentAlignment = Alignment.Center) {
+                    DiscoveryGlyph(icon, tint = if (highlighted) v.colors.onAccent else v.colors.accent)
                 }
-                EsvText(stringResource(label), style = v.captionTextStyle)
+                EsvText(
+                    stringResource(label),
+                    style = v.captionTextStyle.copy(fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal),
+                    color = if (highlighted) v.colors.accent else v.colors.text,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DiscoveryIncognitoChip(
+    active: Boolean,
+    enabled: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val v = LocalEsvVisuals.current
+    val chipShape = RoundedCornerShape(v.corner)
+    val label = stringResource(if (active) R.string.disc_v8_incognito_chip_on else R.string.disc_v8_incognito_chip_off)
+    Row(
+        modifier = modifier
+            .heightIn(min = 32.dp)
+            .clip(chipShape)
+            .background(if (active) v.colors.accent else v.colors.surface, chipShape)
+            .border(v.borderWidth, if (active) v.colors.accent else esvCardBorderColor(), chipShape)
+            .clickable(enabled = enabled, role = Role.Switch, onClick = onToggle)
+            .semantics {
+                contentDescription = label
+                selected = active
+            }
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(
+            imageVector = EsvGlyphs.incognito,
+            contentDescription = null,
+            modifier = Modifier.size(14.dp),
+            tint = if (active) v.colors.onAccent else v.colors.accent,
+        )
+        Text(
+            text = label,
+            style = esvChipStyle().copy(
+                color = if (active) v.colors.onAccent else v.colors.text,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+internal fun DiscoveryIncognitoBanner(
+    onExit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val v = LocalEsvVisuals.current
+    val shape = RoundedCornerShape(v.corner)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(v.colors.accent.copy(alpha = 0.10f), shape)
+            .border(v.borderWidth, v.colors.accent.copy(alpha = 0.32f), shape)
+            .padding(horizontal = v.spacingSmall, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+    ) {
+        Icon(
+            imageVector = EsvGlyphs.incognito,
+            contentDescription = null,
+            modifier = Modifier.size(15.dp),
+            tint = v.colors.accent,
+        )
+        Text(
+            text = stringResource(R.string.disc_v8_incognito_banner),
+            style = v.captionTextStyle.copy(color = v.colors.text),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.material3.LocalMinimumInteractiveComponentSize provides androidx.compose.ui.unit.Dp.Unspecified,
+        ) {
+            TextButton(
+                onClick = onExit,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 26.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.disc_v8_incognito_exit),
+                    style = esvChipStyle().copy(color = v.colors.accent, fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                )
             }
         }
     }
@@ -257,12 +367,13 @@ internal fun DiscoveryQuickEntries(enabled: Boolean, onHistory: () -> Unit, onBo
 /** Session-only list (PPT 6). Clearing it never touches Seen History, saved media or browser history. */
 @Composable
 internal fun DiscoveryRecentSearches(queries: List<String>, enabled: Boolean, onPick: (String) -> Unit, onClear: () -> Unit) {
+    if (queries.isEmpty()) return
     val v = LocalEsvVisuals.current
     val cardShape = RoundedCornerShape(v.cardCorner)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             EsvText(stringResource(R.string.discovery_visual_recent_title), style = esvSubheadingStyle(), modifier = Modifier.weight(1f))
-            if (queries.isNotEmpty()) TextButton(onClick = onClear, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+            TextButton(onClick = onClear, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(EsvGlyphs.clear, contentDescription = null, Modifier.size(18.dp), tint = v.colors.accent)
                 Text(stringResource(R.string.discovery_visual_recent_clear), style = esvChipStyle(), modifier = Modifier.padding(start = v.spacingExtraSmall))
             }
@@ -274,14 +385,6 @@ internal fun DiscoveryRecentSearches(queries: List<String>, enabled: Boolean, on
                 .border(v.borderWidth, esvCardBorderColor(), cardShape)
                 .padding(vertical = 2.dp),
         ) {
-            if (queries.isEmpty()) {
-                EsvText(
-                    stringResource(R.string.discovery_visual_recent_empty),
-                    style = v.captionTextStyle,
-                    color = v.colors.muted,
-                    modifier = Modifier.padding(horizontal = v.spacingCompact, vertical = v.spacingSmall),
-                )
-            }
             queries.forEachIndexed { index, query ->
                 if (index > 0) {
                     HorizontalDivider(
@@ -749,45 +852,157 @@ private fun PagerPillButton(
     }
 }
 
+internal data class DiscoverySourceMenuChoice(
+    val namespace: String,
+    val label: String,
+    val selected: Boolean,
+)
+
 /** Compact filter capsule bar under the phone search row (PPT 7); fits on one line at 360dp and wraps at 2x font. */
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-internal fun DiscoveryFilterChipRow(sourceSummary: String, policy: String, onOpen: () -> Unit, trailing: @Composable () -> Unit = {}) {
+internal fun DiscoveryFilterChipRow(
+    sourceSummary: String,
+    policy: String,
+    onOpen: () -> Unit,
+    sourceChoices: List<DiscoverySourceMenuChoice> = emptyList(),
+    allSourcesSelected: Boolean = true,
+    sourceMenuEnabled: Boolean = true,
+    onSelectAllSources: (() -> Unit)? = null,
+    onSelectSource: ((String) -> Unit)? = null,
+    onManageSources: (() -> Unit)? = null,
+    trailing: @Composable () -> Unit = {},
+) {
     val v = LocalEsvVisuals.current
     val chipShape = RoundedCornerShape(v.sheetCorner)
     val chipStyle = esvChipStyle()
+    val hasSourceDropdown = onSelectAllSources != null && onSelectSource != null
+    val sourceMenuExpanded = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
         verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall), itemVerticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .heightIn(min = 38.dp)
-                .clip(chipShape)
-                .clickable(role = Role.Button, onClick = onOpen),
-            contentAlignment = Alignment.Center,
-        ) {
-            Row(
+        Box(modifier = Modifier.weight(1f, fill = false)) {
+            Box(
                 modifier = Modifier
+                    .heightIn(min = 38.dp)
                     .clip(chipShape)
-                    .background(v.colors.elevated, chipShape)
-                    .border(v.borderWidth, v.colors.border.copy(alpha = 0.22f), chipShape)
-                    .padding(horizontal = v.spacingCompact, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+                    .clickable(
+                        enabled = if (hasSourceDropdown) sourceMenuEnabled else true,
+                        role = Role.Button,
+                        onClick = {
+                            if (hasSourceDropdown) {
+                                sourceMenuExpanded.value = true
+                            } else {
+                                onOpen()
+                            }
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = stringResource(R.string.discovery_visual_source_chip, sourceSummary),
-                    style = chipStyle.copy(color = v.colors.text),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Icon(
-                    EsvGlyphs.chevron,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp).rotate(90f),
-                    tint = v.colors.muted,
-                )
+                Row(
+                    modifier = Modifier
+                        .clip(chipShape)
+                        .background(v.colors.elevated, chipShape)
+                        .border(v.borderWidth, v.colors.border.copy(alpha = 0.28f), chipShape)
+                        .padding(horizontal = v.spacingCompact, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+                ) {
+                    Text(
+                        text = stringResource(R.string.discovery_visual_source_chip, sourceSummary),
+                        style = chipStyle.copy(color = v.colors.text, fontWeight = FontWeight.Medium),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Icon(
+                        EsvGlyphs.chevron,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp).rotate(90f),
+                        tint = v.colors.accent,
+                    )
+                }
+            }
+            if (hasSourceDropdown) {
+                androidx.compose.material3.DropdownMenu(
+                    expanded = sourceMenuExpanded.value && sourceMenuEnabled, onDismissRequest = { sourceMenuExpanded.value = false },
+                    modifier = Modifier.background(v.colors.elevated)) { com.easysavevideo.app.ui.shell.EsvWindowLocale {
+                        androidx.compose.material3.DropdownMenuItem(
+                            leadingIcon = {
+                                if (allSourcesSelected) {
+                                    Icon(
+                                        EsvGlyphs.check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = v.colors.accent,
+                                    )
+                                }
+                            },
+                            text = {
+                                Text(
+                                    stringResource(R.string.discovery_visual_source_all),
+                                    style = esvCompactBodyStyle().copy(
+                                        color = if (allSourcesSelected) v.colors.accent else v.colors.text,
+                                        fontWeight = if (allSourcesSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    ),
+                                )
+                            },
+                            onClick = {
+                                sourceMenuExpanded.value = false
+                                onSelectAllSources?.invoke()
+                            },
+                        )
+                        sourceChoices.forEach { choice ->
+                            androidx.compose.material3.DropdownMenuItem(
+                                leadingIcon = {
+                                    if (choice.selected) {
+                                        Icon(
+                                            EsvGlyphs.check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = v.colors.accent,
+                                        )
+                                    }
+                                },
+                                text = {
+                                    Text(
+                                        choice.label,
+                                        style = esvCompactBodyStyle().copy(
+                                            color = if (choice.selected) v.colors.accent else v.colors.text,
+                                            fontWeight = if (choice.selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        ),
+                                    )
+                                },
+                                onClick = {
+                                    sourceMenuExpanded.value = false
+                                    onSelectSource?.invoke(choice.namespace)
+                                },
+                            )
+                        }
+                        if (onManageSources != null) {
+                            HorizontalDivider(color = v.colors.border.copy(alpha = 0.16f))
+                            androidx.compose.material3.DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        EsvGlyphs.tools,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = v.colors.muted,
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        stringResource(R.string.disc_v8_source_manage_menu),
+                                        style = esvCompactBodyStyle().copy(color = v.colors.muted),
+                                    )
+                                },
+                                onClick = {
+                                    sourceMenuExpanded.value = false
+                                    onManageSources()
+                                },
+                            )
+                        }
+                    }
+                }
             }
         }
         Box(
@@ -797,13 +1012,20 @@ internal fun DiscoveryFilterChipRow(sourceSummary: String, policy: String, onOpe
                 .clickable(role = Role.Button, onClick = onOpen),
             contentAlignment = Alignment.Center,
         ) {
-            Box(
+            Row(
                 modifier = Modifier
                     .clip(chipShape)
                     .background(v.colors.accent, chipShape)
-                    .padding(horizontal = v.spacingCompact, vertical = 4.dp),
-                contentAlignment = Alignment.Center,
+                    .padding(horizontal = v.spacingCompact, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                Icon(
+                    EsvGlyphs.filter,
+                    contentDescription = null,
+                    modifier = Modifier.size(13.dp),
+                    tint = v.colors.onAccent,
+                )
                 Text(
                     text = policy,
                     style = chipStyle.copy(color = v.colors.onAccent, fontWeight = FontWeight.SemiBold),

@@ -67,8 +67,8 @@ class SettingsV6ContractTest {
         assertTrue(page.contains("EsvButton(stringResource(R.string.set6_restore), onClick = {}, enabled = false)"))
         for (bad in listOf("purchase(", "restore(", "priceLabel", "R.string.set6_status_sim_satisfied) }")) assertFalse(bad, page.contains(bad))
         val sources = source("ui/ProviderManagementScreen.kt")
-        assertTrue(sources.contains("EsvButton(stringResource(R.string.set6_check_updates), onClick = {}, enabled = false)"))
-        assertTrue(sources.contains("EsvButton(stringResource(R.string.set6_update_all), onClick = {}, enabled = false)"))
+        assertFalse(sources.contains("set6_check_updates"))
+        assertFalse(sources.contains("set6_update_all"))
         // Release source set: no purchase SDK, fake source or unlock control.
         val release = File(main.parentFile, "release").walkTopDown().filter { it.isFile }.joinToString("\n") { it.readText() }
         for (bad in listOf("FakeEntitlementSource", "purchase(", "launchBillingFlow", "GrantState.ACTIVE")) assertFalse(bad, release.contains(bad))

@@ -176,6 +176,15 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
             val count = db.rawQuery("SELECT COUNT(*) FROM save_tasks WHERE state NOT IN ('SUCCEEDED','FAILED','CANCELLED')", null).use { it.moveToFirst(); it.getLong(0) }
             if (count >= maxEntries) throw SaveFailure(SaveError.JOURNAL_UNAVAILABLE)
             db.insertOrThrow("save_tasks", null, recordValues(record))
+            db.insertWithOnConflict(
+                "save_task_created_at",
+                null,
+                ContentValues().apply {
+                    put("task_id", record.task.taskId)
+                    put("created_at", System.currentTimeMillis())
+                },
+                SQLiteDatabase.CONFLICT_IGNORE,
+            )
             record
         }
     }
@@ -352,6 +361,92 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
             }
         }
         urls
+    }
+
+    internal fun readTaskSourceUrls(records: List<SaveRecord>): Map<String, String> = dbCall {
+        if (records.isEmpty()) return@dbCall emptyMap()
+        val db = helper.readableDatabase
+        val taskIds = records.map { it.task.taskId }.distinct()
+        val storedUrls = HashMap<String, String>(taskIds.size)
+        for (chunk in taskIds.chunked(200)) {
+            val placeholders = chunk.joinToString(",") { "?" }
+            db.rawQuery(
+                "SELECT task_id,page_url FROM save_task_source_page WHERE task_id IN ($placeholders)",
+                chunk.toTypedArray(),
+            ).use { c ->
+                while (c.moveToNext()) {
+                    c.getString(1)?.takeIf { it.isNotBlank() }?.let { storedUrls[c.getString(0)] = it }
+                }
+            }
+        }
+        val result = HashMap<String, String>(records.size)
+        for (record in records) {
+            val id = record.task.taskId
+            val resolved = storedUrls[id] ?: if (!record.request.isPrivateNetwork) {
+                record.request.networkResource?.url?.value
+            } else {
+                null
+            }
+            if (!resolved.isNullOrBlank()) {
+                result[id] = resolved
+            }
+        }
+        result
+    }
+
+    internal fun readTaskTimestamps(records: List<SaveRecord>): Map<String, Long> = dbCall {
+        if (records.isEmpty()) return@dbCall emptyMap()
+        val db = helper.readableDatabase
+        val taskIds = records.map { it.task.taskId }.distinct()
+        val createdMap = HashMap<String, Long>(taskIds.size)
+        for (chunk in taskIds.chunked(200)) {
+            val placeholders = chunk.joinToString(",") { "?" }
+            db.rawQuery(
+                "SELECT task_id,created_at FROM save_task_created_at WHERE task_id IN ($placeholders)",
+                chunk.toTypedArray(),
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val ts = c.getLong(1)
+                    if (ts > 0L) createdMap[c.getString(0)] = ts
+                }
+            }
+            db.rawQuery(
+                "SELECT failed_task_id,created_at FROM library_item_incomplete WHERE failed_task_id IN ($placeholders)",
+                chunk.toTypedArray(),
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getString(0) ?: continue
+                    val ts = c.getLong(1)
+                    if (ts > 0L && id !in createdMap) createdMap[id] = ts
+                }
+            }
+        }
+        val commitIds = records.map { it.commitId }.distinct()
+        val commitTimestamps = HashMap<String, Long>(commitIds.size)
+        for (chunk in commitIds.chunked(200)) {
+            val placeholders = chunk.joinToString(",") { "?" }
+            db.rawQuery(
+                "SELECT origin_commit_id,created_at FROM library_item WHERE origin_commit_id IS NOT NULL AND origin_commit_id IN ($placeholders)",
+                chunk.toTypedArray(),
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val cid = c.getString(0) ?: continue
+                    val ts = c.getLong(1)
+                    if (ts > 0L) commitTimestamps[cid] = ts
+                }
+            }
+        }
+        val result = HashMap<String, Long>(records.size)
+        for (record in records) {
+            val id = record.task.taskId
+            val ts = createdMap[id]
+                ?: commitTimestamps[record.commitId]
+                ?: (record.deadlineEpochMillis - 15L * 60_000L).takeIf { it > 1_000_000_000_000L }
+            if (ts != null && ts > 0L) {
+                result[id] = ts
+            }
+        }
+        result
     }
 
     internal fun libraryItemIdsForTasks(taskIds: Collection<String>): List<String> = dbCall {
@@ -635,6 +730,120 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
     class LibraryMediaInput internal constructor(val stream: FileInputStream, val sizeBytes: Long, val sha256: String) : AutoCloseable {
         override fun close() = stream.close()
         override fun toString() = "LibraryMediaInput([redacted])"
+    }
+    internal fun cropStagingDirectory(): File = fileCall {
+        val dir = File(directory, "crop_staging")
+        if (!dir.exists() && !dir.mkdirs()) throw SaveFailure(SaveError.STORAGE_FAILURE)
+        dir
+    }
+    internal fun commitCroppedLibraryVideo(
+        sourceRef: MediaReadRef,
+        stagedFile: File,
+        saveMode: com.easysavevideo.core.model.BlackBorderCropSaveMode,
+        outWidth: Int,
+        outHeight: Int,
+        outDurationMillis: Long,
+        backupKind: com.easysavevideo.app.library.crop.BackupNamingKind = com.easysavevideo.app.library.crop.BackupNamingKind.BLACK_BORDER,
+    ): MediaReadRef {
+        if (!stagedFile.isFile || stagedFile.length() <= 0L) throw SaveFailure(SaveError.STORAGE_FAILURE)
+        val sizeBytes = stagedFile.length()
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        RandomAccessFile(stagedFile, "r").use { raf ->
+            raf.fd.sync()
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = raf.read(buf)
+                if (n <= 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        val sha256 = digest.digest().joinToString("") { "%02x".format(java.util.Locale.ROOT, it.toInt() and 0xFF) }
+        val newMediaId = java.util.UUID.randomUUID().toString()
+        val artifactId = java.util.UUID.randomUUID().toString()
+        val operationId = "crop-" + java.util.UUID.randomUUID().toString()
+        return fileCall {
+            val mediaDir = File(directory, "media")
+            if (!mediaDir.exists() && !mediaDir.mkdirs()) throw SaveFailure(SaveError.STORAGE_FAILURE)
+            val destination = File(mediaDir, "$newMediaId.mp4")
+            AndroidFileOps.promoteNoReplace(stagedFile, destination)
+            AndroidFileOps.syncDirectory(mediaDir)
+            try {
+                libraryStorage.commitCroppedItem(
+                    sourceRef = sourceRef,
+                    spec = AndroidLibraryRepository.CroppedMediaSpec(
+                        newMediaId = newMediaId,
+                        artifactId = artifactId,
+                        operationId = operationId,
+                        sizeBytes = sizeBytes,
+                        sha256 = sha256,
+                        durationMillis = outDurationMillis,
+                        width = outWidth,
+                        height = outHeight,
+                    ),
+                    saveMode = saveMode,
+                    backupKind = backupKind,
+                )
+            } catch (failure: Throwable) {
+                runCatching {
+                    destination.delete()
+                    AndroidFileOps.syncDirectory(mediaDir)
+                }
+                throw failure
+            }
+        }
+    }
+
+    internal fun importVaultVideoToLibrary(
+        stagedFile: File,
+        desiredDisplayName: String,
+        outWidth: Int,
+        outHeight: Int,
+        outDurationMillis: Long,
+    ): MediaReadRef {
+        if (!stagedFile.isFile || stagedFile.length() <= 0L) throw SaveFailure(SaveError.STORAGE_FAILURE)
+        val sizeBytes = stagedFile.length()
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        RandomAccessFile(stagedFile, "r").use { raf ->
+            raf.fd.sync()
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = raf.read(buf)
+                if (n <= 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        val sha256 = digest.digest().joinToString("") { "%02x".format(java.util.Locale.ROOT, it.toInt() and 0xFF) }
+        val newMediaId = java.util.UUID.randomUUID().toString()
+        val artifactId = java.util.UUID.randomUUID().toString()
+        val operationId = "sbox-" + java.util.UUID.randomUUID().toString()
+        return fileCall {
+            val mediaDir = File(directory, "media")
+            if (!mediaDir.exists() && !mediaDir.mkdirs()) throw SaveFailure(SaveError.STORAGE_FAILURE)
+            val destination = File(mediaDir, "$newMediaId.mp4")
+            AndroidFileOps.promoteNoReplace(stagedFile, destination)
+            AndroidFileOps.syncDirectory(mediaDir)
+            try {
+                libraryStorage.importVaultVideoItem(
+                    desiredDisplayName = desiredDisplayName,
+                    spec = AndroidLibraryRepository.CroppedMediaSpec(
+                        newMediaId = newMediaId,
+                        artifactId = artifactId,
+                        operationId = operationId,
+                        sizeBytes = sizeBytes,
+                        sha256 = sha256,
+                        durationMillis = outDurationMillis.coerceAtLeast(1L),
+                        width = outWidth.coerceAtLeast(16),
+                        height = outHeight.coerceAtLeast(16),
+                    ),
+                )
+            } catch (failure: Throwable) {
+                runCatching {
+                    destination.delete()
+                    AndroidFileOps.syncDirectory(mediaDir)
+                }
+                throw failure
+            }
+        }
     }
     private fun openCurrentRead(ref: MediaReadRef): FileInputStream = openAuthority(libraryStorage.acquireRead(ref))
     private fun openAuthority(authority: AndroidLibraryRepository.ReadAuthority): FileInputStream {
@@ -1250,6 +1459,7 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
             createTaskUiTables(db)
             createLibraryIncompleteTable(db)
             createTaskSourcePageTable(db)
+            createTaskTimestampTable(db)
         }
         override fun onOpen(db: SQLiteDatabase) {
             db.setForeignKeyConstraintsEnabled(true)
@@ -1257,6 +1467,9 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
             EditSchema.requireForeignKeysValid(db)
             db.rawQuery("PRAGMA quick_check(1)", null).use { c ->
                 if (!c.moveToFirst() || c.getString(0) != "ok") throw SaveFailure(SaveError.JOURNAL_UNAVAILABLE)
+            }
+            if (!db.isReadOnly) {
+                createTaskTimestampTable(db)
             }
         }
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -1285,6 +1498,7 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
                 if (oldVersion < 11) createTaskUiTables(db)
                 if (oldVersion < 12) createLibraryIncompleteTable(db)
                 if (oldVersion < 13) createTaskSourcePageTable(db)
+                createTaskTimestampTable(db)
                 EditSchema.requireForeignKeysValid(db)
             }
             catch (_: Exception) { throw SaveFailure(SaveError.JOURNAL_UNAVAILABLE) }
@@ -1307,6 +1521,11 @@ class AndroidSaveStorage @JvmOverloads constructor(context: Context, initializat
             db.execSQL("""CREATE TABLE IF NOT EXISTS save_task_source_page(
                 task_id TEXT PRIMARY KEY NOT NULL REFERENCES save_tasks(task_id),
                 page_url TEXT NOT NULL CHECK(length(CAST(page_url AS BLOB)) BETWEEN 1 AND 2048))""")
+        }
+        private fun createTaskTimestampTable(db: SQLiteDatabase) {
+            db.execSQL("""CREATE TABLE IF NOT EXISTS save_task_created_at(
+                task_id TEXT PRIMARY KEY NOT NULL REFERENCES save_tasks(task_id),
+                created_at INTEGER NOT NULL)""")
         }
         override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) { throw SaveFailure(SaveError.JOURNAL_UNAVAILABLE) }
     }

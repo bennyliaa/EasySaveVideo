@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_safebox_nav">Vault</string>
+    <string name="sbox_title">Vault</string>
+    <string name="sbox_lock_now">Lock</string>
+    <string name="sbox_remaining_time">Auto-lock in %1$s</string>
+
+    <string name="sbox_setup_title">Set Up Vault Password</string>
+    <string name="sbox_setup_warning">Set a password of at least 6 characters. Important: if you forget this password, the vault can never be opened and its files cannot be recovered.</string>
+    <string name="sbox_password_label">Password (6+ characters)</string>
+    <string name="sbox_password_confirm_label">Confirm password</string>
+    <string name="sbox_password_show">Show</string>
+    <string name="sbox_password_hide">Hide</string>
+    <string name="sbox_setup_submit">Set Password &amp; Enter Vault</string>
+    <string name="sbox_err_too_short">Password must be at least 6 characters</string>
+    <string name="sbox_err_mismatch">Passwords do not match</string>
+    <string name="sbox_err_wrong_password">Incorrect password, please try again</string>
+    <string name="sbox_err_op_failed">Operation failed, please try again</string>
+
+    <string name="sbox_unlock_title">Unlock Vault</string>
+    <string name="sbox_unlock_hint">Enter your vault password to view and manage encrypted files. Forgotten passwords cannot be recovered.</string>
+    <string name="sbox_unlock_submit">Unlock</string>
+
+    <string name="sbox_folders_header">Folders</string>
+    <string name="sbox_root_folder">Root</string>
+    <string name="sbox_new_folder">New Folder</string>
+    <string name="sbox_rename">Rename</string>
+    <string name="sbox_delete">Delete</string>
+    <string name="sbox_move">Move</string>
+    <string name="sbox_move_to_folder">Move to Folder</string>
+    <string name="sbox_export">Export</string>
+    <string name="sbox_import">Import</string>
+    <string name="sbox_new_text">New Text</string>
+    <string name="sbox_multi_select">Select</string>
+    <string name="sbox_cancel">Cancel</string>
+    <string name="sbox_confirm">Confirm</string>
+    <string name="sbox_save">Save</string>
+    <string name="sbox_close">Close</string>
+    <string name="sbox_edit">Edit</string>
+    <string name="sbox_view_only">Read Only</string>
+
+    <string name="sbox_split_narrower">Narrower Left</string>
+    <string name="sbox_split_wider">Wider Left</string>
+    <string name="sbox_split_ratio_label">Pane %1$d%%</string>
+    <string name="sbox_hide_folders">Hide Folders</string>
+    <string name="sbox_show_folders">Show Folders</string>
+    <string name="sbox_current_folder_badge">Folder: %1$s</string>
+
+    <string name="sbox_empty_files">No files in this folder yet. Tap Import or New Text above.</string>
+    <string name="sbox_selected_count">%1$d selected</string>
+    <string name="sbox_select_page">All on Page</string>
+    <string name="sbox_page_compact">%1$d/%2$d</string>
+    <string name="sbox_page_prev">Prev</string>
+    <string name="sbox_page_next">Next</string>
+    <string name="sbox_page_size_item">%1$d/p</string>
+
+    <string name="sbox_dialog_new_folder_title">Create Folder</string>
+    <string name="sbox_dialog_rename_folder_title">Rename Folder</string>
+    <string name="sbox_dialog_delete_folder_title">Delete Folder</string>
+    <string name="sbox_dialog_delete_folder_body">Delete folder \"%1$s\" and %2$d encrypted files inside it? This cannot be undone.</string>
+    <string name="sbox_folder_name_label">Folder name</string>
+    <string name="sbox_err_name_empty">Name cannot be empty</string>
+    <string name="sbox_err_name_exists">An item with this name already exists</string>
+
+    <string name="sbox_import_title">Import into \"%1$s\"</string>
+    <string name="sbox_import_from_device">From Phone Storage / External Drive (Any File)</string>
+    <string name="sbox_import_from_device_desc">Pick videos, text, documents, images, or any file from internal folders or connected flash drives</string>
+    <string name="sbox_import_from_library">From Media Library</string>
+    <string name="sbox_import_from_library_desc">Import saved videos from the app media library</string>
+    <string name="sbox_import_remove_source">Remove original from Media Library after import</string>
+    <string name="sbox_import_library_empty">No videos available in Media Library</string>
+    <string name="sbox_import_confirm_count">Import (%1$d)</string>
+
+    <string name="sbox_new_text_title">Create Text File</string>
+    <string name="sbox_file_name_label">File name</string>
+    <string name="sbox_text_content_label">Text content</string>
+    <string name="sbox_text_editor_title">Text Viewer &amp; Editor</string>
+    <string name="sbox_docx_viewer_title">Document Preview</string>
+    <string name="sbox_text_saved">Text file saved</string>
+
+    <string name="sbox_rename_file_title">Rename File</string>
+    <string name="sbox_delete_files_title">Delete Encrypted Files</string>
+    <string name="sbox_delete_files_body">Permanently delete %1$d selected file(s) from the vault?</string>
+    <string name="sbox_move_files_title">Move %1$d File(s) to Folder</string>
+    <string name="sbox_move_no_other_folders">No other folders yet. Create one below to move directly.</string>
+    <string name="sbox_move_create_and_move">Create Folder &amp; Move Here</string>
+    <string name="sbox_move_create_btn">Create &amp; Move</string>
+    <string name="sbox_toast_moved">Moved %1$d file(s) to \"%2$s\"</string>
+    <string name="sbox_lib_export_safebox">Export to Vault</string>
+    <string name="sbox_lib_export_safebox_note">Encrypt and save a copy into the Vault \"Root\" folder by default</string>
+    <string name="sbox_pending_root_export_banner">%1$d video(s) ready to export into \"Root\" — unlock or set password to complete</string>
+    <string name="sbox_toast_exported_to_root">Exported %1$d video(s) into Vault \"Root\"</string>
+
+    <string name="sbox_export_title">Export %1$d File(s)</string>
+    <string name="sbox_export_to_folder">To Phone Folder / External Drive</string>
+    <string name="sbox_export_to_folder_desc">Choose any directory on phone storage or a connected flash drive</string>
+    <string name="sbox_export_single_as">Save As Single File</string>
+    <string name="sbox_export_to_library">To App Media Library</string>
+    <string name="sbox_export_to_library_desc">Export compatible MP4 video(s) into the app media library</string>
+
+    <string name="sbox_file_details_title">File Details</string>
+    <string name="sbox_file_meta_size">Size: %1$s</string>
+    <string name="sbox_file_meta_updated">Updated: %1$s</string>
+    <string name="sbox_open_view">Open / View</string>
+
+    <string name="sbox_busy_working">Processing encrypted files…</string>
+    <string name="sbox_toast_imported">Imported %1$d file(s) into vault</string>
+    <string name="sbox_toast_exported">Exported %1$d file(s)</string>
+    <string name="sbox_toast_deleted">Deleted %1$d item(s)</string>
+
+    <string name="sbox_settings_heading">Vault Security &amp; Auto-Lock</string>
+    <string name="sbox_settings_autolock_title">Auto-Lock Duration (Hours)</string>
+    <string name="sbox_settings_autolock_desc">After unlocking, the vault automatically locks after the configured hours (default: 1 hour). Exiting the app always requires re-entering the password.</string>
+    <string name="sbox_settings_hours_option">%1$d hr</string>
+    <string name="sbox_settings_hours_default">1 hr (Default)</string>
+    <string name="sbox_settings_hours_current">Current auto-lock timer: %1$d hour(s)</string>
+    <string name="sbox_settings_hours_minus">-1 hr</string>
+    <string name="sbox_settings_hours_plus">+1 hr</string>
+    <string name="sbox_settings_bg_lock_title">Lock Immediately on Background</string>
+    <string name="sbox_settings_bg_lock_desc">When enabled, switching the app to the background locks the vault immediately. When disabled, it stays unlocked and the auto-lock timer continues counting down.</string>
+</resources>

@@ -30,19 +30,13 @@ class DiscoveryWebFallbackPolicyTest {
         }
     }
 
-    @Test fun discoveryScreenWiresWebSearchFallbackInEmptyAndExhaustedStatesOutsideCards() {
+    @Test fun discoveryScreenRetainsMode1AsSoleBrowserEntryWithoutExtraFallbackWindows() {
         val screen = File(appRoot, "src/main/kotlin/com/easysavevideo/app/ui/DiscoveryScreen.kt").readText()
-        val emptyBody = screen.substringAfter("else if (bodyState != DiscoveryBodyState.CONTENT)")
-            .substringBefore("if (bodyState in DISCOVERY_EMPTY_RESULT_STATES) DiscoveryEmptyTips()")
-        assertTrue(emptyBody.contains("webFallbackUrl?.let"))
-        assertTrue(emptyBody.contains("R.string.discovery_web_search_fallback"))
-        assertTrue(emptyBody.contains("onLink(fallbackUrl)"))
+        assertFalse(screen.contains("R.string.discovery_web_search_fallback"))
+        assertFalse(screen.contains("R.string.flow_discoveryscreen_14"))
 
         val footer = screen.substringAfter("Column(Modifier.fillMaxWidth().heightIn(max = paneLayout.footerMaxHeightDp.dp)")
         assertTrue(footer.contains("DiscoveryPagerPolicy.sourcesExhausted(state.status)"))
-        assertTrue(footer.contains("webFallbackUrl?.let"))
-        assertTrue(footer.contains("R.string.discovery_web_search_fallback"))
-        assertTrue(footer.contains("onLink(fallbackUrl)"))
 
         val buildText = File(appRoot, "build.gradle.kts").readText()
         assertTrue(buildText.contains("\"src/main/kotlin/com/easysavevideo/app/discovery/DiscoveryWebFallbackPolicy.kt\""))

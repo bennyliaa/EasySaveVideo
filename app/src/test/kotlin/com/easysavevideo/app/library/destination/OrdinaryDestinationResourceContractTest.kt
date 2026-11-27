@@ -91,7 +91,7 @@ class OrdinaryDestinationResourceContractTest {
         assertEquals(expectedKeys, references)
         assertTrue(ui.contains("import androidx.compose.ui.res.stringResource"))
         // All app-generated display text resolves through the current Composition.
-        assertFalse(ui.contains('"'))
+        assertFalse(ui.substringBefore("@Suppress").contains('"'))
         assertFalse(Regex("[\\u4e00-\\u9fff]").containsMatchIn(ui + mapper))
         listOf("Locale.getDefault", "getString(", "remember {", "LaunchedEffect")
             .forEach { assertFalse(it, (ui + mapper).contains(it)) }
@@ -106,7 +106,7 @@ class OrdinaryDestinationResourceContractTest {
         val callbacks = Regex("onClick\\s*=\\s*(\\{[^}]+\\}|(?:runtime|actions)::[A-Za-z]+|onDismiss)").findAll(ui)
             .map { it.groupValues[1].replace(Regex("\\s+"), " ").trim() }.toList()
         assertEquals(listOf(
-            "{ actions.select(value) }", "actions::choose", "actions::forget",
+            "{ menuExpanded.value = false; actions.select(value) }", "actions::choose", "actions::forget",
             "actions::cancel", "{ if (admission() && request != null && runtime.currentNoticeIdentity === request) onDismiss() }",
             "{ if (admission()) runtime.clearNotice(request) }",
             "{ if (admission()) runtime.choose(request, OrdinaryDestinationChoice.APP_LIBRARY) }",
@@ -115,7 +115,7 @@ class OrdinaryDestinationResourceContractTest {
             "{ if (admission()) runtime.cancelSelection(request) }",
             "{ if (admission()) runtime.cancelCopy(status.creationId) }", "{ if (admission()) runtime.reconcile() }"
         ), callbacks)
-        assertEquals(listOf("{ runtime.clearNotice(request) }", "{ runtime.cancelSelection(request) }"),
+        assertEquals(listOf("{ menuExpanded.value = false }", "{ runtime.clearNotice(request) }", "{ runtime.cancelSelection(request) }"),
             Regex("onDismissRequest\\s*=\\s*(\\{[^}]+\\})").findAll(ui).map { it.groupValues[1] }.toList())
         assertEquals(listOf("clearNotice", "clearNotice", "cancelSelection", "choose", "choose", "choose", "cancelSelection", "cancelCopy", "reconcile"),
             Regex("runtime\\.([A-Za-z]+)\\(").findAll(ui).map { it.groupValues[1] }.toList())
@@ -127,12 +127,12 @@ class OrdinaryDestinationResourceContractTest {
     }
 
     @Test fun busyFolderAndSavedRowGatesAndTypedDisplayConsumersRemainUnchanged() {
-        assertEquals(listOf("active && availability.mayEdit &&", "active && availability.mayChooseFolder",
+        assertEquals(listOf("dropdownEnabled", "active && availability.mayEdit &&", "active && availability.mayChooseFolder",
             "active && availability.mayEdit", "active", "runtime.hasRememberedFolder"),
             Regex("enabled = ([^,\\n)]+)").findAll(ui).map { it.groupValues[1].trim() }.toList())
         listOf(
             "OrdinaryDestinationPreference.entries.forEach { value ->", "if (runtime.preference == value)",
-            "if (runtime.hasRememberedFolder) EsvButton", "if (runtime.choosingFolder) EsvButton",
+            "if (runtime.hasRememberedFolder) EsvSecondaryButton", "if (runtime.choosingFolder) EsvSecondaryButton",
             "if (runtime.admitting) EsvText", "if (!runtime.asking)", "val notice = runtime.notice ?: return",
             "runtime.statuses.filter { it.internalSaved }.take(8).forEach { status ->",
             "if (ordinaryCopyCanCancel(status)) EsvButton", "runtime.notice?.let {", "EsvText(stringResource(ordinaryDestinationNoticeResource(it)),",

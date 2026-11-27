@@ -133,6 +133,84 @@ class ResultPool(private val capacity: Int = 500) {
         return state.copy(pages = state.pages + page) to page
     }
 
+    /**
+     * Incrementally tops up the trailing partial page up to [pageSize], and auto-paginates any
+     * overflow into new [PageSnapshot]s of up to [pageSize] each without perturbing already-shown IDs.
+     */
+    fun packAvailableIntoPages(
+        state: PoolState,
+        stamp: SessionStamp,
+        pageSize: Int,
+        policy: RepeatPolicy,
+        sortOrder: ResultSort = ResultSort.RELEVANCE,
+        query: String = "",
+        seen: (String) -> SeenRecord?,
+    ): PoolState {
+        require(pageSize in 1..100)
+        val extra = available(state, policy, sortOrder, query, seen).map { it.result.resultId }
+        if (extra.isEmpty()) return state
+
+        val updatedPages = state.pages.toMutableList()
+        var offset = 0
+        val lastIdx = updatedPages.lastIndex
+        if (lastIdx >= 0 && updatedPages[lastIdx].orderedResultIds.size < pageSize) {
+            val last = updatedPages[lastIdx]
+            val needed = pageSize - last.orderedResultIds.size
+            val fill = extra.subList(0, minOf(needed, extra.size))
+            updatedPages[lastIdx] = last.copy(orderedResultIds = last.orderedResultIds + fill, pageSize = pageSize)
+            offset += fill.size
+        }
+        while (offset < extra.size) {
+            val end = minOf(offset + pageSize, extra.size)
+            val chunk = extra.subList(offset, end)
+            updatedPages += PageSnapshot(stamp, state.viewRevision, updatedPages.size, chunk, pageSize)
+            offset = end
+        }
+        return state.copy(pages = updatedPages)
+    }
+
+    /**
+     * Re-packs surviving displayed result IDs plus any unallocated available entries into clean
+     * contiguous pages of [pageSize] after blacklist removal.
+     */
+    fun repackPagesAfterScrub(
+        state: PoolState,
+        stamp: SessionStamp,
+        pageSize: Int,
+        policy: RepeatPolicy,
+        sortOrder: ResultSort = ResultSort.RELEVANCE,
+        query: String = "",
+        seen: (String) -> SeenRecord?,
+    ): PoolState {
+        require(pageSize in 1..100)
+        val entryById = state.entries.associateBy { it.result.resultId }
+        val orderedIds = ArrayList<String>(state.entries.size)
+        val usedAliases = HashSet<String>()
+        for (page in state.pages) {
+            for (id in page.orderedResultIds) {
+                val entry = entryById[id] ?: continue
+                if (entry.result.identityAliases.any(usedAliases::contains)) continue
+                usedAliases += entry.result.identityAliases
+                orderedIds += id
+            }
+        }
+        val extra = available(state.copy(pages = emptyList()), policy, sortOrder, query, seen)
+        for (entry in extra) {
+            if (entry.result.identityAliases.any(usedAliases::contains)) continue
+            usedAliases += entry.result.identityAliases
+            orderedIds += entry.result.resultId
+        }
+        if (orderedIds.isEmpty()) return state.copy(pages = emptyList())
+        val repacked = ArrayList<PageSnapshot>((orderedIds.size + pageSize - 1) / pageSize)
+        var offset = 0
+        while (offset < orderedIds.size) {
+            val end = minOf(offset + pageSize, orderedIds.size)
+            repacked += PageSnapshot(stamp, state.viewRevision, repacked.size, orderedIds.subList(offset, end), pageSize)
+            offset = end
+        }
+        return state.copy(pages = repacked)
+    }
+
     /** Retain the entire current page as the anchor. New size applies to subsequent pages. */
     fun revise(state: PoolState, stamp: SessionStamp, currentPageIndex: Int, pageSize: Int): PoolState {
         require(pageSize in 1..100)
@@ -179,26 +257,36 @@ class ResultPool(private val capacity: Int = 500) {
                 .thenBy { it.entry.result.resultId }
         ).toMutableList()
 
+        fun diversityKey(result: VideoSearchResult): String {
+            val ns = result.sourceNamespace?.lowercase(Locale.ROOT)
+            return if (ns == null || ns == "bing-videos") {
+                result.sourceName.trim().lowercase(Locale.ROOT).removePrefix("www.")
+            } else {
+                ns
+            }
+        }
+
         val ordered = ArrayList<PoolEntry>(remaining.size)
-        var lastNamespace: String? = null
+        val emittedCounts = HashMap<String, Int>()
         while (remaining.isNotEmpty()) {
             val topBucket = remaining.first().bucket
-            val index = if (lastNamespace == null) 0 else {
-                var candidateIndex = 0
-                for (i in remaining.indices) {
-                    val candidate = remaining[i]
-                    if (candidate.bucket != topBucket) break
-                    val ns = candidate.entry.result.sourceNamespace?.lowercase(Locale.ROOT)
-                    if (ns != lastNamespace) {
-                        candidateIndex = i
-                        break
-                    }
+            var bestIndex = 0
+            var bestCount = Int.MAX_VALUE
+            for (i in remaining.indices) {
+                val candidate = remaining[i]
+                if (candidate.bucket != topBucket) break
+                val key = diversityKey(candidate.entry.result)
+                val count = emittedCounts[key] ?: 0
+                if (count < bestCount) {
+                    bestCount = count
+                    bestIndex = i
+                    if (count == 0) break
                 }
-                candidateIndex
             }
-            val chosen = remaining.removeAt(index)
+            val chosen = remaining.removeAt(bestIndex)
             ordered += chosen.entry
-            lastNamespace = chosen.entry.result.sourceNamespace?.lowercase(Locale.ROOT)
+            val chosenKey = diversityKey(chosen.entry.result)
+            emittedCounts[chosenKey] = (emittedCounts[chosenKey] ?: 0) + 1
         }
         return ordered
     }

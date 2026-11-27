@@ -150,6 +150,23 @@ class SiteBlacklistStore internal constructor(
         private const val PREFS_NAME = "esv_site_blacklist_v1"
         private const val KEY_DOMAINS = "domains"
 
+        fun readBlockedDomains(context: Context): Set<String> {
+            val raw = try {
+                (context.applicationContext ?: context)
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getString(KEY_DOMAINS, null)
+            } catch (_: Exception) {
+                null
+            } ?: return emptySet()
+            val out = LinkedHashSet<String>()
+            for (line in raw.split('\n')) {
+                if (out.size >= MAX_DOMAINS) break
+                val normalized = SiteBlacklistPolicy.normalizeHost(line) ?: continue
+                out += normalized
+            }
+            return out
+        }
+
         internal fun inMemoryForTest(): SiteBlacklistStore = SiteBlacklistStore(InMemoryStringBacking())
     }
 }

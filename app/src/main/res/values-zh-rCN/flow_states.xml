@@ -36,7 +36,7 @@
     <string name="flow_status_committing">正在本地入库</string>
     <string name="flow_status_cleanup">清理中</string>
     <string name="flow_status_cancelling">正在取消</string>
-    <string name="flow_status_waiting">等待你的操作</string>
+    <string name="flow_status_waiting">已暂停</string>
     <string name="flow_status_interrupted">已中断</string>
     <string name="flow_status_completed">完成</string>
     <string name="flow_status_failed">失败</string>

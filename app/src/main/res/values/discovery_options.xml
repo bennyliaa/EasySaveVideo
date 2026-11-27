@@ -6,7 +6,7 @@
     <string name="discovery_options_section_layout_budget">Layout &amp; request budget</string>
     <string name="discovery_options_columns_label">Grid columns (%1$d)</string>
     <string name="discovery_options_intensity_label">Search concurrency</string>
-    <string name="discovery_options_sort_title">Local sorting</string>
+    <string name="discovery_options_sort_title">Sort by</string>
     <string name="discovery_options_draft_modified">Unsaved draft</string>
     <string name="discovery_options_sources_selected">%1$d selected</string>
     <string name="discovery_options_sources_reset_all">All sources</string>
@@ -27,7 +27,7 @@
     <string name="discovery_options_notes_hide">Hide notes</string>
     <string name="discovery_options_source_toggle_add">Select source %1$s (%2$s)</string>
     <string name="discovery_options_source_toggle_remove">Remove source %1$s (%2$s)</string>
-    <string name="discovery_options_reset_draft_short">Restore applied filters</string>
+    <string name="discovery_options_reset_draft_short">Reset filters</string>
     <string name="discovery_options_status_enabled">Enabled</string>
     <string name="discovery_options_status_disabled">Disabled</string>
 </resources>

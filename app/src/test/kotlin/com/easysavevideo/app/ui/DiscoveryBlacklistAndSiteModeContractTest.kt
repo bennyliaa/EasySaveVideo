@@ -59,7 +59,7 @@ class DiscoveryBlacklistAndSiteModeContractTest {
         assertTrue(controller.contains("blacklistedDomains = { blacklistStore.blockedDomains }"))
         assertTrue(controller.contains("c.applyBlacklist(blacklistStore.blockedDomains)"))
         assertTrue(controller.contains("c.applyBlacklist(currentBlocked)"))
-        assertTrue(controller.contains("mode2SiteController.removeBlacklisted("))
+        assertFalse(controller.contains("mode2SiteController.removeBlacklisted("))
         assertTrue(controller.contains("!blacklistStore.isBlockedUrl(candidate.canonicalPageUrl)"))
         assertTrue(controller.contains("fun addBlacklistedDomain(urlOrHost: String): String?"))
         assertTrue(controller.contains("fun removeBlacklistedDomain(domain: String): Boolean"))
@@ -70,12 +70,14 @@ class DiscoveryBlacklistAndSiteModeContractTest {
 
     @Test fun discoveryScreenWiresLongPressBlacklistDialogManagementSectionAndMode2Routing() {
         val screen = mainSource("ui/DiscoveryScreen.kt")
-        // Long press on all 3 card types routes through requestBlacklistConfirm + EsvDialog.
+        // Long press blacklist applies strictly to Provider search results & candidates, NOT Mode 1/2 user-entered URLs.
         assertTrue(screen.contains("onLongClick = { requestBlacklistConfirmResult(result) }"))
         assertTrue(screen.contains("onLongClick = { candidate ->"))
         assertTrue(screen.contains("requestBlacklistConfirm(candidate.canonicalPageUrl, candidate.sourceReported?.title)"))
-        assertTrue(screen.contains("onLongClickItem = { item ->"))
-        assertTrue(screen.contains("requestBlacklistConfirm(item.host, item.title)"))
+        assertFalse(screen.contains("onLongClickItem"))
+        assertFalse(screen.contains("onBlacklistChallengeHost"))
+        val sitePanelCall = screen.substringAfter("DiscoverySiteModePanel(").substringBefore("gridState = mode2Grid")
+        assertFalse(sitePanelCall.contains("blacklistStore.isBlockedUrl("))
         assertTrue(screen.contains("blacklistConfirm?.let { target -> EsvDialog("))
         assertTrue(screen.contains("controller.addBlacklistedDomain(target.domain)"))
 
@@ -96,9 +98,12 @@ class DiscoveryBlacklistAndSiteModeContractTest {
         for (kind in Mode2StatusKind.entries) {
             assertTrue("Missing Mode2StatusKind.${kind.name} handling", panel.contains("Mode2StatusKind.${kind.name}"))
         }
-        assertTrue(panel.contains(".combinedClickable("))
+        assertFalse(panel.contains(".combinedClickable("))
+        assertTrue(panel.contains(".clickable("))
         assertTrue(panel.contains("onClick = { onOpenItem(item) }"))
-        assertTrue(panel.contains("onLongClick = { onLongClickItem(item) }"))
+        assertFalse(panel.contains("onLongClickItem"))
+        assertFalse(panel.contains("discovery_site_mode_challenge_blacklist"))
+        assertFalse(panel.contains("SITE_BLACKLISTED"))
         assertTrue(panel.contains("RoundedCornerShape(v.cardCorner)"))
         assertFalse(panel.contains("AsyncImage("))
         assertFalse(Regex("""Color\(\s*0x""").containsMatchIn(panel))

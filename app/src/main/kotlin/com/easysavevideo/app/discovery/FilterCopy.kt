@@ -4,7 +4,7 @@ import com.easysavevideo.app.R
 import java.util.Locale
 
 enum class FilterCopy(val resource: Int, val chinese: String) {
-    C0(R.string.filter_copy_0, "SearXNG 候选来源 %1\$s"),
+    C0(R.string.filter_copy_0, "SearXNG 搜索源 %1\$s"),
     C1(R.string.filter_copy_1, "本地合成来源（隔离演示）"),
     C2(R.string.filter_copy_2, "最短时长须为非负秒数，最多三位小数；留空表示不限。"),
     C3(R.string.filter_copy_3, "最长时长须为非负秒数，最多三位小数；留空表示不限。"),

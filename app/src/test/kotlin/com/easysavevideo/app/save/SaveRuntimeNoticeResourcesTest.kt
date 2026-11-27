@@ -176,7 +176,7 @@ class SaveRuntimeNoticeResourcesTest {
     @Test fun englishRetainsManualRecoveryPrivacyAndMediaTruthClauses() {
         val requiredClauses = mapOf(
             "save_runtime_notice_method_disabled" to listOf("turned off in Settings", "new tasks", "Existing tasks are unchanged"),
-            "save_runtime_notice_stream_entitlement_required" to listOf("valid entitlement", "development version", "no real purchase"),
+            "save_runtime_notice_stream_entitlement_required" to listOf("valid entitlement"),
             "save_runtime_notice_direct_task_accepted" to listOf("accepted", "progress"),
             "save_runtime_notice_stream_task_accepted" to listOf("selected quality fixed", "only after", "standalone MP4", "verification"),
             "save_runtime_notice_recording_restart_requires_fresh_consent" to listOf("old consent cannot be reused", "Explicitly start", "old task"),

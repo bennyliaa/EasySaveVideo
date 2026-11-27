@@ -11,7 +11,7 @@
     <string name="task_v3_stage_publish">Add to library</string>
     <string name="task_v3_status_pending">Pending</string>
     <string name="task_v3_status_active">In progress</string>
-    <string name="task_v3_status_waiting">Paused, needs attention</string>
+    <string name="task_v3_status_waiting">Paused</string>
     <string name="task_v3_status_done">Done</string>
     <string name="task_v3_status_failed">Failed</string>
     <string name="task_v3_status_cancelled">Cancelled</string>

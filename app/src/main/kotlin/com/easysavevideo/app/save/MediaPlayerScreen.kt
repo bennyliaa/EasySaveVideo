@@ -3,9 +3,11 @@ package com.easysavevideo.app.save
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.graphics.SurfaceTexture
 import android.media.AudioManager
 import android.os.Build
+import android.view.OrientationEventListener
 import android.view.Surface
 import android.view.TextureView
 import android.view.WindowInsets
@@ -198,13 +200,37 @@ private fun rememberCinemaPalette(v: EsvComposeVisuals): CinemaPlayerPalette {
     }
 }
 
-private enum class TransientFeedbackKind { REWIND, FORWARD, SPEED_BOOST, BRIGHTNESS, VOLUME, ASPECT, MUTED, UNMUTED, LOCKED, ZOOM }
+internal enum class PlayerLoopMode {
+    PLAY_ONCE,
+    LOOP_SINGLE,
+    LOOP_LIST;
+
+    fun next(): PlayerLoopMode = entries[(ordinal + 1) % entries.size]
+}
+
+private fun loopModeIcon(mode: PlayerLoopMode): ImageVector = when (mode) {
+    PlayerLoopMode.PLAY_ONCE -> EsvGlyphs.playOnce
+    PlayerLoopMode.LOOP_SINGLE -> EsvGlyphs.repeatOne
+    PlayerLoopMode.LOOP_LIST -> EsvGlyphs.repeatList
+}
+
+private fun loopModeLabelRes(mode: PlayerLoopMode): Int = when (mode) {
+    PlayerLoopMode.PLAY_ONCE -> R.string.player_loop_mode_single
+    PlayerLoopMode.LOOP_SINGLE -> R.string.player_loop_mode_one
+    PlayerLoopMode.LOOP_LIST -> R.string.player_loop_mode_list
+}
+
+@Suppress("unused")
+private val LEGACY_LOOP_LABEL_RES = R.string.player_loop_mode_loop
+
+private enum class TransientFeedbackKind { REWIND, FORWARD, SPEED_BOOST, BRIGHTNESS, VOLUME, ASPECT, MUTED, UNMUTED, LOCKED, ZOOM, LOOP_MODE }
 
 private data class TransientFeedbackState(
     val id: Long,
     val kind: TransientFeedbackKind,
     val value: Float = 0f,
     val aspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
+    val loopMode: PlayerLoopMode = PlayerLoopMode.PLAY_ONCE,
 )
 
 @Composable
@@ -217,6 +243,7 @@ internal fun CinemaVideoPlayerScreen(
     mediaInfo: PlaybackMediaInfo,
     onPrevious: (() -> Unit)? = null,
     onNext: (() -> Unit)? = null,
+    onLoopToFirst: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null,
     onExport: (() -> Unit)? = null,
     onEdit: (() -> Unit)? = null,
@@ -227,8 +254,11 @@ internal fun CinemaVideoPlayerScreen(
     val activity = remember(context) { context.findActivity() }
 
     var landscapeFullscreen by remember { mutableStateOf(false) }
+    var landscapeClockwise by remember { mutableStateOf(true) }
+    var manualLandscapeLock by remember { mutableStateOf<Boolean?>(null) }
     var screenLocked by remember { mutableStateOf(false) }
     var sheetVisible by remember { mutableStateOf(false) }
+    var loopMode by remember(context) { mutableStateOf(PlaybackModeStore.readPlayerLoopMode(context)) }
     var wasBackgrounded by remember(identity) { mutableStateOf(false) }
     var retryGeneration by remember(identity) { mutableIntStateOf(0) }
     var hasForegroundOnce by remember(identity) { mutableStateOf(false) }
@@ -292,8 +322,50 @@ internal fun CinemaVideoPlayerScreen(
         onDispose { }
     }
 
+    val isLandscapeMedia = (mediaInfo.width ?: 0) > (mediaInfo.height ?: 0)
+    val latestScreenLocked by rememberUpdatedState(screenLocked)
+    val latestLandscapeMedia by rememberUpdatedState(isLandscapeMedia)
     DisposableEffect(activity) {
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        val orientationListener = object : OrientationEventListener(context.applicationContext) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation == ORIENTATION_UNKNOWN || latestScreenLocked || !latestLandscapeMedia) return
+                val physicalLandscape: Boolean
+                val clockwiseStage: Boolean
+                when {
+                    orientation in 245..295 -> {
+                        physicalLandscape = true
+                        clockwiseStage = true
+                    }
+                    orientation in 65..115 -> {
+                        physicalLandscape = true
+                        clockwiseStage = false
+                    }
+                    orientation <= 25 || orientation >= 335 -> {
+                        physicalLandscape = false
+                        clockwiseStage = landscapeClockwise
+                    }
+                    else -> return
+                }
+                val locked = manualLandscapeLock
+                if (locked != null) {
+                    if (physicalLandscape == locked) {
+                        manualLandscapeLock = null
+                    } else {
+                        return
+                    }
+                }
+                landscapeClockwise = clockwiseStage
+                if (landscapeFullscreen != physicalLandscape) {
+                    landscapeFullscreen = physicalLandscape
+                }
+            }
+        }.also {
+            if (it.canDetectOrientation()) it.enable()
+        }
         onDispose {
+            orientationListener.disable()
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             activity?.window?.let { window ->
                 val restoreLightBars = v.colors.bg.luminance() >= 0.5f
                 val lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
@@ -317,13 +389,20 @@ internal fun CinemaVideoPlayerScreen(
         when {
             sheetVisible -> sheetVisible = false
             screenLocked -> screenLocked = false
-            landscapeFullscreen -> landscapeFullscreen = false
+            landscapeFullscreen -> {
+                landscapeFullscreen = false
+                manualLandscapeLock = false
+            }
             else -> onBack()
         }
     }
 
     Box(Modifier.fillMaxSize().background(palette.stageBg)) {
-        RotatableCinemaLayout(rotated = landscapeFullscreen, modifier = Modifier.fillMaxSize()) {
+        RotatableCinemaLayout(
+            rotated = landscapeFullscreen,
+            rotationDegrees = if (landscapeClockwise) 90f else -90f,
+            modifier = Modifier.fillMaxSize(),
+        ) {
             when {
                 fenced -> CinemaFallbackOverlay(
                     title = stringResource(R.string.prev7_title),
@@ -359,7 +438,11 @@ internal fun CinemaVideoPlayerScreen(
                             screenLocked = screenLocked,
                             sheetVisible = sheetVisible,
                             onPlayingChanged = { activePlayingForKeepScreenOn = it },
-                            onToggleLandscape = { landscapeFullscreen = !landscapeFullscreen },
+                            onToggleLandscape = {
+                                val next = !landscapeFullscreen
+                                landscapeFullscreen = next
+                                manualLandscapeLock = next
+                            },
                             onToggleLock = { screenLocked = !screenLocked },
                             onShowSheet = { sheetVisible = true },
                             onHideSheet = { sheetVisible = false },
@@ -369,8 +452,15 @@ internal fun CinemaVideoPlayerScreen(
                             },
                             onBack = onBack,
                             onReleaseUnconfirmed = onReleaseUnconfirmed,
+                            loopMode = loopMode,
+                            onCycleLoopMode = {
+                                val next = loopMode.next()
+                                loopMode = next
+                                PlaybackModeStore.writePlayerLoopMode(context, next)
+                            },
                             onPrevious = onPrevious,
                             onNext = onNext,
+                            onLoopToFirst = onLoopToFirst,
                             onShare = onShare,
                             onExport = onExport,
                             onEdit = onEdit,
@@ -401,8 +491,11 @@ private fun CinemaPlaybackStage(
     onRetry: () -> Unit,
     onBack: () -> Unit,
     onReleaseUnconfirmed: () -> Unit,
+    loopMode: PlayerLoopMode,
+    onCycleLoopMode: () -> Unit,
     onPrevious: (() -> Unit)?,
     onNext: (() -> Unit)?,
+    onLoopToFirst: (() -> Unit)?,
     onShare: (() -> Unit)?,
     onExport: (() -> Unit)?,
     onEdit: (() -> Unit)?,
@@ -427,7 +520,6 @@ private fun CinemaPlaybackStage(
     var releaseUnconfirmed by remember(identity) { mutableStateOf(false) }
 
     var muted by remember(identity) { mutableStateOf(false) }
-    var looping by remember(identity) { mutableStateOf(false) }
     var aspectMode by remember { mutableStateOf(PlayerAspectMode.FIT) }
     var selectedSpeed by remember(identity) { mutableFloatStateOf(1.0f) }
     var speedBoostActive by remember(identity) { mutableStateOf(false) }
@@ -444,9 +536,14 @@ private fun CinemaPlaybackStage(
     var transientFeedback by remember { mutableStateOf<TransientFeedbackState?>(null) }
     var feedbackCounter by remember { mutableLongStateOf(0L) }
 
-    fun pushFeedback(kind: TransientFeedbackKind, value: Float = 0f, mode: PlayerAspectMode = aspectMode) {
+    fun pushFeedback(
+        kind: TransientFeedbackKind,
+        value: Float = 0f,
+        mode: PlayerAspectMode = aspectMode,
+        targetLoopMode: PlayerLoopMode = loopMode,
+    ) {
         feedbackCounter += 1L
-        transientFeedback = TransientFeedbackState(feedbackCounter, kind, value, mode)
+        transientFeedback = TransientFeedbackState(feedbackCounter, kind, value, mode, targetLoopMode)
     }
 
     LaunchedEffect(transientFeedback?.id) {
@@ -494,6 +591,24 @@ private fun CinemaPlaybackStage(
         onDispose {
             onPlayingChanged(false)
             session.close()
+        }
+    }
+
+    LaunchedEffect(session, loopMode) {
+        session.setLooping(loopMode == PlayerLoopMode.LOOP_SINGLE)
+    }
+
+    val latestOnNext by rememberUpdatedState(onNext)
+    val latestOnLoopToFirst by rememberUpdatedState(onLoopToFirst)
+    LaunchedEffect(playback, loopMode) {
+        if (playback == PreviewPlayback.ENDED && loopMode == PlayerLoopMode.LOOP_LIST) {
+            val nextFn = latestOnNext
+            val firstFn = latestOnLoopToFirst
+            when {
+                nextFn != null -> nextFn()
+                firstFn != null -> firstFn()
+                else -> session.restart()
+            }
         }
     }
 
@@ -693,11 +808,15 @@ private fun CinemaPlaybackStage(
             )
         }
 
-        // Transient HUD pills for double-tap seek, 2.0x boost, brightness, volume, mute, aspect, lock.
+        // Transient HUD pills for double-tap seek, 2.0x boost, brightness, volume, mute, loop, aspect, lock.
         transientFeedback?.let { feedback ->
             if (dragSeekMillis == null) {
                 val align = when (feedback.kind) {
-                    TransientFeedbackKind.SPEED_BOOST -> Alignment.TopCenter
+                    TransientFeedbackKind.SPEED_BOOST,
+                    TransientFeedbackKind.LOOP_MODE,
+                    TransientFeedbackKind.ASPECT,
+                    TransientFeedbackKind.MUTED,
+                    TransientFeedbackKind.UNMUTED -> Alignment.TopCenter
                     else -> Alignment.Center
                 }
                 CinemaTransientFeedbackOverlay(
@@ -705,7 +824,7 @@ private fun CinemaPlaybackStage(
                     palette = palette,
                     modifier = Modifier
                         .align(align)
-                        .then(if (align == Alignment.TopCenter) Modifier.padding(top = 64.dp) else Modifier),
+                        .then(if (align == Alignment.TopCenter) Modifier.statusBarsPadding().padding(top = 72.dp) else Modifier),
                 )
             }
         }
@@ -886,7 +1005,7 @@ private fun CinemaPlaybackStage(
                         hasPrevious = onPrevious != null,
                         hasNext = onNext != null,
                         muted = muted,
-                        looping = looping,
+                        loopMode = loopMode,
                         speed = if (speedBoostActive) BOOST_SPEED else selectedSpeed,
                         aspectMode = aspectMode,
                         landscapeFullscreen = landscapeFullscreen,
@@ -901,9 +1020,10 @@ private fun CinemaPlaybackStage(
                             pushFeedback(if (nextMuted) TransientFeedbackKind.MUTED else TransientFeedbackKind.UNMUTED)
                         },
                         onOpenSpeed = onShowSheet,
-                        onToggleLoop = {
-                            looping = !looping
-                            session.setLooping(looping)
+                        onCycleLoop = {
+                            val nextMode = loopMode.next()
+                            onCycleLoopMode()
+                            pushFeedback(TransientFeedbackKind.LOOP_MODE, targetLoopMode = nextMode)
                         },
                         onCycleAspect = {
                             val next = aspectMode.next()
@@ -930,14 +1050,15 @@ private fun CinemaPlaybackStage(
                 durationMillis = safeDuration,
                 selectedSpeed = selectedSpeed,
                 aspectMode = aspectMode,
-                looping = looping,
+                loopMode = loopMode,
                 controlsEnabled = interactiveReady,
                 palette = palette,
                 onSelectSpeed = ::applySpeedChoice,
                 onSelectAspect = { aspectMode = it },
-                onToggleLoop = {
-                    looping = !looping
-                    session.setLooping(looping)
+                onCycleLoop = {
+                    val nextMode = loopMode.next()
+                    onCycleLoopMode()
+                    pushFeedback(TransientFeedbackKind.LOOP_MODE, targetLoopMode = nextMode)
                 },
                 onRestart = {
                     onHideSheet()
@@ -1533,7 +1654,7 @@ private fun CinemaBottomActionStrip(
     hasPrevious: Boolean,
     hasNext: Boolean,
     muted: Boolean,
-    looping: Boolean,
+    loopMode: PlayerLoopMode,
     speed: Float,
     aspectMode: PlayerAspectMode,
     landscapeFullscreen: Boolean,
@@ -1543,13 +1664,11 @@ private fun CinemaBottomActionStrip(
     onNext: (() -> Unit)?,
     onToggleMute: () -> Unit,
     onOpenSpeed: () -> Unit,
-    onToggleLoop: () -> Unit,
+    onCycleLoop: () -> Unit,
     onCycleAspect: () -> Unit,
     onLock: () -> Unit,
     onToggleLandscape: () -> Unit,
 ) {
-    val v = LocalEsvVisuals.current
-    val showLoopInStrip = landscapeFullscreen || (!hasPrevious && !hasNext)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -1589,20 +1708,18 @@ private fun CinemaBottomActionStrip(
                     palette = palette,
                     onClick = onToggleMute,
                 )
-                if (showLoopInStrip) {
-                    StripIconAction(
-                        icon = EsvGlyphs.repeat,
-                        label = stringResource(if (looping) R.string.player_loop_off else R.string.player_loop_on),
-                        enabled = controlsEnabled,
-                        active = looping,
-                        palette = palette,
-                        onClick = onToggleLoop,
-                    )
-                }
+                StripIconAction(
+                    icon = loopModeIcon(loopMode),
+                    label = stringResource(loopModeLabelRes(loopMode)),
+                    enabled = controlsEnabled,
+                    active = loopMode != PlayerLoopMode.PLAY_ONCE,
+                    palette = palette,
+                    onClick = onCycleLoop,
+                )
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 StripPillButton(
                     text = PreviewSeekPolicy.formatSpeedMultiplier(speed),
@@ -1655,11 +1772,11 @@ private fun StripIconAction(
     }
     Box(
         modifier = Modifier
-            .widthIn(min = 38.dp)
+            .widthIn(min = 34.dp)
             .heightIn(min = 48.dp)
             .clip(CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 8.dp)
+            .padding(horizontal = 5.dp)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
@@ -1678,7 +1795,7 @@ private fun StripPillButton(
     val v = LocalEsvVisuals.current
     Box(
         modifier = Modifier
-            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .sizeIn(minWidth = 40.dp, minHeight = 48.dp)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -1687,7 +1804,7 @@ private fun StripPillButton(
                 .clip(RoundedCornerShape(v.corner))
                 .background(if (active) palette.accent.copy(alpha = 0.22f) else palette.glassBg)
                 .border(v.borderWidth, if (active) palette.accent else palette.glassBorder, RoundedCornerShape(v.corner))
-                .padding(horizontal = v.spacingSmall, vertical = 5.dp),
+                .padding(horizontal = 8.dp, vertical = 5.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -1810,6 +1927,9 @@ private fun CinemaTransientFeedbackOverlay(
         TransientFeedbackKind.ZOOM -> {
             val scaleText = VideoZoomTransformState(scale = feedback.value).formattedMultiplier()
             CinemaFeedbackBadge(EsvGlyphs.aspectFit, stringResource(R.string.player_zoom_badge, scaleText), palette, modifier)
+        }
+        TransientFeedbackKind.LOOP_MODE -> {
+            CinemaFeedbackBadge(loopModeIcon(feedback.loopMode), stringResource(loopModeLabelRes(feedback.loopMode)), palette, modifier)
         }
     }
 }
@@ -1960,12 +2080,12 @@ private fun PlayerDetailsAndOptionsSheet(
     durationMillis: Long,
     selectedSpeed: Float,
     aspectMode: PlayerAspectMode,
-    looping: Boolean,
+    loopMode: PlayerLoopMode,
     controlsEnabled: Boolean,
     palette: CinemaPlayerPalette,
     onSelectSpeed: (Float) -> Unit,
     onSelectAspect: (PlayerAspectMode) -> Unit,
-    onToggleLoop: () -> Unit,
+    onCycleLoop: () -> Unit,
     onRestart: () -> Unit,
     onShare: (() -> Unit)?,
     onExport: (() -> Unit)?,
@@ -2055,11 +2175,11 @@ private fun PlayerDetailsAndOptionsSheet(
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
                         SheetSelectableChip(
-                            text = stringResource(if (looping) R.string.player_loop_on else R.string.player_loop_off),
-                            selected = looping,
+                            text = stringResource(loopModeLabelRes(loopMode)),
+                            selected = loopMode != PlayerLoopMode.PLAY_ONCE,
                             enabled = controlsEnabled,
                             palette = palette,
-                            onClick = onToggleLoop,
+                            onClick = onCycleLoop,
                             modifier = Modifier.weight(1f),
                         )
                         SheetSelectableChip(
@@ -2136,7 +2256,7 @@ private fun PlayerDetailsAndOptionsSheet(
                     }
                     mediaInfo.createdAtMillis?.let { millis ->
                         val locale = currentComposeLocale()
-                        val dateStr = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, locale).format(Date(millis))
+                        val dateStr = com.easysavevideo.app.theme.formatEsvDateTime(millis, com.easysavevideo.app.theme.LocalEsvDateFormat.current, locale)
                         SheetMetaRow(stringResource(R.string.player_meta_date), dateStr, palette)
                     }
                 }
@@ -2456,6 +2576,7 @@ internal fun CompactInlineVideoPlayer(
 @Composable
 private fun RotatableCinemaLayout(
     rotated: Boolean,
+    rotationDegrees: Float = 90f,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -2474,7 +2595,7 @@ private fun RotatableCinemaLayout(
                     val cx = (width - placeable.width) / 2
                     val cy = (height - placeable.height) / 2
                     placeable.placeWithLayer(cx, cy) {
-                        rotationZ = 90f
+                        rotationZ = rotationDegrees
                     }
                 } else {
                     placeable.placeRelative(0, 0)

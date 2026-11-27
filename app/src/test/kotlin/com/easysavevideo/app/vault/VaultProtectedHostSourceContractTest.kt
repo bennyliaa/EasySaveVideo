@@ -21,7 +21,7 @@ class VaultProtectedHostSourceContractTest {
         val settings = source("ui/shell/EsvSettingsScreen.kt")
         assertEquals(2, "privacy,entitlements,saveDestination,onVault){notices=true}".toRegex(RegexOption.LITERAL).findAll(settings).count())
         assertTrue(settings.contains("onVault:(()->Unit)?,onNotices:()->Unit)"))
-        assertTrue(settings.contains("VaultRuntimeAvailability(onVault)"))
+        assertFalse(settings.contains("VaultRuntimeAvailability(onVault)"))
     }
     @Test fun mainUsesSameAppliedSourceForSensitiveConsumers() {
         val main = source("MainActivity.kt")
@@ -99,7 +99,8 @@ class VaultProtectedHostSourceContractTest {
         val destination = source("ui/shell/EsvDestination.kt")
         assertTrue(destination.contains("VAULT(\"vault\")"))
         assertTrue(destination.contains("EDITOR, VAULT -> LIBRARY"))
-        assertTrue(destination.contains("val roots = listOf(DISCOVER, TASKS, RECORD, LIBRARY)"))
+        assertTrue(destination.contains("val roots = listOf(DISCOVER, TASKS, LIBRARY, SAFEBOX)"))
+        assertFalse(com.easysavevideo.app.ui.shell.EsvDestination.VAULT in com.easysavevideo.app.ui.shell.EsvDestination.roots)
         assertTrue(source("ui/shell/navigation/RootNavigation.kt").contains("\"editor\", \"vault\""))
     }
 }

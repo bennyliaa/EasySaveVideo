@@ -109,13 +109,16 @@ internal fun LibraryExportStatus(exports: AndroidExportRuntime, foreground: Bool
             EsvText(stringResource(R.string.lib5_xs_recoverable, state.recoverable), style = v.captionTextStyle, color = v.colors.error)
         }
         val recovery = state.recoveryCheck
-        EsvText(stringResource(when (recovery.status) {
+        val recoveryLabelRes = when (recovery.status) {
             ExportRecoveryStatus.UNKNOWN -> R.string.export_recovery_unknown
             ExportRecoveryStatus.CHECKING -> R.string.export_recovery_checking
             ExportRecoveryStatus.FAILED -> if (recovery.failure == ExportRecoveryFailure.QUEUE_BUSY)
                 R.string.export_recovery_queue_busy else R.string.export_recovery_failed
             ExportRecoveryStatus.CHECKED -> R.string.export_recovery_checked
-        }), style = v.captionTextStyle)
+        }
+        if (recovery.status != ExportRecoveryStatus.CHECKED || state.recoverable > 0) {
+            EsvText(stringResource(recoveryLabelRes), style = v.captionTextStyle)
+        }
         if (recovery.status == ExportRecoveryStatus.CHECKING && recovery.failure != null)
             EsvText(stringResource(if (recovery.failure == ExportRecoveryFailure.QUEUE_BUSY)
                 R.string.export_recovery_queue_busy else R.string.export_recovery_failed), style = v.captionTextStyle)
@@ -130,8 +133,11 @@ internal fun LibraryExportStatus(exports: AndroidExportRuntime, foreground: Bool
             EsvButton(stringResource(R.string.lib5_xs_view_unverified), { showingUnverified = true }, enabled = foreground && !state.busy, modifier = Modifier.fillMaxWidth())
         }
         if (state.canCancel) EsvButton(stringResource(R.string.lib5_xs_cancel), exports::cancel, enabled = foreground, modifier = Modifier.fillMaxWidth())
-        EsvSecondaryButton(stringResource(R.string.lib5_xs_revoke), exports::revokeShares, enabled = foreground && !state.busy, modifier = Modifier.fillMaxWidth())
-        EsvText(stringResource(R.string.lib5_xs_revoke_note), style = v.captionTextStyle, color = v.colors.muted)
+        if (!state.busy && state.directoryConfirmation == null &&
+            (state.notice != null || state.directoryNotice != null || state.batchResults.isNotEmpty())
+        ) {
+            EsvSecondaryButton(stringResource(R.string.flow_libraryscreen_18), exports::clearNotice)
+        }
     }
     val confirmation = cleanupConfirmation
     if (confirmation != null && foreground && confirmation in state.unverified) {

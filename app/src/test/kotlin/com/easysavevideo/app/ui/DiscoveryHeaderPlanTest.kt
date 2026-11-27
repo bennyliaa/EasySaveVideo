@@ -45,7 +45,7 @@ class DiscoveryHeaderPlanTest {
             .substringBefore("if (headerMode == DiscoveryHeaderMode.COLLAPSED)")
         val status = screen.substringAfter("val statusArea: @Composable (Int?) -> Unit = { columns ->")
             .substringBefore("EsvBackdrop(Modifier.fillMaxSize())")
-        val notices = listOf("R.string.flow_discoveryscreen_6", "R.string.discovery_copy_0", "R.string.flow_discoveryscreen_7",
+        val notices = listOf("R.string.flow_discoveryscreen_6", "R.string.discovery_copy_0",
             "R.string.discovery_copy_1", "R.string.discovery_copy_2", "R.string.discovery_copy_3", "R.string.discovery_copy_4",
             "noticeText(it, presentationCopy)", "R.string.discovery_open_unavailable", "R.string.flow_discoveryscreen_9",
             "statusText(state.status", "R.string.flow_discoveryscreen_8", "R.string.discovery_copy_5", "R.string.discovery_copy_6",
@@ -54,8 +54,6 @@ class DiscoveryHeaderPlanTest {
             assertFalse("header still has $notice", header.contains(notice))
             assertTrue("status area lacks $notice", status.contains(notice))
         }
-        // The demo notice keeps its error colour; order is unchanged (search state, demo, ..., details, columns).
-        assertTrue(status.contains("stringResource(R.string.flow_discoveryscreen_7), color = v.colors.error"))
         val order = notices.map { status.indexOf(it) }
         assertEquals(order.sorted(), order)
         // Input-bound draft errors and the status toggle stay with the inputs.

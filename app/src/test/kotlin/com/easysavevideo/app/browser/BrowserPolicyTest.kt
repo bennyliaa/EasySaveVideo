@@ -40,4 +40,15 @@ class BrowserPolicyTest {
         assertTrue(admission.onStarted("https://a.test"))
         assertFalse(admission.onStarted("https://b.test"))
     }
+
+    @Test fun navigationAdmissionUpdateStartedAcceptsNormalizedSpaUrlAndRejectsForeignUrl() {
+        val admission = NavigationAdmission("https://example.com/watch")
+        assertTrue(admission.onStarted("https://example.com/watch"))
+
+        // During LOADING, SPA replaceState or trailing-slash redirect updates the admitted URL.
+        admission.updateStarted("https://example.com/watch/")
+        assertTrue(admission.accepts("https://example.com/watch/"))
+        assertFalse(admission.accepts("https://example.com/watch"))
+        assertFalse(admission.accepts("https://other.test/popup"))
+    }
 }

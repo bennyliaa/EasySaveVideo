@@ -39,7 +39,7 @@ class SaveResumeCommandSourceContractTest {
             "val operation = resumedOperation", "coordinator.resume(taskId, operation, claim, lease)",
             "attempt.ownsResumed(resumed, operation)", "launchResumedExecution(requireNotNull(resumed), operation, attempt, lease, execution, claim)")
         assertTrue(runtime.contains("val claim = executionAdmission.tryAcquireExclusive() ?: return false"))
-        assertTrue(runtime.contains("ThreadPoolExecutor(2, 2"))
+        assertTrue(runtime.contains("ThreadPoolExecutor(5, 5"))
         assertTrue(resume.contains("generation == executionForegroundGeneration"))
         assertFalse(resume.contains("resumed?.task?.state == TaskState.RUNNING"))
     }

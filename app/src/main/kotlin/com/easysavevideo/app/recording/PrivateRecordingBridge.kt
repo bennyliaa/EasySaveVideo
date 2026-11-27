@@ -284,7 +284,7 @@ internal class PrivateRecordingBridge(
 
     private fun publishContinuous(snapshot: ContinuousRecordingSnapshot?) {
         if (closed || owner != null) return
-        if (snapshot == null) { presentation = null; return }
+        if (snapshot == null || !runtime.continuousRecordingIsPrivate) { presentation = null; return }
         val authorization = snapshot.authorization
         val stage = when (snapshot.phase) {
             ContinuousRecordingPhase.ARMING -> PrivateRecordingStage.ARMING

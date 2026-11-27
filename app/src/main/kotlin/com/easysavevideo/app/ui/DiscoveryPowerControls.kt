@@ -48,25 +48,6 @@ fun DiscoveryPowerControls(state: DiscoveryUiState, controller: AndroidDiscovery
             enabled = state.ready && !state.storageUnavailable && state.osPower.state == OsObservationState.OBSERVING,
             modifier = Modifier.fillMaxWidth(),
         )
-        if (BuildDiscoveryPower.scenarios.isNotEmpty()) {
-            DiscoveryOptionsNoticeBanner(error = true) {
-                EsvText(stringResource(R.string.finite_power_debug), style = v.captionTextStyle, color = v.colors.error)
-            }
-            Column(
-                Modifier.fillMaxWidth().selectableGroup(),
-                verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
-            ) {
-                BuildDiscoveryPower.scenarios.forEach { scenario ->
-                    DiscoveryOptionsChoiceChip(
-                        label = stringResource(powerScenarioLabelResource(scenario.id)),
-                        selected = (state.powerScenarioId ?: "disconnected") == scenario.id,
-                        enabled = state.ready && !state.storageUnavailable,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { controller.selectPowerScenario(scenario.id) },
-                    )
-                }
-            }
-        }
     }
 }
 

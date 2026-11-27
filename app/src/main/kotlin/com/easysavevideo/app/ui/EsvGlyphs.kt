@@ -83,6 +83,9 @@ internal object EsvGlyphs {
     val brightness = glyph("esv_brightness", circle(12f, 12f, 4f), "M12,3v2", "M12,19v2", "M3,12h2", "M19,12h2",
         "M5.6,5.6l1.5,1.5", "M16.9,16.9l1.5,1.5", "M18.4,5.6l-1.5,1.5", "M7.1,16.9l-1.5,1.5")
     val repeat = glyph("esv_repeat", "M17,4l3,3l-3,3", "M4,11V9a2,2 0 0,1 2,-2h14", "M7,20l-3,-3l3,-3", "M20,13v2a2,2 0 0,1 -2,2H4")
+    val playOnce = glyph("esv_play_once", "M4,12h12", "M12,8l4,4l-4,4", "M20,7v10")
+    val repeatOne = glyph("esv_repeat_one", "M17,3.5l3,3l-3,3", "M4,10.5V8.5a2,2 0 0,1 2,-2h14", "M7,20.5l-3,-3l3,-3", "M20,13.5v2a2,2 0 0,1 -2,2H4", "M12.3,9.5v5", "M10.7,10.8l1.6,-1.3")
+    val repeatList = glyph("esv_repeat_list", "M17,3.5l3,3l-3,3", "M4,10.5V8.5a2,2 0 0,1 2,-2h14", "M7,20.5l-3,-3l3,-3", "M20,13.5v2a2,2 0 0,1 -2,2H4", "M9.5,10.5h5", "M9.5,13.5h5")
     val fullscreenEnter = glyph("esv_fullscreen_enter", "M4,9V5h4", "M16,5h4v4", "M20,15v4h-4", "M8,19H4v-4")
     val fullscreenExit = glyph("esv_fullscreen_exit", "M8,5v4H4", "M16,5v4h4", "M16,19v-4h4", "M8,19v-4H4")
     val rotateLandscape = glyph("esv_rotate_landscape", "M4,7a1,1 0 0,1 1,-1h11a1,1 0 0,1 1,1v10a1,1 0 0,1 -1,1H5a1,1 0 0,1 -1,-1z",
@@ -92,6 +95,8 @@ internal object EsvGlyphs {
     val speed = glyph("esv_speed", circle(12f, 13f, 7.5f), "M12,13l3.5,-3.5", "M9,3.5h6")
     val unlock = glyph("esv_unlock", "M6,11h12a1,1 0 0,1 1,1v8a1,1 0 0,1 -1,1h-12a1,1 0 0,1 -1,-1v-8a1,1 0 0,1 1,-1z",
         "M8,11V8a4,4 0 0,1 7.6,-1.6", "M12,15v2")
+    val crop = glyph("esv_crop", "M6,2v14a2,2 0 0,0 2,2h14", "M2,6h14a2,2 0 0,1 2,2v14")
+    val scissors = glyph("esv_scissors", circle(6f, 6f, 3f), circle(6f, 18f, 3f), "M20,4L8.12,15.88", "M14.47,14.48L20,20", "M8.12,8.12L12,12")
 }
 
 /** Decorative unless a caller supplies a label; always tinted with the snapshot accent. */

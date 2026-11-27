@@ -1,12 +1,10 @@
 package com.easysavevideo.app.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,7 +73,7 @@ import com.easysavevideo.app.theme.esvDurationPillFg
  * Pure UI panel for Mode 2 (site-scoped video discovery and friend-link streaming cards).
  * Performs no direct network or persistence I/O; renders snapshots from [Mode2SiteState].
  */
-@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DiscoverySiteModePanel(
     state: Mode2SiteState,
@@ -87,16 +85,15 @@ internal fun DiscoverySiteModePanel(
     onClearResults: () -> Unit,
     onClearScanRecord: () -> Unit = {},
     onOpenItem: (SiteVideoItem) -> Unit,
-    onLongClickItem: (SiteVideoItem) -> Unit,
     thumbnailFor: (SiteVideoItem) -> ImageBitmap? = { null },
     hasInputsToClear: Boolean = false,
+    hasSavedRecordForInput: Boolean = false,
     onSelectPage: (Int) -> Unit = {},
     pageSizeChoices: List<Int> = ESV_PAGER_PAGE_SIZE_CHOICES,
     onSelectPageSize: ((Int) -> Unit)? = null,
     onContinueScan: () -> Unit = {},
     onOpenChallengeInBrowser: (String) -> Unit = {},
     onRetryChallengeScan: () -> Unit = {},
-    onBlacklistChallengeHost: (String) -> Unit = {},
     gridState: LazyGridState = rememberLazyGridState(),
     modifier: Modifier = Modifier,
 ) {
@@ -111,7 +108,6 @@ internal fun DiscoverySiteModePanel(
         ?: state.restoredEntryUrl
         ?: challengeHost.takeIf { it.isNotBlank() }?.let { "https://$it/" }
     val openLabel = stringResource(R.string.flow_discoveryscreen_16)
-    val blacklistLabel = stringResource(R.string.discovery_blacklist_long_press_label)
     val filterDescription = stringResource(R.string.discovery_site_mode_filter_label)
     val visibleItems = state.visibleItems
     val pagedItems = state.pagedVisibleItems
@@ -129,10 +125,11 @@ internal fun DiscoverySiteModePanel(
         lastScrollResetKey = scrollResetKey
     }
 
+    Column(modifier = modifier.fillMaxSize()) {
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(columns),
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.weight(1f).fillMaxWidth(),
         contentPadding = PaddingValues(bottom = v.spacingSmall),
         horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
         verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
@@ -172,6 +169,7 @@ internal fun DiscoverySiteModePanel(
                 val showActionsRow = state.searching ||
                     state.hasCurrentCheckpoint ||
                     state.pagesScanned > 0 ||
+                    hasSavedRecordForInput ||
                     state.items.isNotEmpty() ||
                     hasInputsToClear
                 if (showActionsRow) {
@@ -187,7 +185,7 @@ internal fun DiscoverySiteModePanel(
                                 enabled = enabled,
                             )
                         } else {
-                            if (state.hasCurrentCheckpoint || state.pagesScanned > 0) {
+                            if (state.hasCurrentCheckpoint || state.pagesScanned > 0 || hasSavedRecordForInput) {
                                 CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
                                     TextButton(
                                         onClick = onClearScanRecord,
@@ -275,12 +273,10 @@ internal fun DiscoverySiteModePanel(
                         }
                         if (showChallengeRecovery && state.statusMessageKey == Mode2StatusKind.CHALLENGE_BLOCKED) {
                             Mode2ChallengeSolutionActions(
-                                challengeHost = challengeHost,
                                 challengeTargetUrl = challengeTargetUrl,
                                 enabled = enabled,
                                 onOpenInBrowser = onOpenChallengeInBrowser,
                                 onRetryScan = onRetryChallengeScan,
-                                onBlacklistHost = onBlacklistChallengeHost,
                             )
                         }
                     }
@@ -293,12 +289,10 @@ internal fun DiscoverySiteModePanel(
                             color = v.colors.error,
                         )
                         Mode2ChallengeSolutionActions(
-                            challengeHost = challengeHost,
                             challengeTargetUrl = challengeTargetUrl,
                             enabled = enabled,
                             onOpenInBrowser = onOpenChallengeInBrowser,
                             onRetryScan = onRetryChallengeScan,
-                            onBlacklistHost = onBlacklistChallengeHost,
                         )
                     }
                 }
@@ -348,13 +342,11 @@ internal fun DiscoverySiteModePanel(
                     .clip(cardShape)
                     .border(v.borderWidth, esvCardBorderColor(selected = item.keywordMatched), cardShape)
                     .background(v.colors.surface, cardShape)
-                    .combinedClickable(
+                    .clickable(
                         enabled = enabled,
                         onClickLabel = openLabel,
-                        onLongClickLabel = blacklistLabel,
                         role = Role.Button,
                         onClick = { onOpenItem(item) },
-                        onLongClick = { onLongClickItem(item) },
                     ),
             ) {
                 Box(
@@ -473,43 +465,33 @@ internal fun DiscoverySiteModePanel(
                 }
             }
         }
-        if (state.totalPages > 0 || (state.canContinueScan && !state.searching)) {
-            item(key = "mode2-pager", span = { GridItemSpan(maxLineSpan) }) {
-                Column(
-                    Modifier.fillMaxWidth().padding(top = v.spacingExtraSmall),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
-                ) {
-                    if (state.totalPages > 0) {
-                        EsvPaginationBar(
-                            currentPage = state.clampedPageIndex,
-                            totalPages = state.totalPages,
-                            pageSize = state.pageSize,
-                            enabled = enabled && !state.searching,
-                            onSelectPage = onSelectPage,
-                            pageSizeChoices = pageSizeChoices,
-                            onSelectPageSize = onSelectPageSize,
-                            prevDescription = stringResource(R.string.flow_discoveryscreen_17),
-                            nextDescription = stringResource(R.string.flow_discoveryscreen_19),
-                            summaryDescription = stringResource(
-                                R.string.discovery_site_mode_page_summary,
-                                state.clampedPageIndex + 1,
-                                state.totalPages,
-                                visibleItems.size,
-                            ),
-                        )
-                    }
-                    if (state.canContinueScan && !state.searching) {
-                        Mode2ContinueScanButton(
-                            label = continueLabel,
-                            onClick = onContinueScan,
-                            enabled = enabled,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
-            }
+    }
+    if (state.totalPages > 0) {
+        androidx.compose.material3.HorizontalDivider(color = v.colors.border.copy(alpha = 0.16f))
+        Box(
+            Modifier.fillMaxWidth()
+                .background(v.colors.surface)
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+        ) {
+            EsvPaginationBar(
+                currentPage = state.clampedPageIndex,
+                totalPages = state.totalPages,
+                pageSize = state.pageSize,
+                enabled = enabled && !state.searching,
+                onSelectPage = onSelectPage,
+                pageSizeChoices = pageSizeChoices,
+                onSelectPageSize = onSelectPageSize,
+                prevDescription = stringResource(R.string.flow_discoveryscreen_17),
+                nextDescription = stringResource(R.string.flow_discoveryscreen_19),
+                summaryDescription = stringResource(
+                    R.string.discovery_site_mode_page_summary,
+                    state.clampedPageIndex + 1,
+                    state.totalPages,
+                    visibleItems.size,
+                ),
+            )
         }
+    }
     }
 }
 
@@ -555,12 +537,10 @@ private fun Mode2ContinueScanButton(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Mode2ChallengeSolutionActions(
-    challengeHost: String,
     challengeTargetUrl: String?,
     enabled: Boolean,
     onOpenInBrowser: (String) -> Unit,
     onRetryScan: () -> Unit,
-    onBlacklistHost: (String) -> Unit,
 ) {
     val v = LocalEsvVisuals.current
     val visual = if (enabled) v.buttonNormal else v.buttonDisabled
@@ -633,23 +613,6 @@ private fun Mode2ChallengeSolutionActions(
                     )
                 }
             }
-            if (challengeHost.isNotBlank()) {
-                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                    TextButton(
-                        onClick = { onBlacklistHost(challengeHost) },
-                        enabled = enabled,
-                        modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 34.dp),
-                        contentPadding = PaddingValues(horizontal = v.spacingSmall, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.discovery_site_mode_challenge_blacklist),
-                            style = esvChipStyle(),
-                            color = if (enabled) v.colors.error else v.colors.muted,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
         }
     }
 }
@@ -658,7 +621,6 @@ private val MODE2_ERROR_STATUSES = setOf(
     Mode2StatusKind.MISSING_SITE_URL,
     Mode2StatusKind.INVALID_URL,
     Mode2StatusKind.INVALID_KEYWORD,
-    Mode2StatusKind.SITE_BLACKLISTED,
     Mode2StatusKind.ROBOTS_DENIED,
     Mode2StatusKind.CHALLENGE_BLOCKED,
     Mode2StatusKind.FAILED,
@@ -674,10 +636,6 @@ private fun mode2StatusMessage(state: Mode2SiteState): String? = when (state.sta
     Mode2StatusKind.MISSING_SITE_URL -> stringResource(R.string.discovery_site_mode_status_no_sites)
     Mode2StatusKind.INVALID_URL -> stringResource(R.string.discovery_site_mode_status_invalid_url)
     Mode2StatusKind.INVALID_KEYWORD -> stringResource(R.string.discovery_site_mode_status_invalid_keyword)
-    Mode2StatusKind.SITE_BLACKLISTED -> stringResource(
-        R.string.discovery_site_mode_status_blacklisted,
-        state.errorHost ?: state.activeSiteHost.orEmpty(),
-    )
     Mode2StatusKind.ROBOTS_DENIED -> stringResource(
         R.string.discovery_site_mode_status_robots_denied,
         state.errorHost ?: state.activeSiteHost.orEmpty(),

@@ -115,6 +115,27 @@
 
   browser.runtime.onMessage.addListener((msg, sender) => {
     if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'subframeVideoEnded' && sender && sender.tab && typeof sender.tab.id === 'number') {
+      if (browser.tabs && browser.tabs.sendMessage) {
+        browser.tabs.sendMessage(sender.tab.id, { type: 'esvTopFsVideoEnded' }, { frameId: 0 }).catch(() => {});
+      }
+      return;
+    }
+    if (msg.type === 'forwardFsCmd' && sender && sender.tab && typeof sender.tab.id === 'number' &&
+        (sender.frameId === 0 || sender.frameId === undefined)) {
+      if (browser.tabs && browser.tabs.sendMessage) {
+        return browser.tabs.sendMessage(sender.tab.id, {
+          type: 'esvSubframeFsCmd',
+          cmd: msg.cmd,
+          hidden: Boolean(msg.hidden),
+          paused: Boolean(msg.paused),
+          awaitPlaying: Boolean(msg.awaitPlaying),
+          seconds: typeof msg.seconds === 'number' ? msg.seconds : 0,
+          loop: Boolean(msg.loop),
+        }).catch(() => null);
+      }
+      return Promise.resolve(null);
+    }
     if (msg.type === 'bindTab' && sender && sender.tab && typeof sender.tab.id === 'number') {
       const tabId = sender.tab.id;
       const sessionToken = typeof msg.sessionToken === 'string' ? msg.sessionToken : '';

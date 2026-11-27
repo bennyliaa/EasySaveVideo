@@ -336,7 +336,14 @@ class SystemBrowserHost(
     var fullScreenView by mutableStateOf<View?>(null); private set
     var fullscreenMediaControlPulse by mutableIntStateOf(0); private set
     var fullscreenMediaPaused by mutableStateOf(false); private set
+    var fullscreenMediaEnded by mutableStateOf(false); private set
+    var fullscreenVideoEndedPulse by mutableIntStateOf(0); private set
+    var fullscreenLoopEnabled by mutableStateOf(false); private set
+    var fullscreenPositionMillis by mutableLongStateOf(0L); private set
+    var fullscreenDurationMillis by mutableLongStateOf(0L); private set
+    internal var keepOrdinaryFullscreenAcrossPause: Boolean = false
     var viewRevision by mutableStateOf(0); private set
+    private var backCapabilityRevision by mutableStateOf(0)
     var platformAvailable by mutableStateOf(geckoOwner.available); private set
     var bookmarkNavigationRevision by mutableStateOf(0L); private set
     var challengeThirdPartyCookieHint by mutableStateOf(false); private set
@@ -374,15 +381,30 @@ class SystemBrowserHost(
         var preListSessionState: GeckoSession.SessionState? = null,
         var lastSessionState: GeckoSession.SessionState? = null,
         var activeMediaSession: MediaSession? = null,
+        var loadProgress: Int = 0,
+        var hasConfirmedMediaCue: Boolean = false,
+        var locationCommittedAtMillis: Long = 0L,
+        var domInteractiveAtMillis: Long = 0L,
+        var lastCommittedUrl: String? = null,
+        var pendingNavFromCommittedUrl: String? = null,
+        var pendingNavStartedAtMillis: Long = 0L,
+        val inTabBackStack: ArrayDeque<String> = ArrayDeque(),
+        var pendingBackTargetUrl: String? = null,
+        var preStartOriginUrl: String? = null,
+        var settleLoadedIfReady: (() -> Unit)? = null,
         val originCookies: MutableMap<String, String> = HashMap(),
     ) {
         val canGoBack: Boolean
             get() {
-                if (!rawCanGoBack) return false
-                val floor = backFloorMinIndex ?: return true
-                if (awaitingListLanding) return false
-                val currentIdx = lastSessionState?.currentIndex ?: return false
-                return currentIdx > floor
+                if (rawCanGoBack) {
+                    val floor = backFloorMinIndex ?: return true
+                    if (!awaitingListLanding) {
+                        if (floor <= 0) return true
+                        val currentIdx = lastSessionState?.currentIndex
+                        if (currentIdx != null && currentIdx > floor) return true
+                    }
+                }
+                return inTabBackStack.isNotEmpty()
             }
     }
 
@@ -1088,6 +1110,43 @@ class SystemBrowserHost(
             discoveryOrigins.pruneExpired()
             val now = System.currentTimeMillis()
             evaluationOwner?.prune()
+            entries.values.toList().forEach { entry ->
+                if (entry.pendingNavFromCommittedUrl != null &&
+                    entry.admission?.hasStarted() != true &&
+                    entry.loadProgress == 0 &&
+                    (entry.activeMediaSession != null ||
+                        fullscreenOwner === entry ||
+                        (entry.pendingNavStartedAtMillis > 0L && now - entry.pendingNavStartedAtMillis >= 4_000L))
+                ) {
+                    recoverAbortedNavigationToCommittedDocument(entry)
+                }
+                promoteLoadedDocumentIfLive(entry)
+                val req = current(entry)
+                if (req != null &&
+                    !req.operation.cancelToken.isCancelled &&
+                    now < req.operation.deadlineEpochMillis &&
+                    req.operation.deadlineEpochMillis - now <= 5_000L &&
+                    entryLive(entry) &&
+                    !entry.suppressed &&
+                    (entry.locationCommittedAtMillis > 0L ||
+                        entry.domInteractiveAtMillis > 0L ||
+                        entry.activeMediaSession != null ||
+                        fullscreenOwner === entry)
+                ) {
+                    verifiedMainAddress(entry, entry.currentUrl)?.let { liveAddr ->
+                        val adm = entry.admission
+                        if (adm != null) {
+                            if (!adm.hasStarted()) {
+                                adm.allowRedirect(liveAddr.value)
+                                adm.onStarted(liveAddr.value)
+                            } else if (!adm.accepts(liveAddr.value)) {
+                                adm.updateStarted(liveAddr.value)
+                            }
+                        }
+                        entry.settleLoadedIfReady?.invoke()
+                    }
+                }
+            }
             val expired = ordinaryController.expireOperations(now) + privateController.expireOperations(now)
             expired.forEach(::stop)
             if (expired.isNotEmpty()) publish()
@@ -1156,13 +1215,22 @@ class SystemBrowserHost(
         publish(); resumeSelectedView(allowRehydrate = true)
     }
 
+    private var pendingNextNavigateListFloor = false
+
+    private fun prepareListFloorForNextNavigation() {
+        pendingNextNavigateListFloor = true
+    }
+
     /** Opens a URL clicked from a discovery/Mode-2 list card so Back returns to the list instead of an earlier card. */
     fun navigateFromList(input: String) {
+        pendingNextNavigateListFloor = false
         navigateInternal(input, listFloorAnchor = true)
     }
 
     fun navigate(input: String) {
-        navigateInternal(input, listFloorAnchor = false)
+        val anchorFloor = pendingNextNavigateListFloor
+        pendingNextNavigateListFloor = false
+        navigateInternal(input, listFloorAnchor = anchorFloor)
     }
 
     private fun navigateInternal(input: String, listFloorAnchor: Boolean) {
@@ -1172,11 +1240,17 @@ class SystemBrowserHost(
         val owner = controller
         val tab = owner.state.selectedTab ?: return
         if (!touched() || owner !== controller || owner.state.selectedTab?.context != tab.context) return
+        if (listFloorAnchor && owner === ordinaryController) {
+            history.remove(tab.context.tabId)
+        }
         entries[tab.context.tabId]?.takeIf { it.session == null && entryLive(it) }?.let { entry ->
             entry.preListSessionState = null
             entry.backFloorMinIndex = null
             entry.awaitingListLanding = false
             entry.listLandingPageStopped = false
+            entry.inTabBackStack.clear()
+            entry.pendingBackTargetUrl = null
+            entry.preStartOriginUrl = null
             if (listFloorAnchor && owner === ordinaryController) {
                 // Wipe prior list-card history before load() recreates the session so Page 1 cannot flash or remain in back history.
                 history.remove(tab.context.tabId)
@@ -1188,6 +1262,9 @@ class SystemBrowserHost(
         load(owner.beginNavigation(tab.context.tabId, address, operation()))
         if (owner === ordinaryController) {
             entries[tab.context.tabId]?.takeIf { it.session == null && entryLive(it) }?.let { fresh ->
+                fresh.inTabBackStack.clear()
+                fresh.pendingBackTargetUrl = null
+                fresh.preStartOriginUrl = null
                 if (listFloorAnchor) {
                     fresh.preListSessionState = null
                     fresh.backFloorMinIndex = 0
@@ -1225,15 +1302,35 @@ class SystemBrowserHost(
             val acceptedRevision = interactionRevision
             if (!sourceAllowed() || interactionRevision != acceptedRevision ||
                 ordinaryController.state.selectedTab?.epoch != expectedEpoch) return false
+            history.remove(expectedContext.tabId)
             entries[expectedContext.tabId]?.let {
                 it.preListSessionState = null
                 it.backFloorMinIndex = null
                 it.awaitingListLanding = false
+                it.listLandingPageStopped = false
+                it.inTabBackStack.clear()
+                it.pendingBackTargetUrl = null
+                it.preStartOriginUrl = null
+                it.lastSessionState = null
+                it.rawCanGoBack = false
+                it.canGoForward = false
             }
             val request = ordinaryController.beginNavigation(expectedContext.tabId, address, operation())
             return loadOwned(request, continuation = {
                 sourceAllowed() && interactionRevision == acceptedRevision && ordinaryController.isCurrent(request)
-            })
+            }).also { accepted ->
+                if (accepted) {
+                    entries[expectedContext.tabId]?.takeIf { it.session == null && entryLive(it) }?.let { fresh ->
+                        fresh.inTabBackStack.clear()
+                        fresh.pendingBackTargetUrl = null
+                        fresh.preStartOriginUrl = null
+                        fresh.preListSessionState = null
+                        fresh.backFloorMinIndex = 0
+                        fresh.awaitingListLanding = true
+                        fresh.listLandingPageStopped = false
+                    }
+                }
+            }
         } catch (_: Exception) { return false } finally { openingOrdinaryAddress = false }
     }
 
@@ -1269,11 +1366,13 @@ class SystemBrowserHost(
         requireMain()
         if (!canAct() || privateMode || !foreground || !browserCommandAllowed() || state.selectedTab?.incognito == true ||
             !discoveryTargetMatchesPage(target, page, result)) return false
+        prepareListFloorForNextNavigation()
         navigate(result.canonicalPageUrl)
         val tab = state.selectedTab ?: return false
         val entry = entries[tab.context.tabId] ?: return false
         if (closed || tab.incognito || tab.loadState != BrowserLoadState.LOADING ||
             tab.address?.value != result.canonicalPageUrl || current(entry) == null) return false
+        dismissNotice()
         discoveryOrigin = discoveryOrigins.open(target, page, result, discoveryBrowserState(tab))
         if (discoveryOrigin != null) discoveryNavigation = DiscoveryNavigationFence(result.canonicalPageUrl)
         return true
@@ -1329,6 +1428,14 @@ class SystemBrowserHost(
             val address = request.address ?: return false
             entry.request = request; entry.suppressed = false; entry.admission = NavigationAdmission(address.value)
             entry.historyPosition = historyPosition
+            entry.currentTitle = null
+            entry.loadProgress = 0
+            entry.hasConfirmedMediaCue = false
+            entry.locationCommittedAtMillis = 0L
+            entry.domInteractiveAtMillis = 0L
+            entry.lastCommittedUrl = null
+            entry.pendingNavFromCommittedUrl = null
+            entry.pendingNavStartedAtMillis = 0L
             entry.originCookies.clear()
             cancelTransientMediaProbes(entry.context)
             mediaCueStore.clearTab(entry.context.tabId)
@@ -1350,6 +1457,7 @@ class SystemBrowserHost(
             }
             if (continuation != null && !bound(entry)) return false
             publish()
+            if (entry.session == null) syncHistoryCapabilities(entry)
             accepted = if (continuation == null) true else bound(entry) &&
                 owner.state.selectedTab?.loadState in setOf(BrowserLoadState.LOADING, BrowserLoadState.READY)
             return accepted
@@ -1395,24 +1503,53 @@ class SystemBrowserHost(
             return entries[tab.context.tabId]?.let { current(it) === request } == true
         }
         if ((delta < 0 && !effectiveCanGoBack(old)) || (delta > 0 && !old.canGoForward)) return false
-        val sessionState = old.lastSessionState
-        val targetUrl = if (sessionState != null) {
-            val targetIndex = sessionState.currentIndex + delta
-            if (delta < 0) {
-                val floor = old.backFloorMinIndex
-                if (floor != null && targetIndex < floor) return false
+        if (delta < 0 && !nativeGeckoCanGoBack(old)) {
+            val targetBackUrl = old.inTabBackStack.lastOrNull() ?: return false
+            val targetBackAddress = BrowserInputPolicy.address(targetBackUrl) ?: run {
+                old.inTabBackStack.removeLast()
+                syncHistoryCapabilities(old)
+                return false
             }
-            if (targetIndex in 0 until sessionState.size) sessionState[targetIndex]?.uri else null
+            if (!touched() || !dismissTransientUi() || owner !== controller || !entryLive(old)) return false
+            return navigateBackToUncommittedOrigin(owner, tab, old, targetBackAddress)
+        }
+        val sessionState = old.lastSessionState
+        val floor = old.backFloorMinIndex
+        val enforcePositiveFloor = delta < 0 && floor != null && floor > 0
+        val targetIndex = sessionState?.let { it.currentIndex + delta }
+        if (enforcePositiveFloor && targetIndex != null && targetIndex < floor!!) return false
+        val sessionTargetUrl = if (sessionState != null && targetIndex != null && targetIndex in 0 until sessionState.size) {
+            sessionState[targetIndex]?.uri
         } else null
-        if (old.backFloorMinIndex != null && targetUrl == null) return false
-        val target = targetUrl?.let(BrowserInputPolicy::address)
-        if (old.backFloorMinIndex != null && target == null) return false
+        if (enforcePositiveFloor && sessionTargetUrl == null) return false
+        val resolvedTargetUrl = sessionTargetUrl ?: if (delta < 0) old.inTabBackStack.lastOrNull() else null
+        val target = resolvedTargetUrl?.let(BrowserInputPolicy::address)
+        if (enforcePositiveFloor && target == null) return false
         if (!touched() || !dismissTransientUi() || owner !== controller || !entryLive(old)) return false
         val request = owner.beginHistoryNavigation(tab.context.tabId, operation())
         if (!entryLive(old) || !owner.isCurrent(request)) return false
         old.request = request
         old.suppressed = false
         old.admission = NavigationAdmission(target?.value)
+        old.currentTitle = null
+        old.loadProgress = 0
+        old.hasConfirmedMediaCue = false
+        old.locationCommittedAtMillis = 0L
+        old.domInteractiveAtMillis = 0L
+        old.lastCommittedUrl = null
+        old.pendingNavFromCommittedUrl = null
+        old.pendingNavStartedAtMillis = 0L
+        if (delta < 0) {
+            if (floor != null && targetIndex != null && targetIndex >= 0 && targetIndex <= floor) {
+                old.inTabBackStack.clear()
+            } else if (old.inTabBackStack.isNotEmpty()) {
+                old.inTabBackStack.removeLast()
+            }
+            old.pendingBackTargetUrl = target?.value
+        } else {
+            old.pendingBackTargetUrl = null
+        }
+        old.preStartOriginUrl = null
         old.originCookies.clear()
         mediaCueStore.clearTab(old.context.tabId)
         val cueScope = CueScope(old.context.tabId, request.epoch, old.inspectionDocument.revision, false)
@@ -1429,8 +1566,22 @@ class SystemBrowserHost(
         val owner = controller
         val tab = owner.state.selectedTab ?: return
         if (!touched() || owner !== controller || owner.state.selectedTab?.context != tab.context) return
+        val existing = entries[tab.context.tabId]?.takeIf { it.session == null && entryLive(it) }
+        val preservedFloor = existing?.backFloorMinIndex
+        val preservedBackStack = existing?.inTabBackStack?.toList().orEmpty()
         val request = owner.reload(tab.context.tabId, operation()) ?: return
         loadOwned(request, if (tab.incognito) privateNavigation[tab.context.tabId]?.index?.takeIf { it >= 0 } else null)
+        if (preservedFloor != null || preservedBackStack.isNotEmpty()) {
+            entries[tab.context.tabId]?.takeIf { it.session == null && entryLive(it) }?.let { fresh ->
+                if (preservedFloor != null) fresh.backFloorMinIndex = preservedFloor
+                if (preservedBackStack.isNotEmpty()) {
+                    fresh.inTabBackStack.clear()
+                    fresh.inTabBackStack.addAll(preservedBackStack)
+                }
+                syncHistoryCapabilities(fresh)
+                publish()
+            }
+        }
     }
 
     fun stopSelected() {
@@ -1444,6 +1595,11 @@ class SystemBrowserHost(
         authenticationEntry(context)?.let { entry ->
             entry.historyRecorder?.cancel()
             entry.request = null; entry.suppressed = true; entry.admission?.cancel()
+            entry.currentTitle = null; entry.loadProgress = 0; entry.hasConfirmedMediaCue = false
+            entry.locationCommittedAtMillis = 0L; entry.domInteractiveAtMillis = 0L
+            entry.lastCommittedUrl = null; entry.pendingNavFromCommittedUrl = null; entry.pendingNavStartedAtMillis = 0L
+            entry.pendingBackTargetUrl = null
+            entry.preStartOriginUrl = null
             invalidateDocumentAuthority(entry)
             try { jsDialogs.cancel(entry.view); entry.geckoSession.stop() } catch (_: Exception) {
                 if (entry.session != null) blockPrivateExposure()
@@ -1458,6 +1614,117 @@ class SystemBrowserHost(
         return entries[tab.context.tabId]?.takeIf { it.context == tab.context && isSelected(it) && entryLive(it) }?.view
     }
 
+    private fun nativeGeckoCanGoBack(entry: Entry): Boolean {
+        if (!entry.rawCanGoBack) return false
+        val floor = entry.backFloorMinIndex ?: return true
+        if (entry.awaitingListLanding) return false
+        if (floor <= 0) return true
+        val currentIdx = entry.lastSessionState?.currentIndex ?: return false
+        return currentIdx > floor
+    }
+
+    private fun captureOriginUrlForInTabNavigation(
+        entry: Entry,
+        existingTab: BrowserTab?,
+        existingUrl: String?,
+        priorCommittedUrl: String?,
+        hasUserGesture: Boolean,
+        targetUrl: String,
+    ): String? {
+        if (entry.session != null) return null
+        val ready = existingTab?.loadState == BrowserLoadState.READY
+        val committedLoading = existingTab?.loadState == BrowserLoadState.LOADING && entry.locationCommittedAtMillis > 0L
+        val preStartOrigin = entry.preStartOriginUrl?.takeIf { hasUserGesture || entry.domInteractiveAtMillis > 0L }
+        if (!ready && !committedLoading && preStartOrigin == null) return null
+        if (entry.awaitingListLanding && !ready && !hasUserGesture && entry.domInteractiveAtMillis == 0L) return null
+        if (!ready && !hasUserGesture && entry.domInteractiveAtMillis == 0L) return null
+        val candidate = if (ready) {
+            (existingUrl ?: existingTab?.address?.value)?.let { raw ->
+                verifiedMainAddress(entry, raw)?.value ?: BrowserInputPolicy.address(raw)?.value
+            } ?: priorCommittedUrl ?: preStartOrigin
+        } else {
+            (existingUrl ?: priorCommittedUrl)?.let { BrowserInputPolicy.address(it)?.value } ?: preStartOrigin
+        }
+        return candidate?.takeIf { it != targetUrl && BrowserInputPolicy.address(it) != null }
+            ?: preStartOrigin?.takeIf { it != targetUrl && BrowserInputPolicy.address(it) != null }
+    }
+
+    private fun pushInTabBackOrigin(entry: Entry, originUrl: String, targetUrl: String) {
+        if (originUrl == targetUrl) return
+        if (entry.inTabBackStack.lastOrNull() == originUrl) return
+        entry.inTabBackStack.addLast(originUrl)
+        if (entry.inTabBackStack.size > 32) entry.inTabBackStack.removeFirst()
+    }
+
+    private fun recordSameDocumentBackIfMatched(entry: Entry, url: String) {
+        if (entry.pendingBackTargetUrl == url) entry.pendingBackTargetUrl = null
+        if (entry.inTabBackStack.lastOrNull() == url) {
+            entry.inTabBackStack.removeLast()
+            syncHistoryCapabilities(entry)
+        }
+    }
+
+    private fun navigateBackToUncommittedOrigin(
+        owner: BrowserSessionController,
+        tab: BrowserTab,
+        old: Entry,
+        targetBackAddress: PageAddress,
+    ): Boolean {
+        val currentBeforeStop = old.currentUrl
+        val admissionStarted = old.admission?.hasStarted() == true
+        if (!admissionStarted && currentBeforeStop == targetBackAddress.value) {
+            try {
+                old.geckoSession.stop()
+            } catch (_: Exception) {
+            }
+            if (!entryLive(old) || old.owner !== owner) return false
+            if (recoverAbortedNavigationToCommittedDocument(old)) {
+                if (old.inTabBackStack.lastOrNull() == targetBackAddress.value) {
+                    old.inTabBackStack.removeLast()
+                }
+                old.pendingBackTargetUrl = null
+                challengeThirdPartyCookieHint = false
+                syncHistoryCapabilities(old)
+                publish()
+                return true
+            }
+        }
+        val remainingStack = if (old.inTabBackStack.isNotEmpty()) old.inTabBackStack.dropLast(1) else emptyList()
+        val preservedFloor = old.backFloorMinIndex
+        try {
+            old.geckoSession.stop()
+        } catch (_: Exception) {
+        }
+        if (!entryLive(old) || old.owner !== owner) return false
+        history.remove(tab.context.tabId)
+        old.lastSessionState = null
+        old.rawCanGoBack = false
+        old.canGoForward = false
+        old.inTabBackStack.clear()
+        old.pendingBackTargetUrl = null
+        challengeThirdPartyCookieHint = false
+        val request = owner.beginNavigation(tab.context.tabId, targetBackAddress, operation())
+        loadOwned(request, null)
+        entries[tab.context.tabId]?.takeIf { it.session == null && entryLive(it) }?.let { fresh ->
+            fresh.inTabBackStack.clear()
+            fresh.inTabBackStack.addAll(remainingStack)
+            fresh.pendingBackTargetUrl = null
+            fresh.preListSessionState = null
+            if (preservedFloor != null && remainingStack.isEmpty()) {
+                fresh.backFloorMinIndex = 0
+                fresh.awaitingListLanding = true
+                fresh.listLandingPageStopped = false
+            } else {
+                fresh.backFloorMinIndex = if (preservedFloor != null) 0 else null
+                fresh.awaitingListLanding = false
+                fresh.listLandingPageStopped = false
+            }
+            syncHistoryCapabilities(fresh)
+            publish()
+        }
+        return true
+    }
+
     private fun effectiveCanGoBack(entry: Entry): Boolean {
         if (entry.session != null) return privateNavigation[entry.context.tabId]?.canBack() == true
         return entry.canGoBack
@@ -1465,6 +1732,7 @@ class SystemBrowserHost(
 
     fun selectedCanGoBack(): Boolean {
         requireMain()
+        backCapabilityRevision
         if (!canAct()) return false
         val tab = state.selectedTab ?: return false
         val entry = entries[tab.context.tabId]?.takeIf { it.context == tab.context && isSelected(it) && entryLive(it) } ?: return false
@@ -1547,15 +1815,23 @@ class SystemBrowserHost(
 
     fun resume() {
         requireMain(); if (closed || closing || privacyBlocked) return
+        keepOrdinaryFullscreenAcrossPause = false
         if (privateMode && (!integrationReady() || !protectPrivateTransition(PrivateBrowserLifecycleTransition.RESUME))) { blockPrivateExposure(); return }
         foreground = true
         ordinaryHistory?.load()
         resumeSelectedView(); syncVideoPresence()
+        if (fullScreenView != null) {
+            fullscreenOwner?.takeIf(::entryLive)?.let { owner ->
+                geckoOwner.bridge.setFullscreenControlsHidden(owner.geckoSession, true)
+            }
+            refreshFullscreenMediaState()
+        }
     }
 
     fun pause() {
         evaluationOwner?.invalidate()
         requireMain(); if (closed || closing) return
+        val preserveFullscreen = keepOrdinaryFullscreenAcrossPause && privateSession == null && !privateMode && fullScreenView != null
         cancelTransientMediaProbes()
         if (privateSession != null) revokePrivatePresentationInput()
         foreground = false; cancelPrivateOpening(); authenticationDocuments.clear()
@@ -1566,10 +1842,14 @@ class SystemBrowserHost(
         try { jsDialogs.cancel() } catch (_: Exception) { if (privateSession != null) failed = true }
         videoPresenceController.update(null)
         if (!pickerInFlight) try { cancelFiles() } catch (_: Exception) { if (privateSession != null) failed = true }
-        try { hideFullscreen() } catch (_: Exception) { if (privateSession != null) failed = true }
+        if (!preserveFullscreen) {
+            try { hideFullscreen() } catch (_: Exception) { if (privateSession != null) failed = true }
+        }
         entries.values.toList().forEach { entry ->
             entry.historyRecorder?.cancel()
-            try { entry.geckoSession.setActive(false) } catch (_: Exception) { if (entry.session != null) failed = true }
+            if (!(preserveFullscreen && entry === fullscreenOwner)) {
+                try { entry.geckoSession.setActive(false) } catch (_: Exception) { if (entry.session != null) failed = true }
+            }
         }
         if (failed) blockPrivateExposure()
     }
@@ -1586,13 +1866,149 @@ class SystemBrowserHost(
             if (!transitioning && !retiringPrivate && !protectPrivateTransition()) blockPrivateExposure(retire = false)
             else revokePrivatePresentationInput()
         }
-        fullScreenView = null; fullscreenOwner = null; fullscreenMediaPaused = false
+        fullScreenView = null; fullscreenOwner = null; fullscreenMediaPaused = false; fullscreenMediaEnded = false
+        fullscreenLoopEnabled = false; fullscreenPositionMillis = 0L; fullscreenDurationMillis = 0L
         owner?.captureDocumentIdentity = Any()
+        if (owner != null && entryLive(owner)) {
+            geckoOwner.bridge.setFullscreenControlsHidden(owner.geckoSession, false)
+        }
         if (notifyGecko) {
             var failed = false
             try { owner?.geckoSession?.exitFullScreen() } catch (_: Exception) { failed = true }
             if (failed && owner?.session != null) blockPrivateExposure()
         }
+    }
+
+    private fun recordFullscreenVideoEnded(entry: Entry) {
+        if (fullscreenOwner !== entry || fullScreenView == null || !entryLive(entry) || fullscreenLoopEnabled) return
+        val wasEnded = fullscreenMediaEnded
+        fullscreenMediaEnded = true
+        fullscreenMediaPaused = true
+        if (!wasEnded) {
+            fullscreenVideoEndedPulse++
+        }
+    }
+
+    fun refreshFullscreenMediaState() {
+        requireMain()
+        val owner = fullscreenOwner ?: return
+        if (fullScreenView == null || !entryLive(owner)) return
+        val capturedEpoch = owner.request?.epoch
+        geckoOwner.bridge.getVideoState(owner.geckoSession) { videoState ->
+            if (fullscreenOwner !== owner || fullScreenView == null || !entryLive(owner) || owner.request?.epoch != capturedEpoch) return@getVideoState
+            if (videoState == null || !videoState.found) return@getVideoState
+            val wasEnded = fullscreenMediaEnded
+            fullscreenMediaPaused = videoState.paused
+            fullscreenMediaEnded = videoState.ended
+            if (videoState.durationSeconds > 0.0) {
+                fullscreenDurationMillis = (videoState.durationSeconds * 1000.0).toLong().coerceAtLeast(0L)
+            }
+            fullscreenPositionMillis = (videoState.currentTimeSeconds * 1000.0).toLong().coerceAtLeast(0L)
+            if (videoState.ended && !fullscreenLoopEnabled && !wasEnded) {
+                fullscreenVideoEndedPulse++
+            }
+            if (fullscreenLoopEnabled && !videoState.loop) {
+                geckoOwner.bridge.setVideoLoop(owner.geckoSession, true) { }
+            }
+        }
+    }
+
+    fun toggleFullscreenPlayPause() {
+        requireMain()
+        val owner = fullscreenOwner ?: return
+        if (fullScreenView == null || !entryLive(owner)) return
+        val nextPaused = !fullscreenMediaPaused
+        fullscreenMediaPaused = nextPaused
+        fullscreenMediaControlPulse++
+        val capturedEpoch = owner.request?.epoch
+        geckoOwner.bridge.toggleVideoPlayPause(owner.geckoSession) { videoState ->
+            applyFullscreenPlayPauseResult(owner, capturedEpoch, nextPaused, videoState)
+        }
+    }
+
+    fun applyFullscreenMediaPaused(
+        paused: Boolean,
+        awaitPlaying: Boolean = false,
+        onComplete: (() -> Unit)? = null,
+    ) {
+        requireMain()
+        val owner = fullscreenOwner ?: run { onComplete?.invoke(); return }
+        if (fullScreenView == null || !entryLive(owner)) { onComplete?.invoke(); return }
+        fullscreenMediaPaused = paused
+        val capturedEpoch = owner.request?.epoch
+        val timeoutMs = if (awaitPlaying) 1_600L else 1_200L
+        geckoOwner.bridge.setVideoPaused(owner.geckoSession, paused, awaitPlaying = awaitPlaying, timeoutMs = timeoutMs) { videoState ->
+            applyFullscreenPlayPauseResult(owner, capturedEpoch, paused, videoState)
+            onComplete?.invoke()
+        }
+    }
+
+    private fun applyFullscreenPlayPauseResult(
+        owner: Entry,
+        capturedEpoch: Long?,
+        fallbackPaused: Boolean,
+        videoState: GeckoBridgeProtocol.FullscreenVideoState?,
+    ) {
+        if (fullscreenOwner !== owner || fullScreenView == null || !entryLive(owner) || owner.request?.epoch != capturedEpoch) return
+        if (videoState != null && videoState.found) {
+            val wasEnded = fullscreenMediaEnded
+            fullscreenMediaPaused = videoState.paused
+            fullscreenMediaEnded = videoState.ended
+            if (videoState.durationSeconds > 0.0) {
+                fullscreenDurationMillis = (videoState.durationSeconds * 1000.0).toLong().coerceAtLeast(0L)
+            }
+            fullscreenPositionMillis = (videoState.currentTimeSeconds * 1000.0).toLong().coerceAtLeast(0L)
+            if (videoState.ended && !fullscreenLoopEnabled && !wasEnded) {
+                fullscreenVideoEndedPulse++
+            }
+        } else {
+            if (!fallbackPaused) fullscreenMediaEnded = false
+            owner.activeMediaSession?.let { mediaSession ->
+                runCatching { if (fallbackPaused) mediaSession.pause() else mediaSession.play() }
+            }
+        }
+    }
+
+    fun seekFullscreenMedia(targetMillis: Long) {
+        requireMain()
+        val owner = fullscreenOwner ?: return
+        if (fullScreenView == null || !entryLive(owner)) return
+        val maxDur = fullscreenDurationMillis.coerceAtLeast(0L)
+        val clamped = if (maxDur > 0L) targetMillis.coerceIn(0L, maxDur) else targetMillis.coerceAtLeast(0L)
+        fullscreenPositionMillis = clamped
+        if (maxDur <= 0L || clamped < maxDur) {
+            fullscreenMediaEnded = false
+        }
+        val seconds = clamped / 1000.0
+        val capturedEpoch = owner.request?.epoch
+        geckoOwner.bridge.seekVideo(owner.geckoSession, seconds) { videoState ->
+            if (fullscreenOwner !== owner || fullScreenView == null || !entryLive(owner) || owner.request?.epoch != capturedEpoch) return@seekVideo
+            if (videoState != null && videoState.found) {
+                fullscreenMediaEnded = videoState.ended
+                if (videoState.durationSeconds > 0.0) {
+                    fullscreenDurationMillis = (videoState.durationSeconds * 1000.0).toLong().coerceAtLeast(0L)
+                }
+                fullscreenPositionMillis = (videoState.currentTimeSeconds * 1000.0).toLong().coerceAtLeast(0L)
+            } else {
+                owner.activeMediaSession?.let { mediaSession ->
+                    runCatching { mediaSession.seekTo(seconds, false) }
+                }
+            }
+        }
+    }
+
+    fun toggleFullscreenLoop() {
+        requireMain()
+        val owner = fullscreenOwner ?: return
+        if (fullScreenView == null || !entryLive(owner)) return
+        val next = !fullscreenLoopEnabled
+        fullscreenLoopEnabled = next
+        fullscreenControlsPulseCheck()
+        geckoOwner.bridge.setVideoLoop(owner.geckoSession, next) { }
+    }
+
+    private fun fullscreenControlsPulseCheck() {
+        if (fullScreenView != null) fullscreenMediaControlPulse++
     }
 
     fun finishFiles(choice: FileChoice, uris: List<Uri>?) {
@@ -1682,6 +2098,7 @@ class SystemBrowserHost(
     private fun operation() = OperationContext(UUID.randomUUID().toString(), System.currentTimeMillis() + 60_000, CancellationSource())
 
     private fun publish(persist: Boolean = true) {
+        backCapabilityRevision++
         state = if (privacyBlocked || closed) BrowserSessionState() else controller.state
         resumeSelectedPrivateAudio(); syncVideoPresence()
         if (persist && !closed) onCheckpoint(ordinaryController.persistableSession())
@@ -1786,6 +2203,12 @@ class SystemBrowserHost(
                     override fun onNetCue(event: GeckoBridgeProtocol.NetCueEvent) {
                         handleNetCue(entry, event)
                     }
+                    override fun onDocumentDomReady(href: String) {
+                        handleDocumentDomReady(entry, href)
+                    }
+                    override fun onFullscreenVideoEnded() {
+                        recordFullscreenVideoEnded(entry)
+                    }
                 },
             )
             geckoSession.open(runtime)
@@ -1845,7 +2268,13 @@ class SystemBrowserHost(
         val entry = authenticationEntry(context) ?: return true
         entries.remove(context.tabId)
         entry.historyRecorder?.cancel(); authenticationDocuments.invalidate(entry)
-        entry.request = null; entry.suppressed = true; entry.admission?.cancel(); invalidateDocumentAuthority(entry)
+        entry.request = null; entry.suppressed = true; entry.admission?.cancel()
+        entry.currentTitle = null; entry.loadProgress = 0; entry.hasConfirmedMediaCue = false
+        entry.locationCommittedAtMillis = 0L; entry.domInteractiveAtMillis = 0L
+        entry.lastCommittedUrl = null; entry.pendingNavFromCommittedUrl = null; entry.pendingNavStartedAtMillis = 0L
+        entry.inTabBackStack.clear(); entry.pendingBackTargetUrl = null
+        entry.preStartOriginUrl = null
+        invalidateDocumentAuthority(entry)
         val releasedOk = releaseView(entry.view, entry.geckoSession)
         viewRevision++
         return releasedOk || entry.session == null
@@ -1929,6 +2358,89 @@ class SystemBrowserHost(
         return address.takeIf { entry.currentUrl == url }
     }
 
+    private fun isLiveCommittedDocument(
+        entry: Entry,
+        now: Long = System.currentTimeMillis(),
+        immediate: Boolean = false,
+    ): Boolean {
+        if (!entryLive(entry) || entry.suppressed) return false
+        if (entry.admission?.hasStarted() != true) return false
+        if (verifiedMainAddress(entry, entry.currentUrl) == null) return false
+        val committedAt = entry.locationCommittedAtMillis
+        val interactiveAt = entry.domInteractiveAtMillis
+        if (fullscreenOwner === entry || entry.activeMediaSession != null) return true
+        if (committedAt <= 0L) return false
+        if (entry.hasConfirmedMediaCue || entry.loadProgress >= 80) return true
+        if (interactiveAt > 0L) return immediate || now - interactiveAt >= 1_500L
+        return !entry.currentTitle.isNullOrBlank() && (immediate || now - committedAt >= 2_500L)
+    }
+
+    private fun handleLoadingLocationChange(entry: Entry, url: String) {
+        val addr = BrowserInputPolicy.address(url) ?: return
+        val adm = entry.admission ?: return
+        val now = System.currentTimeMillis()
+        val wasStarted = adm.hasStarted()
+        if (wasStarted) adm.updateStarted(addr.value)
+        else {
+            adm.allowRedirect(addr.value)
+            if (!adm.onStarted(addr.value)) return
+        }
+        if (entry.locationCommittedAtMillis == 0L) entry.locationCommittedAtMillis = now
+        if (entry.pendingNavFromCommittedUrl != addr.value) entry.pendingNavFromCommittedUrl = null
+        val req = current(entry) ?: return
+        val tab = entry.owner.state.tabs.firstOrNull { it.context == entry.context } ?: return
+        if (!wasStarted || tab.address?.value != addr.value) {
+            val savedProgress = entry.loadProgress
+            if (entry.owner.acceptPageStarted(req, addr, now)) {
+                if (savedProgress > 0) entry.owner.acceptProgress(req, savedProgress, now)
+                publish(persist = false)
+            }
+        }
+    }
+
+    private fun handleDocumentDomReady(entry: Entry, href: String) {
+        if (closed || closing || privacyBlocked || !entryLive(entry) || entry.suppressed) return
+        val tab = entry.owner.state.tabs.firstOrNull { it.context == entry.context } ?: return
+        if (tab.loadState != BrowserLoadState.LOADING) return
+        val validHref = BrowserInputPolicy.address(href)?.value ?: return
+        val currentUrl = entry.currentUrl ?: return
+        if (validHref.substringBefore('#') != currentUrl.substringBefore('#')) return
+        if (entry.locationCommittedAtMillis == 0L) handleLoadingLocationChange(entry, currentUrl)
+        val now = System.currentTimeMillis()
+        if (entry.domInteractiveAtMillis == 0L) entry.domInteractiveAtMillis = now
+        promoteLoadedDocumentIfLive(entry)
+    }
+
+    private fun promoteLoadedDocumentIfLive(entry: Entry) {
+        if (!isLiveCommittedDocument(entry)) return
+        val tab = entry.owner.state.tabs.firstOrNull { it.context == entry.context } ?: return
+        if (tab.loadState != BrowserLoadState.LOADING) return
+        entry.settleLoadedIfReady?.invoke()
+    }
+
+    private fun recoverAbortedNavigationToCommittedDocument(entry: Entry): Boolean {
+        if (!entryLive(entry) || entry.suppressed) return false
+        val tab = entry.owner.state.tabs.firstOrNull { it.context == entry.context } ?: return false
+        if (tab.loadState != BrowserLoadState.LOADING || entry.admission?.hasStarted() == true) return false
+        val committed = entry.pendingNavFromCommittedUrl ?: entry.lastCommittedUrl ?: return false
+        if (entry.currentUrl != committed) return false
+        val req = current(entry) ?: return false
+        val addr = verifiedMainAddress(entry, committed) ?: return false
+        entry.admission?.allowRedirect(addr.value)
+        if (entry.admission?.onStarted(addr.value) != true) return false
+        val now = System.currentTimeMillis()
+        entry.owner.acceptPageStarted(req, addr, now)
+        entry.pendingNavFromCommittedUrl = null
+        entry.pendingNavStartedAtMillis = 0L
+        if (entry.inTabBackStack.lastOrNull() == committed) {
+            entry.inTabBackStack.removeLast()
+        }
+        entry.pendingBackTargetUrl = null
+        entry.settleLoadedIfReady?.invoke()
+        syncHistoryCapabilities(entry)
+        return entry.owner.state.tabs.firstOrNull { it.context == entry.context }?.loadState == BrowserLoadState.READY
+    }
+
     private fun fail(
         request: BrowserRequest, code: ErrorCode, status: Int? = null,
         owner: BrowserSessionController? = ownerOf(request.context),
@@ -1943,7 +2455,17 @@ class SystemBrowserHost(
         )
         if (exactOwner.acceptPageFailed(request, error, System.currentTimeMillis())) {
             authenticationEntry(request.context)?.takeIf { it.owner === exactOwner }?.let { entry ->
-                entry.historyRecorder?.cancel(); invalidateDocumentAuthority(entry)
+                entry.historyRecorder?.cancel()
+                entry.currentTitle = null
+                entry.loadProgress = 0
+                entry.hasConfirmedMediaCue = false
+                entry.locationCommittedAtMillis = 0L
+                entry.domInteractiveAtMillis = 0L
+                entry.lastCommittedUrl = null
+                entry.pendingNavFromCommittedUrl = null
+                entry.pendingNavStartedAtMillis = 0L
+                entry.pendingBackTargetUrl = null
+                invalidateDocumentAuthority(entry)
                 jsDialogs.cancel(entry.view)
             }
             discoveryOrigins.invalidate(request.context)
@@ -1982,15 +2504,18 @@ class SystemBrowserHost(
             responseHeaders = event.responseHeaders,
         )
         if (cue != null && cue.confidence == CueConfidence.CONFIRMED_EXT && isSelected(entry)) {
+            entry.hasConfirmedMediaCue = true
             val currentScope = entry.activeCueScope
             if (currentScope != null && currentScope.tabId == scope.tabId && currentScope.epoch == scope.epoch) {
                 syncVideoPresence()
+                promoteLoadedDocumentIfLive(entry)
             }
         }
     }
 
     private fun syncHistoryCapabilities(entry: Entry) {
         if (entry.session != null || !entryLive(entry)) return
+        backCapabilityRevision++
         val req = current(entry) ?: return
         if (entry.owner.updateHistoryCapabilities(req, effectiveCanGoBack(entry), entry.canGoForward)) {
             publish(persist = false)
@@ -2021,6 +2546,7 @@ class SystemBrowserHost(
                 val address = BrowserInputPolicy.address(rawUrl)
                 if (address == null) {
                     if (isSelected(entry)) notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_navigation_blocked)
+                    recoverAbortedNavigationToCommittedDocument(entry)
                     return GeckoResult.deny()
                 }
                 if (entry.session != null && !prepareEntryNavigation(entry)) return GeckoResult.deny()
@@ -2029,6 +2555,10 @@ class SystemBrowserHost(
                 if (isSelected(entry) && !dismissTransientUi()) return GeckoResult.deny()
                 else jsDialogs.cancel(entry.view)
                 if (!entryLive(entry)) return GeckoResult.deny()
+                if (request.target == NavigationDelegate.TARGET_WINDOW_NEW &&
+                    (fullScreenView != null || !request.hasUserGesture || entry.suppressed)) {
+                    return GeckoResult.deny()
+                }
                 if (request.isRedirect) { discoveryOrigins.invalidate(entry.context); evaluationOwner?.viewRemoved(entry.view) }
                 if (!request.hasUserGesture && current(entry) != null && entry.admission?.expects(address.value) == true) {
                     return GeckoResult.allow()
@@ -2036,6 +2566,28 @@ class SystemBrowserHost(
                 if (request.isRedirect && current(entry) != null) {
                     entry.admission?.allowRedirect(address.value)
                     return GeckoResult.allow()
+                }
+                val existingTab = entry.owner.state.tabs.firstOrNull { it.context == entry.context }
+                val existingUrl = entry.currentUrl
+                if (existingTab?.loadState == BrowserLoadState.READY &&
+                    existingUrl != null &&
+                    address.value.contains('#') &&
+                    address.value.substringBefore('#') == existingUrl.substringBefore('#')
+                ) {
+                    return GeckoResult.allow()
+                }
+                val priorCommittedUrl = if (existingTab?.loadState == BrowserLoadState.READY) existingUrl else entry.pendingNavFromCommittedUrl
+                val inTabOriginUrl = if (entry.session == null && !request.isRedirect && entry.pendingBackTargetUrl != address.value) {
+                    captureOriginUrlForInTabNavigation(
+                        entry,
+                        existingTab,
+                        existingUrl,
+                        priorCommittedUrl,
+                        request.hasUserGesture,
+                        targetUrl = address.value,
+                    )
+                } else {
+                    null
                 }
                 // Keep main-frame navigations in-place inside the live GeckoSession so
                 // sessionStorage, Referer, Sec-Fetch-Site, and challenge state stay intact.
@@ -2047,7 +2599,14 @@ class SystemBrowserHost(
                 entry.suppressed = false
                 entry.admission = NavigationAdmission(address.value)
                 entry.historyPosition = null
-                if (entry.awaitingListLanding && request.hasUserGesture) {
+                entry.currentTitle = null
+                entry.loadProgress = 0
+                entry.hasConfirmedMediaCue = false
+                entry.locationCommittedAtMillis = 0L
+                entry.domInteractiveAtMillis = 0L
+                entry.pendingNavFromCommittedUrl = priorCommittedUrl
+                entry.pendingNavStartedAtMillis = System.currentTimeMillis()
+                if (entry.awaitingListLanding && (request.hasUserGesture || existingTab?.loadState == BrowserLoadState.READY || inTabOriginUrl != null)) {
                     entry.awaitingListLanding = false
                     entry.preListSessionState = null
                     entry.listLandingPageStopped = false
@@ -2059,6 +2618,11 @@ class SystemBrowserHost(
                 cancelTransientMediaProbes(entry.context)
                 discoveryOrigins.invalidate(entry.context)
                 if (isSelected(entry)) challengeThirdPartyCookieHint = false
+                if (inTabOriginUrl != null && entryLive(entry) && owner.isCurrent(next)) {
+                    pushInTabBackOrigin(entry, inTabOriginUrl, address.value)
+                    syncHistoryCapabilities(entry)
+                }
+                entry.preStartOriginUrl = null
                 publish()
                 return if (!entryLive(entry) || !owner.isCurrent(next)) GeckoResult.deny() else GeckoResult.allow()
             }
@@ -2072,11 +2636,61 @@ class SystemBrowserHost(
             }
 
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
-                if (session === entry.geckoSession && entryLive(entry) && isSelected(entry) && !entry.suppressed) {
+                if (session === entry.geckoSession && entryLive(entry) && isSelected(entry) && !entry.suppressed && fullScreenView == null) {
                     val address = BrowserInputPolicy.address(uri)
                     if (address == null) {
                         notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_navigation_blocked)
                     } else {
+                        if (entry.session != null && !prepareEntryNavigation(entry)) return null
+                        if (!entryLive(entry)) return null
+                        if (entry.admission?.expects(address.value) != true) {
+                            val existingTab = entry.owner.state.tabs.firstOrNull { it.context == entry.context }
+                            val existingUrl = entry.currentUrl
+                            val priorCommittedUrl = if (existingTab?.loadState == BrowserLoadState.READY) existingUrl else entry.pendingNavFromCommittedUrl
+                            val inTabOriginUrl = if (entry.session == null && entry.pendingBackTargetUrl != address.value) {
+                                captureOriginUrlForInTabNavigation(
+                                    entry,
+                                    existingTab,
+                                    existingUrl,
+                                    priorCommittedUrl,
+                                    hasUserGesture = true,
+                                    targetUrl = address.value,
+                                )
+                            } else {
+                                null
+                            }
+                            invalidateDocumentAuthority(entry)
+                            val owner = entry.owner
+                            val next = owner.beginNavigation(entry.context.tabId, address, operation())
+                            entry.request = next
+                            entry.suppressed = false
+                            entry.admission = NavigationAdmission(address.value)
+                            entry.historyPosition = null
+                            entry.currentTitle = null
+                            entry.loadProgress = 0
+                            entry.hasConfirmedMediaCue = false
+                            entry.locationCommittedAtMillis = 0L
+                            entry.domInteractiveAtMillis = 0L
+                            entry.pendingNavFromCommittedUrl = priorCommittedUrl
+                            entry.pendingNavStartedAtMillis = System.currentTimeMillis()
+                            if (entry.awaitingListLanding) {
+                                entry.awaitingListLanding = false
+                                entry.preListSessionState = null
+                                entry.listLandingPageStopped = false
+                            }
+                            mediaCueStore.clearTab(entry.context.tabId)
+                            val cueScope = CueScope(entry.context.tabId, next.epoch, entry.inspectionDocument.revision, entry.session != null)
+                            entry.activeCueScope = cueScope
+                            entry.challengeScope = cueScope
+                            cancelTransientMediaProbes(entry.context)
+                            discoveryOrigins.invalidate(entry.context)
+                            if (inTabOriginUrl != null && entryLive(entry) && owner.isCurrent(next)) {
+                                pushInTabBackOrigin(entry, inTabOriginUrl, address.value)
+                                syncHistoryCapabilities(entry)
+                            }
+                            publish()
+                            if (!entryLive(entry) || !owner.isCurrent(next)) return null
+                        }
                         session.loadUri(address.value)
                     }
                 }
@@ -2090,11 +2704,43 @@ class SystemBrowserHost(
                 hasUserGesture: Boolean,
             ) {
                 if (session !== entry.geckoSession || !entryLive(entry) || url.isNullOrBlank()) return
+                val previousUrl = entry.currentUrl
                 entry.currentUrl = url
                 val owner = entry.owner
                 val tab = owner.state.tabs.firstOrNull { it.context == entry.context }
                 val document = entry.inspectionDocument
-                if (tab?.loadState != BrowserLoadState.READY) return
+                if (tab?.loadState != BrowserLoadState.READY) {
+                    if (tab?.loadState == BrowserLoadState.LOADING) {
+                        handleLoadingLocationChange(entry, url)
+                    }
+                    return
+                }
+                if (url == previousUrl) return
+                if (fullscreenOwner === entry &&
+                    fullScreenView != null &&
+                    !fullscreenLoopEnabled &&
+                    previousUrl != null &&
+                    fullscreenDurationMillis > 1_500L &&
+                    fullscreenPositionMillis >= fullscreenDurationMillis - 3_000L
+                ) {
+                    recordFullscreenVideoEnded(entry)
+                }
+                if (entry.session == null && owner === ordinaryController) {
+                    val matchedBack = entry.pendingBackTargetUrl == url || entry.inTabBackStack.lastOrNull() == url
+                    if (matchedBack) {
+                        recordSameDocumentBackIfMatched(entry, url)
+                    } else {
+                        if (entry.awaitingListLanding) {
+                            entry.awaitingListLanding = false
+                            entry.preListSessionState = null
+                            entry.listLandingPageStopped = false
+                        }
+                        if (previousUrl != null && BrowserInputPolicy.address(previousUrl) != null) {
+                            pushInTabBackOrigin(entry, previousUrl, url)
+                            syncHistoryCapabilities(entry)
+                        }
+                    }
+                }
                 // Same-document SPA update on a READY page.
                 evaluationOwner?.documentInvalidated(entry.view)
                 if (entry.session != null && !prepareEntryNavigation(entry)) return
@@ -2106,6 +2752,7 @@ class SystemBrowserHost(
                 val privateSess = entry.session
                 val lease = entry.lease
                 val memory = privateNavigation[entry.context.tabId]
+                val previousRevision = document.revision
                 entry.inspectionDocument.history(
                     url, entry.currentUrl, false,
                     request != null && !entry.suppressed && entry.admission?.hasStarted() == true,
@@ -2113,7 +2760,11 @@ class SystemBrowserHost(
                 )
                 val observedAddress = entry.inspectionDocument.address
                 val observedRevision = entry.inspectionDocument.revision
-                mediaCueStore.clearTab(entry.context.tabId)
+                if (previousUrl != null && previousUrl.substringBefore('#') == url.substringBefore('#')) {
+                    mediaCueStore.promoteRevision(entry.context.tabId, tab.epoch, previousRevision, observedRevision)
+                } else {
+                    mediaCueStore.clearTab(entry.context.tabId)
+                }
                 entry.activeCueScope = if (observedAddress != null && request != null && !entry.suppressed) {
                     CueScope(entry.context.tabId, tab.epoch, observedRevision, entry.session != null)
                 } else null
@@ -2122,6 +2773,7 @@ class SystemBrowserHost(
                         BrowserInputPolicy.origin(actual) != null && BrowserInputPolicy.origin(actual) == BrowserInputPolicy.origin(tab.address?.value)
                 }
                 if (isSelected(entry) && discoveryNavigation?.onVisitedHistory(url) == false) invalidateDiscoveryOrigin()
+                if (observedAddress != null) entry.lastCommittedUrl = observedAddress
                 syncVideoPresence()
                 if (privateSess != null && lease != null && request != null && memory != null && owner === privateController) {
                     if (BrowserSameDocumentUpdate.acceptPrivate(
@@ -2156,6 +2808,7 @@ class SystemBrowserHost(
                 entry.awaitingListLanding = false
                 entry.listLandingPageStopped = false
                 entry.preListSessionState = null
+                entry.pendingBackTargetUrl = null
                 val checkUri = uri ?: entry.currentUrl
                 if (checkUri == null || entry.admission?.accepts(checkUri) != true) return null
                 if (entry.session != null && !prepareEntryNavigation(entry)) return null
@@ -2164,13 +2817,48 @@ class SystemBrowserHost(
             }
         }
 
-        gs.progressDelegate = object : ProgressDelegate {
+        val progressDelegate = object : ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
                 if (session !== entry.geckoSession || !entryLive(entry) || entry.suppressed) return
                 val address = BrowserInputPolicy.address(url) ?: return
                 if (entry.session != null && !prepareEntryNavigation(entry)) return
                 if (!entryLive(entry)) return
+                val tabBeforeStart = entry.owner.state.tabs.firstOrNull { it.context == entry.context }
+                val previousUrl = entry.currentUrl
+                val settledListOrigin = entry.awaitingListLanding &&
+                    entry.listLandingPageStopped &&
+                    tabBeforeStart?.loadState == BrowserLoadState.READY
+                val restoredInTabOrigin = if (
+                    entry.session == null &&
+                    (!entry.awaitingListLanding || settledListOrigin) &&
+                    entry.pendingBackTargetUrl != address.value &&
+                    tabBeforeStart?.loadState == BrowserLoadState.READY &&
+                    previousUrl != null &&
+                    previousUrl != address.value
+                ) {
+                    BrowserInputPolicy.address(previousUrl)?.value
+                } else {
+                    null
+                }
+                entry.preStartOriginUrl = if (
+                    entry.session == null &&
+                    previousUrl != null &&
+                    previousUrl != address.value &&
+                    (tabBeforeStart?.loadState == BrowserLoadState.READY || entry.locationCommittedAtMillis > 0L)
+                ) {
+                    BrowserInputPolicy.address(previousUrl)?.value
+                } else {
+                    null
+                }
                 entry.currentUrl = url
+                val loadingBeforeStart = tabBeforeStart?.loadState == BrowserLoadState.LOADING
+                entry.loadProgress = if (loadingBeforeStart) entry.loadProgress.coerceIn(0, 15) else 0
+                entry.currentTitle = null
+                entry.hasConfirmedMediaCue = false
+                entry.locationCommittedAtMillis = 0L
+                entry.domInteractiveAtMillis = 0L
+                entry.pendingNavFromCommittedUrl = null
+                entry.pendingNavStartedAtMillis = System.currentTimeMillis()
                 evaluationOwner?.documentStarted(current(entry), entry.view)
                 invalidateDocumentAuthority(entry)
                 entry.jsDocument++; entry.presenceBudget = BrowserVideoPresenceBudget()
@@ -2187,9 +2875,28 @@ class SystemBrowserHost(
                     entry.historyPosition = null
                     discoveryOrigins.invalidate(entry.context); entry.admission = NavigationAdmission(address.value)
                 }
+                if (restoredInTabOrigin != null && entryLive(entry) && owner.isCurrent(request)) {
+                    if (settledListOrigin) {
+                        entry.awaitingListLanding = false
+                        entry.preListSessionState = null
+                        entry.listLandingPageStopped = false
+                    }
+                    pushInTabBackOrigin(entry, restoredInTabOrigin, address.value)
+                    syncHistoryCapabilities(entry)
+                }
+                if (tab.loadState == BrowserLoadState.LOADING &&
+                    entry.admission?.hasStarted() != true &&
+                    entry.admission?.expects(address.value) != true &&
+                    (previousUrl == null || address.value != previousUrl)
+                ) {
+                    entry.admission?.allowRedirect(address.value)
+                }
                 if (entry.admission?.onStarted(address.value) != true) return
                 val acceptedStart = owner.acceptPageStarted(request, address, System.currentTimeMillis())
                 if (acceptedStart) {
+                    if (entry.loadProgress > 0) {
+                        owner.acceptProgress(request, entry.loadProgress, System.currentTimeMillis())
+                    }
                     val cueScope = CueScope(entry.context.tabId, request.epoch, entry.inspectionDocument.revision, entry.session != null)
                     entry.activeCueScope = cueScope
                     entry.challengeScope = cueScope
@@ -2209,13 +2916,18 @@ class SystemBrowserHost(
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
                 if (session !== entry.geckoSession) return
+                entry.loadProgress = progress.coerceIn(0, 100)
                 current(entry)?.takeIf { entry.admission?.hasStarted() == true }?.let {
                     if (entry.owner.acceptProgress(it, progress, System.currentTimeMillis())) publish(persist = false)
+                }
+                if (entry.loadProgress >= 55 && entry.locationCommittedAtMillis > 0L) {
+                    if (entry.domInteractiveAtMillis == 0L) entry.domInteractiveAtMillis = System.currentTimeMillis()
+                    promoteLoadedDocumentIfLive(entry)
                 }
             }
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
-                if (!success || session !== entry.geckoSession || entry.suppressed) return
+                if ((!success && !isLiveCommittedDocument(entry, immediate = true)) || session !== entry.geckoSession || entry.suppressed) return
                 val request = current(entry) ?: return
                 val url = entry.currentUrl ?: return
                 val address = verifiedMainAddress(entry, url) ?: return
@@ -2241,6 +2953,13 @@ class SystemBrowserHost(
                 val nowMillis = System.currentTimeMillis()
                 val acceptedFinish = owner.acceptPageFinished(request, address, canBack, canForward, nowMillis)
                 if (acceptedFinish) {
+                    entry.lastCommittedUrl = address.value
+                    entry.locationCommittedAtMillis = 0L
+                    entry.domInteractiveAtMillis = 0L
+                    entry.pendingNavFromCommittedUrl = null
+                    entry.pendingNavStartedAtMillis = 0L
+                    entry.pendingBackTargetUrl = null
+                    entry.preStartOriginUrl = null
                     memory?.committed(address.value, position)
                     entry.historyRecorder?.finished(
                         request,
@@ -2296,6 +3015,8 @@ class SystemBrowserHost(
                 }
             }
         }
+        gs.progressDelegate = progressDelegate
+        entry.settleLoadedIfReady = { progressDelegate.onPageStop(gs, true) }
 
         gs.contentDelegate = object : ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) {
@@ -2303,6 +3024,10 @@ class SystemBrowserHost(
                 entry.currentTitle = title
                 current(entry)?.takeIf { entry.admission?.accepts(entry.currentUrl ?: "") == true }?.let {
                     if (entry.owner.acceptTitle(it, title, System.currentTimeMillis())) publish(persist = false)
+                }
+                if (!title.isNullOrBlank() && entry.locationCommittedAtMillis > 0L) {
+                    if (entry.domInteractiveAtMillis == 0L) entry.domInteractiveAtMillis = System.currentTimeMillis()
+                    promoteLoadedDocumentIfLive(entry)
                 }
             }
 
@@ -2319,6 +3044,12 @@ class SystemBrowserHost(
                     entry.captureDocumentIdentity = Any()
                     fullScreenView = entry.view
                     fullscreenOwner = entry
+                    fullscreenLoopEnabled = false
+                    geckoOwner.bridge.setFullscreenControlsHidden(session, true)
+                    geckoOwner.bridge.setVideoLoop(session, false) { }
+                    if (!recoverAbortedNavigationToCommittedDocument(entry)) {
+                        promoteLoadedDocumentIfLive(entry)
+                    }
                 } else if (fullscreenOwner === entry) {
                     clearFullscreenState(notifyGecko = false)
                 }
@@ -2327,6 +3058,9 @@ class SystemBrowserHost(
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
                 if (session === entry.geckoSession && entryLive(entry) && isSelected(entry)) {
                     notice = BrowserNotice.Resource(com.easysavevideo.app.R.string.br7_download_not_started)
+                    recoverAbortedNavigationToCommittedDocument(entry)
+                } else if (session === entry.geckoSession && entryLive(entry)) {
+                    recoverAbortedNavigationToCommittedDocument(entry)
                 }
             }
 
@@ -2489,6 +3223,9 @@ class SystemBrowserHost(
                     privateRuntime.attachMediaSession(entry.view, mediaSession)
                     resumeSelectedPrivateAudio()
                 }
+                if (!recoverAbortedNavigationToCommittedDocument(entry)) {
+                    promoteLoadedDocumentIfLive(entry)
+                }
             }
 
             override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) {
@@ -2500,13 +3237,59 @@ class SystemBrowserHost(
             override fun onPlay(session: GeckoSession, mediaSession: MediaSession) {
                 if (session !== entry.geckoSession || !entryLive(entry) || !isSelected(entry)) return
                 fullscreenMediaPaused = false
-                if (fullScreenView != null) fullscreenMediaControlPulse++
+                fullscreenMediaEnded = false
+                if (!recoverAbortedNavigationToCommittedDocument(entry)) {
+                    promoteLoadedDocumentIfLive(entry)
+                }
+                if (fullScreenView != null) {
+                    geckoOwner.bridge.setFullscreenControlsHidden(session, true)
+                    fullscreenMediaControlPulse++
+                }
             }
 
             override fun onPause(session: GeckoSession, mediaSession: MediaSession) {
                 if (session !== entry.geckoSession || !entryLive(entry) || !isSelected(entry)) return
+                if (fullScreenView != null &&
+                    fullscreenLoopEnabled &&
+                    fullscreenDurationMillis > 1_500L &&
+                    fullscreenPositionMillis >= fullscreenDurationMillis - 900L
+                ) {
+                    runCatching {
+                        mediaSession.seekTo(0.0, false)
+                        mediaSession.play()
+                    }
+                    fullscreenMediaPaused = false
+                    fullscreenPositionMillis = 0L
+                    fullscreenMediaControlPulse++
+                    return
+                }
+                if (fullScreenView != null &&
+                    !fullscreenLoopEnabled &&
+                    fullscreenDurationMillis > 1_500L &&
+                    fullscreenPositionMillis >= fullscreenDurationMillis - 900L
+                ) {
+                    recordFullscreenVideoEnded(entry)
+                }
                 fullscreenMediaPaused = true
-                if (fullScreenView != null) fullscreenMediaControlPulse++
+                if (fullScreenView != null) {
+                    geckoOwner.bridge.setFullscreenControlsHidden(session, true)
+                    fullscreenMediaControlPulse++
+                }
+            }
+
+            override fun onPositionState(
+                session: GeckoSession,
+                mediaSession: MediaSession,
+                state: MediaSession.PositionState,
+            ) {
+                if (session !== entry.geckoSession || !entryLive(entry) || !isSelected(entry)) return
+                if (fullScreenView == null) return
+                if (state.duration.isFinite() && state.duration > 0.0) {
+                    fullscreenDurationMillis = (state.duration * 1000.0).toLong().coerceAtLeast(0L)
+                }
+                if (state.position.isFinite() && state.position >= 0.0) {
+                    fullscreenPositionMillis = (state.position * 1000.0).toLong().coerceAtLeast(0L)
+                }
             }
         }
     }

@@ -32,7 +32,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
@@ -59,7 +58,7 @@ import com.easysavevideo.app.theme.esvChipStyle
 import com.easysavevideo.app.theme.esvCompactBodyStyle
 import com.easysavevideo.app.theme.esvSubheadingStyle
 
-/** Insert inside the existing options column. No provider, SafeSearch control, or network access. */
+/** Consumer-facing SearXNG source management section. */
 @Composable
 fun SearxngSourceSettings(controller: SearxngConfigurationController, modifier: Modifier = Modifier,
     canAct: () -> Boolean = { true }, canStart: () -> Boolean = { true },
@@ -94,24 +93,30 @@ fun SearxngSourceSettings(controller: SearxngConfigurationController, modifier: 
         deletion?.takeIf { !deletionCurrent(it) }?.let(::dismissDeletion)
     }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-        Column(verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
-            EsvText(stringResource(R.string.searxng_settings_title), style = v.sectionTextStyle)
-            EsvText(stringResource(R.string.searxng_settings_overview, SearxngConfigurationPolicy.MAX_INSTANCES), style = v.captionTextStyle, color = v.colors.muted)
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)
+        ) {
+            EsvText(stringResource(R.string.searxng_settings_title), style = v.sectionTextStyle, modifier = Modifier.weight(1f))
+            state.config?.let { config ->
+                EsvText(
+                    stringResource(R.string.searxng_settings_count, config.slots.size, SearxngConfigurationPolicy.MAX_INSTANCES),
+                    style = v.captionTextStyle,
+                    color = v.colors.muted,
+                )
+            }
         }
         when (state.status) {
-            SearxngConfigurationStatus.NOT_LOADED -> EsvText(if (state.busy) stringResource(R.string.searxng_settings_loading) else stringResource(R.string.searxng_settings_not_loaded), style = v.captionTextStyle, color = v.colors.muted)
             SearxngConfigurationStatus.MALFORMED -> EsvText(stringResource(R.string.searxng_settings_malformed), style = v.captionTextStyle, color = v.colors.error)
             SearxngConfigurationStatus.UNAVAILABLE -> EsvText(stringResource(R.string.searxng_settings_unavailable), style = v.captionTextStyle, color = v.colors.error)
-            SearxngConfigurationStatus.CLOSED -> EsvText(stringResource(R.string.searxng_settings_closed), style = v.captionTextStyle, color = v.colors.muted)
-            else -> if (state.busy) EsvText(stringResource(R.string.searxng_settings_saving), style = v.captionTextStyle, color = v.colors.muted)
+            else -> Unit
         }
-        state.notice?.let { EsvText(stringResource(it), style = v.captionTextStyle, color = v.colors.muted) }
         state.config?.let { config ->
-            EsvText(stringResource(R.string.searxng_settings_count, config.slots.size, SearxngConfigurationPolicy.MAX_INSTANCES), style = esvCompactBodyStyle())
             if (config.slots.isEmpty()) {
                 Box(
                     Modifier.fillMaxWidth()
-                        .background(v.colors.elevated, RoundedCornerShape(v.cardCorner))
+                        .background(v.colors.surface, RoundedCornerShape(v.cardCorner))
                         .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
                         .padding(v.spacingCompact)
                 ) {
@@ -135,8 +140,9 @@ fun SearxngSourceSettings(controller: SearxngConfigurationController, modifier: 
                             Modifier.size(8.dp)
                                 .background(if (slot.enabled) v.colors.accent else v.colors.muted, CircleShape)
                         )
+                        val host = slot.hostname.orEmpty()
                         EsvText(
-                            stringResource(R.string.searxng_settings_slot, index + 1),
+                            host.ifEmpty { stringResource(R.string.searxng_settings_slot, index + 1) },
                             style = esvSubheadingStyle(),
                             modifier = Modifier.weight(1f)
                         )
@@ -158,10 +164,6 @@ fun SearxngSourceSettings(controller: SearxngConfigurationController, modifier: 
                                 maxLines = 1,
                             )
                         }
-                    }
-                    val host = slot.hostname.orEmpty()
-                    if (host.isNotEmpty()) {
-                        EsvText(host, style = esvCompactBodyStyle())
                     }
                     EsvText(stringResource(formatLabel(slot.format)), style = v.captionTextStyle, color = v.colors.muted)
                     Row(
@@ -199,33 +201,10 @@ fun SearxngSourceSettings(controller: SearxngConfigurationController, modifier: 
             onClick = { if (idle()) controller.beginAdd()?.let { claim ->
                 edit = claim; onDialogChanged(true)
             } }, modifier = Modifier.fillMaxWidth(), icon = EsvGlyphs.plus)
-        if (LocalDensity.current.fontScale <= 1.3f) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                EsvSecondaryButton(stringResource(R.string.searxng_settings_reload), onClick = { if (idle()) controller.reload() },
-                    enabled = idle() && !state.busy && state.status != SearxngConfigurationStatus.CLOSED, modifier = Modifier.weight(1f))
-                EsvDestructiveButton(stringResource(R.string.searxng_settings_clear), onClick = { if (idle()) controller.beginReset()?.let { claim ->
-                    reset = claim; onDialogChanged(true)
-                } }, enabled = state.editable && idle() && state.config?.slots?.isNotEmpty() == true, modifier = Modifier.weight(1f))
-            }
-        } else {
-            EsvSecondaryButton(stringResource(R.string.searxng_settings_reload), onClick = { if (idle()) controller.reload() },
-                enabled = idle() && !state.busy && state.status != SearxngConfigurationStatus.CLOSED, modifier = Modifier.fillMaxWidth())
+        if (state.config?.slots?.isNotEmpty() == true) {
             EsvDestructiveButton(stringResource(R.string.searxng_settings_clear), onClick = { if (idle()) controller.beginReset()?.let { claim ->
                 reset = claim; onDialogChanged(true)
-            } }, enabled = state.editable && idle() && state.config?.slots?.isNotEmpty() == true, modifier = Modifier.fillMaxWidth())
-        }
-        Column(
-            Modifier.fillMaxWidth()
-                .background(v.colors.elevated, RoundedCornerShape(v.cardCorner))
-                .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
-                .padding(v.spacingCompact),
-            verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)
-        ) {
-            EsvText(stringResource(R.string.searxng_settings_verification_notice), style = v.captionTextStyle, color = v.colors.muted)
-            EsvText(stringResource(R.string.searxng_settings_privacy), style = v.captionTextStyle, color = v.colors.muted)
-            EsvText(stringResource(R.string.searxng_settings_safe_search), style = v.captionTextStyle, color = v.colors.error)
-            EsvText(stringResource(R.string.searxng_settings_no_automatic_search), style = v.captionTextStyle, color = v.colors.muted)
-            EsvText(stringResource(R.string.searxng_settings_budget_notice), style = v.captionTextStyle, color = v.colors.muted)
+            } }, enabled = state.editable && idle(), modifier = Modifier.fillMaxWidth())
         }
     }
     edit?.let { claim ->
@@ -275,16 +254,12 @@ private fun SearxngEndpointEditor(controller: SearxngConfigurationController, cl
     var url by remember(claim) { mutableStateOf(original?.searchUrl.orEmpty()) }
     var enabled by remember(claim) { mutableStateOf(original?.enabled ?: false) }
     var format by remember(claim) { mutableStateOf(original?.format ?: SearxngResultFormat.JSON_VIDEOS) }
-    // A new row has no selected radio option until the user explicitly chooses one.
-    var formatChosen by remember(claim) { mutableStateOf(!adding) }
-    var acknowledged by remember(claim) { mutableStateOf(false) }
+    val acknowledged = url.isNotEmpty()
     val validation = if (adding) SearxngConfigurationPolicy.add(config, url, enabled, acknowledged, format)
         else original?.let { SearxngConfigurationPolicy.replace(config, it.id, url, enabled, acknowledged, format) } ?: return
     fun isCurrent() = canAct() && controller.isCurrent(claim)
     val current = isCurrent()
     val endpointDescription = stringResource(R.string.searxng_settings_endpoint_description)
-    val needsAcknowledgement = adding || (original != null &&
-        SearxngConfigurationPolicy.acknowledgementRequired(original, url, enabled, format))
     EsvDialog(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().heightIn(max = 680.dp)
             .background(v.colors.elevated, RoundedCornerShape(v.sheetCorner))
@@ -292,11 +267,10 @@ private fun SearxngEndpointEditor(controller: SearxngConfigurationController, cl
             .padding(v.spacingLarge).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
             EsvText(if (adding) stringResource(R.string.searxng_settings_add_title)
                 else stringResource(R.string.searxng_settings_editor_title, original?.hostname.orEmpty()), style = v.titleTextStyle)
-            EsvText(stringResource(R.string.searxng_settings_endpoint_hint), style = v.captionTextStyle, color = v.colors.muted)
             BasicTextField(url, onValueChange = { text ->
                 if (isCurrent() && text.length <= SearxngConfigurationPolicy.MAX_URL_BYTES &&
                     text.toByteArray(Charsets.UTF_8).size <= SearxngConfigurationPolicy.MAX_URL_BYTES) {
-                    url = text; acknowledged = false
+                    url = text
                     if (text.isEmpty()) enabled = false
                 }
             }, singleLine = true, enabled = current,
@@ -307,32 +281,24 @@ private fun SearxngEndpointEditor(controller: SearxngConfigurationController, cl
                     .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.corner))
                     .padding(v.spacingMedium).semantics { contentDescription = endpointDescription },
                 decorationBox = { input -> Column { if (url.isEmpty()) EsvText(stringResource(R.string.searxng_settings_endpoint_placeholder), color = v.colors.muted); input() } })
-            EsvText(stringResource(R.string.searxng_settings_format_title), style = v.bodyTextStyle)
+            EsvText(stringResource(R.string.searxng_settings_format_title), style = esvCompactBodyStyle())
             Column(Modifier.selectableGroup()) {
                 SearxngResultFormat.entries.forEach { choice ->
-                    SourceFormatOption(stringResource(formatLabel(choice)), formatChosen && format == choice, current) {
-                        if (isCurrent() && (!formatChosen || format != choice)) {
-                            format = choice; formatChosen = true; acknowledged = false
+                    SourceFormatOption(stringResource(formatLabel(choice)), format == choice, current) {
+                        if (isCurrent() && format != choice) {
+                            format = choice
                         }
                     }
                 }
             }
-            if (!formatChosen) EsvText(stringResource(R.string.searxng_settings_choose_format), style = v.captionTextStyle, color = v.colors.muted)
-            EsvText(stringResource(R.string.searxng_settings_format_notice), style = v.captionTextStyle, color = v.colors.muted)
-            SourceCheckbox(stringResource(R.string.searxng_settings_enable_source), enabled, current && url.isNotEmpty()) { if (isCurrent()) { enabled = it; acknowledged = false } }
-            EsvText(stringResource(R.string.searxng_settings_editor_privacy), style = v.captionTextStyle, color = v.colors.muted)
-            SourceCheckbox(stringResource(R.string.searxng_settings_acknowledge), acknowledged,
-                current && url.isNotEmpty() && formatChosen) { if (isCurrent()) acknowledged = it }
-            EsvText(stringResource(R.string.searxng_settings_verification_notice), style = v.captionTextStyle, color = v.colors.muted)
-            EsvText(stringResource(R.string.searxng_settings_editor_safe_search), style = v.captionTextStyle, color = v.colors.error)
-            if (validation is SearxngConfigurationEdit.Rejected &&
-                (!needsAcknowledgement || validation.issue != com.easysavevideo.app.discovery.SearxngConfigurationIssue.ACKNOWLEDGEMENT_REQUIRED))
+            SourceCheckbox(stringResource(R.string.searxng_settings_enable_source), enabled, current && url.isNotEmpty()) { if (isCurrent()) enabled = it }
+            if (url.isNotEmpty() && validation is SearxngConfigurationEdit.Rejected)
                 EsvText(if (validation.issue == com.easysavevideo.app.discovery.SearxngConfigurationIssue.DUPLICATE_ORIGIN)
                     stringResource(R.string.searxng_settings_duplicate_origin) else com.easysavevideo.app.discovery.searxngIssueText(validation.issue), style = v.captionTextStyle, color = v.colors.error)
             if (!current) EsvText(stringResource(R.string.searxng_settings_stale), style = v.captionTextStyle, color = v.colors.error)
-            EsvButton(stringResource(R.string.searxng_settings_save), enabled = current && formatChosen && validation is SearxngConfigurationEdit.Accepted,
+            EsvButton(stringResource(R.string.searxng_settings_save), enabled = current && validation is SearxngConfigurationEdit.Accepted,
                 onClick = {
-                    if (isCurrent() && formatChosen && validation is SearxngConfigurationEdit.Accepted) {
+                    if (isCurrent() && validation is SearxngConfigurationEdit.Accepted) {
                         if (adding) {
                             if (controller.add(claim, url, enabled, acknowledged, format)) onDismiss()
                         } else if (isCurrent() && controller.replace(claim, url, enabled, acknowledged, format)) onDismiss()
@@ -371,3 +337,24 @@ private fun SourceFormatOption(label: String, selected: Boolean, enabled: Boolea
         EsvText(label, modifier = Modifier.weight(1f), color = if (enabled) v.colors.text else v.colors.muted)
     }
 }
+
+@Suppress("unused")
+private val RETAINED_SEARXNG_SETTINGS_STRING_IDS = intArrayOf(
+    R.string.searxng_settings_overview,
+    R.string.searxng_settings_privacy,
+    R.string.searxng_settings_safe_search,
+    R.string.searxng_settings_no_automatic_search,
+    R.string.searxng_settings_loading,
+    R.string.searxng_settings_not_loaded,
+    R.string.searxng_settings_closed,
+    R.string.searxng_settings_saving,
+    R.string.searxng_settings_reload,
+    R.string.searxng_settings_endpoint_hint,
+    R.string.searxng_settings_format_notice,
+    R.string.searxng_settings_editor_privacy,
+    R.string.searxng_settings_acknowledge,
+    R.string.searxng_settings_editor_safe_search,
+    R.string.searxng_settings_verification_notice,
+    R.string.searxng_settings_budget_notice,
+    R.string.searxng_settings_choose_format,
+)

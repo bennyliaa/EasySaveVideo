@@ -26,14 +26,12 @@ internal fun SaveFailureGuidance(record: SaveRecord, runtime: AndroidSaveRuntime
     val command = remember(identity) { FailureBrowserCommand(identity) }
     var result by remember(identity) { mutableStateOf<FailureNavigationResult?>(null) }
     SaveStopCard(advice) {
-        if (advice.canReturnToBrowser) {
-            EsvText(stringResource(R.string.save_failure_fresh_boundary), style = v.captionTextStyle, color = v.colors.muted)
-            if (onBrowser != null) EsvButton(stringResource(R.string.save_failure_open_browser), onClick = {
+        if (advice.canReturnToBrowser && onBrowser != null) {
+            EsvButton(stringResource(R.string.save_failure_open_browser), onClick = {
                 if (!admission()) return@EsvButton
                 result = runtime.returnToBrowserAfterFailure(command)
                 if (result == FailureNavigationResult.ACCEPTED) onBrowser()
             }, enabled = result != FailureNavigationResult.ACCEPTED && result != FailureNavigationResult.ALREADY_USED)
-            else EsvText(stringResource(R.string.save_failure_unavailable), style = v.captionTextStyle)
         }
         result?.takeIf { it != FailureNavigationResult.ACCEPTED }?.let {
             EsvText(stringResource(failureNavigationResultResource(it)), color = v.colors.error, style = v.captionTextStyle)
@@ -48,18 +46,17 @@ internal fun SaveFailureGuidance(record: SaveRecord, runtime: AndroidSaveRuntime
 @Composable
 internal fun SaveStopCard(advice: SaveFailureAdvice, actions: @Composable ColumnScope.() -> Unit) {
     val v = LocalEsvVisuals.current
-    Column(Modifier.fillMaxWidth().border(v.borderWidth, v.colors.error.copy(alpha = 0.50f), RoundedCornerShape(v.cardCorner))
-        .background(v.colors.surface, RoundedCornerShape(v.cardCorner)).padding(v.spacingMedium),
-        verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+    Column(Modifier.fillMaxWidth().border(v.borderWidth, v.colors.error.copy(alpha = 0.40f), RoundedCornerShape(v.cardCorner))
+        .background(v.colors.surface, RoundedCornerShape(v.cardCorner)).padding(v.spacingCompact),
+        verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-            Box(Modifier.size(32.dp).background(v.colors.error.copy(alpha = 0.12f), RoundedCornerShape(v.corner)),
+            Box(Modifier.size(28.dp).background(v.colors.error.copy(alpha = 0.12f), RoundedCornerShape(v.corner)),
                 contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Warning, contentDescription = null, Modifier.size(v.iconSize), tint = v.colors.error)
+                Icon(Icons.Default.Warning, contentDescription = null, Modifier.size(16.dp), tint = v.colors.error)
             }
-            EsvText(stringResource(saveFailureIssueTitle(advice)), style = esvSubheadingStyle())
+            EsvText(stringResource(saveFailureIssueTitle(advice)), style = esvCompactBodyStyle().copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
         }
-        EsvText(stringResource(R.string.save_failure_next), style = esvCompactBodyStyle())
-        EsvText(stringResource(saveFailureAdviceResource(advice)), style = v.captionTextStyle)
+        EsvText(stringResource(saveFailureAdviceResource(advice)), style = v.captionTextStyle, color = v.colors.muted)
         actions()
     }
 }

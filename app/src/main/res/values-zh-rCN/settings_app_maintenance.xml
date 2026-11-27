@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_app_maintenance_title">应用日志与缓存</string>
+    <string name="settings_app_maintenance_summary">输入的网址、搜索关键词、保存任务及下载文件名均脱敏处理，不写入日志。可在此一键清除应用日志与缓存。</string>
+    <string name="settings_app_maintenance_button">清除应用日志与缓存</string>
+    <string name="settings_app_maintenance_confirm_title">清除应用日志与缓存？</string>
+    <string name="settings_app_maintenance_confirm_body">将清除本地诊断日志、应用临时缓存和浏览器缓存，不会删除已保存的视频和书签。</string>
+    <string name="settings_app_maintenance_confirm_action">立即清除</string>
+    <string name="settings_app_maintenance_cancel">取消</string>
+    <string name="settings_app_maintenance_done">已清除 %1$d 项日志与缓存（释放 %2$s）</string>
+    <string name="settings_app_maintenance_done_cache_only">已清除应用日志与缓存。</string>
+</resources>

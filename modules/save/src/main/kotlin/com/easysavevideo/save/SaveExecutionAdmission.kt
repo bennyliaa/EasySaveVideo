@@ -191,5 +191,5 @@ class SaveExecutionAdmission(
         // and unknown probe failures are permanent; transport pools latch their own poison.
         return try { resourcesUnreleased() } catch (_: Exception) { poisoned = true; true }
     }
-    private fun checkedMaximum(value: Int): Int { require(value == 1 || value == 2); return value }
+    private fun checkedMaximum(value: Int): Int { require(value in 1..5); return value }
 }

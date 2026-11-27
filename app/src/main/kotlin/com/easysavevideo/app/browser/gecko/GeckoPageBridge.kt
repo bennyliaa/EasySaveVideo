@@ -105,12 +105,39 @@ internal object GeckoBridgeProtocol {
     fun sanitizeCookieHeader(raw: String?): String? =
         raw?.takeIf { it.isNotBlank() && it.none { ch -> ch == '\r' || ch == '\n' || ch < ' ' } }
             ?.take(MAX_COOKIE_HEADER_CHARS)
+
+    data class FullscreenVideoState(
+        val found: Boolean,
+        val paused: Boolean,
+        val currentTimeSeconds: Double,
+        val durationSeconds: Double,
+        val loop: Boolean,
+        val ended: Boolean = false,
+    )
+
+    fun parseFullscreenVideoState(raw: String?): FullscreenVideoState? {
+        val text = raw?.takeIf { it.isNotBlank() } ?: return null
+        return try {
+            val obj = JSONObject(text)
+            val found = obj.optBoolean("found", false)
+            val paused = obj.optBoolean("paused", false)
+            val current = obj.optDouble("currentTime", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+            val duration = obj.optDouble("duration", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+            val loop = obj.optBoolean("loop", false)
+            val ended = obj.optBoolean("ended", false)
+            FullscreenVideoState(found, paused, current, duration, loop, ended)
+        } catch (_: Exception) {
+            null
+        }
+    }
 }
 
 internal interface GeckoSessionBridgeListener {
     fun currentDocumentUrl(): String?
     fun isPrivateSession(): Boolean
     fun onNetCue(event: GeckoBridgeProtocol.NetCueEvent)
+    fun onDocumentDomReady(href: String) = Unit
+    fun onFullscreenVideoEnded() = Unit
 }
 
 /**
@@ -249,6 +276,64 @@ internal class GeckoPageBridge(
         }
     }
 
+    fun getVideoState(session: GeckoSession, timeoutMs: Long = 1_200L, callback: (GeckoBridgeProtocol.FullscreenVideoState?) -> Unit) {
+        checkMain()
+        sendPageCommand(session, "getVideoState", null, timeoutMs) { result ->
+            callback(GeckoBridgeProtocol.parseFullscreenVideoState(result as? String))
+        }
+    }
+
+    fun toggleVideoPlayPause(session: GeckoSession, timeoutMs: Long = 1_200L, callback: (GeckoBridgeProtocol.FullscreenVideoState?) -> Unit) {
+        checkMain()
+        sendPageCommand(session, "toggleVideoPlayPause", null, timeoutMs) { result ->
+            callback(GeckoBridgeProtocol.parseFullscreenVideoState(result as? String))
+        }
+    }
+
+    fun setVideoPaused(
+        session: GeckoSession,
+        paused: Boolean,
+        awaitPlaying: Boolean = false,
+        timeoutMs: Long = 1_200L,
+        callback: (GeckoBridgeProtocol.FullscreenVideoState?) -> Unit,
+    ) {
+        checkMain()
+        val extra = JSONObject().put("paused", paused)
+        if (awaitPlaying) extra.put("awaitPlaying", true)
+        sendPageCommand(session, "setVideoPaused", extra, timeoutMs) { result ->
+            callback(GeckoBridgeProtocol.parseFullscreenVideoState(result as? String))
+        }
+    }
+
+    fun seekVideo(session: GeckoSession, seconds: Double, timeoutMs: Long = 1_200L, callback: (GeckoBridgeProtocol.FullscreenVideoState?) -> Unit) {
+        checkMain()
+        val extra = JSONObject().put("seconds", seconds.coerceAtLeast(0.0))
+        sendPageCommand(session, "seekVideo", extra, timeoutMs) { result ->
+            callback(GeckoBridgeProtocol.parseFullscreenVideoState(result as? String))
+        }
+    }
+
+    fun setVideoLoop(session: GeckoSession, loop: Boolean, timeoutMs: Long = 1_200L, callback: (GeckoBridgeProtocol.FullscreenVideoState?) -> Unit) {
+        checkMain()
+        val extra = JSONObject().put("loop", loop)
+        sendPageCommand(session, "setVideoLoop", extra, timeoutMs) { result ->
+            callback(GeckoBridgeProtocol.parseFullscreenVideoState(result as? String))
+        }
+    }
+
+    fun setFullscreenControlsHidden(
+        session: GeckoSession,
+        hidden: Boolean,
+        timeoutMs: Long = 1_200L,
+        callback: (Boolean) -> Unit = {},
+    ) {
+        checkMain()
+        val extra = JSONObject().put("hidden", hidden)
+        sendPageCommand(session, "setFullscreenControlsHidden", extra, timeoutMs) { result ->
+            callback(result == true)
+        }
+    }
+
     fun extractVerificationHtml(
         session: GeckoSession,
         maxBytes: Int,
@@ -312,6 +397,13 @@ internal class GeckoPageBridge(
                 tokensBySession[session] = token
                 sessionsByToken[token] = session
             }
+            "domReady" -> {
+                val href = msg.optString("href").takeIf { it.isNotEmpty() } ?: return
+                sessions[session]?.onDocumentDomReady(href)
+            }
+            "fullscreenVideoEnded" -> {
+                sessions[session]?.onFullscreenVideoEnded()
+            }
             "presenceResult" -> {
                 val reqId = msg.optString("reqId")
                 val value = if (msg.isNull("result")) null else msg.optString("result")
@@ -326,6 +418,16 @@ internal class GeckoPageBridge(
                 val reqId = msg.optString("reqId")
                 val html = if (msg.isNull("html")) null else msg.optString("html")
                 completePendingRpc(reqId, html)
+            }
+            "videoStateResult" -> {
+                val reqId = msg.optString("reqId")
+                val state = if (msg.isNull("state")) null else msg.optString("state")
+                completePendingRpc(reqId, state)
+            }
+            "fullscreenControlsResult" -> {
+                val reqId = msg.optString("reqId")
+                val ok = msg.optBoolean("ok", false)
+                completePendingRpc(reqId, ok)
             }
         }
     }
@@ -371,6 +473,10 @@ internal class GeckoPageBridge(
                     return session
                 }
             }
+        }
+        val matchingSessions = sessions.entries.filter { it.value.isPrivateSession() == event.isPrivate }
+        if (matchingSessions.size == 1) {
+            return matchingSessions[0].key
         }
         return null
     }

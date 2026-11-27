@@ -1,11 +1,13 @@
 package com.easysavevideo.app.browser.bookmarks
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
@@ -43,19 +45,24 @@ fun BookmarkPanel(runtime: AndroidBookmarkRuntime, listState: LazyListState,
             EsvText(stringResource(R.string.bookmark_privacy), style = v.captionTextStyle)
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState,
-            verticalArrangement = Arrangement.spacedBy(v.spacingMedium)) {
+            verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
         items(state.items, key = { it.id }) { item ->
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-                EsvText(item.title, maxLines = 2)
+            val cardShape = RoundedCornerShape(v.cardCorner)
+            Column(Modifier.fillMaxWidth()
+                .background(v.colors.elevated, cardShape)
+                .border(v.borderWidth, esvCardBorderColor(), cardShape)
+                .padding(v.spacingCompact),
+                verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
+                EsvText(item.title, style = esvCompactBodyStyle(), maxLines = 2)
                 EsvText(item.address, style = v.captionTextStyle.copy(textDirection = TextDirection.Ltr),
-                    color = v.colors.muted, maxLines = 3)
+                    color = v.colors.muted, maxLines = 2)
                 val openDescription = stringResource(R.string.bookmark_open_description, item.title)
                 val removeDescription = stringResource(R.string.bookmark_remove_description, item.title)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
-                    verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                    verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
                     EsvButton(stringResource(R.string.bookmark_open), onClick = { if (canAct()) onOpen(item) }, enabled = status.rowsEnabled,
                         modifier = Modifier.semantics { contentDescription = openDescription })
-                    EsvButton(stringResource(R.string.bookmark_remove), onClick = { if (canAct()) runtime.remove(item) }, enabled = status.rowsEnabled,
+                    EsvDestructiveButton(stringResource(R.string.bookmark_remove), onClick = { if (canAct()) runtime.remove(item) }, enabled = status.rowsEnabled,
                         modifier = Modifier.semantics { contentDescription = removeDescription })
                 }
             }

@@ -310,11 +310,19 @@ class RecordingMp4TimingProbeTest {
     private fun integers(vararg values: Int) = java.io.ByteArrayOutputStream().also { out ->
         java.io.DataOutputStream(out).apply { values.forEach(::writeInt) }
     }.toByteArray()
-    private fun track(kind: String, scale: Int, runs: List<Pair<Int, Int>>, declared: Int = runs.sumOf { it.first * it.second }): ByteArray {
+    private fun track(kind: String, scale: Int, runs: List<Pair<Int, Int>>, declared: Int = runs.sumOf { it.first * it.second },
+        edts: ByteArray = byteArrayOf()): ByteArray {
         val hdlr = atom("hdlr", integers(0, 0) + kind.toByteArray(Charsets.ISO_8859_1))
         val mdhd = atom("mdhd", integers(0, 0, 0, scale, declared))
         val stts = atom("stts", integers(0, runs.size) + runs.fold(byteArrayOf()) { bytes, run -> bytes + integers(run.first, run.second) })
-        return atom("trak", atom("mdia", hdlr + mdhd + atom("minf", atom("stbl", stts))))
+        return atom("trak", edts + atom("mdia", hdlr + mdhd + atom("minf", atom("stbl", stts))))
+    }
+    private fun mvhd(scale: Int): ByteArray = atom("mvhd", integers(0, 0, 0, scale, 0))
+    private fun elstV0(entries: List<Pair<Int, Int>>): ByteArray {
+        val body = integers(0, entries.size) + entries.fold(byteArrayOf()) { bytes, (seg, media) ->
+            bytes + integers(seg, media, 0x00010000)
+        }
+        return atom("edts", atom("elst", body))
     }
     private fun probe(bytes: ByteArray, checkpoint: () -> Unit = {}): Map<String, RecordingTrackTiming> {
         val file = java.nio.file.Files.createTempFile("esv-record-timing", ".mp4").toFile()
@@ -346,5 +354,96 @@ class RecordingMp4TimingProbeTest {
         assertEquals(SaveError.CANCELLED, assertThrows(SaveFailure::class.java) {
             probe(valid) { throw SaveFailure(SaveError.CANCELLED) }
         }.code)
+    }
+    @Test fun leadingEmptyAudioEditMatchesPresentationOrMediaRelativeMdhdAndRejectsMismatches() {
+        val video = track("vide", 90_000, listOf(838 to 3000, 1 to 3000), declared = 2_517_000)
+        val audioEdts = elstV0(listOf(93 to -1, 241_878 to 0))
+        val audioRuns = listOf(1128 to 1027, 1 to 1535, 1 to 1024) // ticks = 1_161_015, count = 1130
+        // Android 12 presentation-relative mdhd includes leading empty edit (93/10000 * 48000 = 446.4 ticks).
+        val android12 = probe(atom("ftyp", byteArrayOf()) + atom("moov", mvhd(10_000) + video +
+            track("soun", 48_000, audioRuns, declared = 1_161_462, edts = audioEdts)))
+        assertEquals(21_333L, android12.getValue("soun").lastDurationUs)
+        assertEquals(24_166_479L, android12.getValue("soun").spanUs)
+        // Android 13/14 media-relative mdhd reports stts ticks only even with the same elst.
+        val android13 = probe(atom("ftyp", byteArrayOf()) + atom("moov", mvhd(10_000) + video +
+            track("soun", 48_000, audioRuns, declared = 1_161_015, edts = audioEdts)))
+        assertEquals(1130L, android13.getValue("soun").sampleCount)
+        // Mismatched declared mdhd or mismatched elst active media segment rejects.
+        assertThrows(SaveFailure::class.java) {
+            probe(atom("ftyp", byteArrayOf()) + atom("moov", mvhd(10_000) + video +
+                track("soun", 48_000, audioRuns, declared = 1_200_000, edts = audioEdts)))
+        }
+        assertThrows(SaveFailure::class.java) {
+            probe(atom("ftyp", byteArrayOf()) + atom("moov", mvhd(10_000) + video +
+                track("soun", 48_000, audioRuns, declared = 1_161_462,
+                    edts = elstV0(listOf(93 to -1, 100_000 to 0)))))
+        }
+    }
+    @Test fun boundedMdhdRoundingDriftWithinCumulativeTolerancePassesAndExcessRejects() {
+        val videoRuns = listOf(705 to 3000, 1 to 2810, 1 to 3000) // ticks = 2_120_810, count = 707 (tol = 129 ticks)
+        val drift2 = probe(atom("ftyp", byteArrayOf()) + atom("moov",
+            mvhd(10_000) + track("vide", 90_000, videoRuns, declared = 2_120_812)))
+        assertEquals(707L, drift2.getValue("vide").sampleCount)
+        assertEquals(33_333L, drift2.getValue("vide").lastDurationUs)
+        val driftBoundary = probe(atom("ftyp", byteArrayOf()) + atom("moov",
+            mvhd(10_000) + track("vide", 90_000, videoRuns, declared = 2_120_800)))
+        assertEquals(707L, driftBoundary.getValue("vide").sampleCount)
+        // Real 88s / 2910-frame Android 12 MediaMuxer cumulative stts drift (~35 ticks = ~389us) passes.
+        val longRuns = listOf(2909 to 3000, 1 to 3000) // ticks = 8_730_000, count = 2910 (tol = 451 ticks / 5ms)
+        val longDrift = probe(atom("ftyp", byteArrayOf()) + atom("moov",
+            mvhd(10_000) + track("vide", 90_000, longRuns, declared = 8_729_965)))
+        assertEquals(2910L, longDrift.getValue("vide").sampleCount)
+        // Excess drift beyond bounded cumulative tolerance still rejects.
+        assertEquals(
+            SaveError.INVALID_MEDIA,
+            assertThrows(SaveFailure::class.java) {
+                probe(atom("ftyp", byteArrayOf()) + atom("moov",
+                    mvhd(10_000) + track("vide", 90_000, videoRuns, declared = 2_121_000)))
+            }.code,
+        )
+        assertEquals(
+            SaveError.INVALID_MEDIA,
+            assertThrows(SaveFailure::class.java) {
+                probe(atom("ftyp", byteArrayOf()) + atom("moov",
+                    mvhd(10_000) + track("vide", 90_000, longRuns, declared = 8_729_400)))
+            }.code,
+        )
+        val audioEdts = elstV0(listOf(93 to -1, 241_878 to 0))
+        val audioRuns = listOf(1128 to 1027, 1 to 1535, 1 to 1024) // ticks = 1_161_015, count = 1130 (tol = 110 ticks)
+        val audioDrift2 = probe(atom("ftyp", byteArrayOf()) + atom("moov", mvhd(10_000) +
+            track("vide", 90_000, videoRuns, declared = 2_120_812) +
+            track("soun", 48_000, audioRuns, declared = 1_161_464, edts = audioEdts)))
+        assertEquals(1130L, audioDrift2.getValue("soun").sampleCount)
+        assertEquals(
+            SaveError.INVALID_MEDIA,
+            assertThrows(SaveFailure::class.java) {
+                probe(atom("ftyp", byteArrayOf()) + atom("moov", mvhd(10_000) +
+                    track("vide", 90_000, videoRuns, declared = 2_120_812) +
+                    track("soun", 48_000, audioRuns, declared = 1_162_000, edts = audioEdts)))
+            }.code,
+        )
+    }
+
+    @Test fun audioProbeTargetsSnapResumeBoundaryAcrossShortAudioGap() {
+        // Mirrors real capture where two pauses occur 93ms apart (11_257_304 and 11_350_309) and
+        // AudioRecord capture latency leaves an audio gap across 11_257_304 (11_195_000 -> 11_350_309).
+        val probe = RecordingAudioProbeTargets(
+            firstPtsUs = 14_345L,
+            lastPtsUs = 20_000_000L,
+            resumeBoundaryPtsUs = listOf(3_617_293L, 11_257_304L, 11_350_309L),
+        )
+        val observed = listOf(
+            14_345L,
+            3_610_000L,
+            3_631_333L,
+            10_007_172L,
+            11_195_000L,
+            11_350_309L,
+            11_371_642L,
+            20_000_000L,
+        )
+        observed.forEach(probe::observe)
+        val targets = probe.targets()
+        assertEquals(listOf(10_007_172L, 3_631_333L, 11_350_309L), targets)
     }
 }

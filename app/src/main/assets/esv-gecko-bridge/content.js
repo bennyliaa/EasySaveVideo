@@ -3,39 +3,961 @@
 (() => {
   const PAGE_APP = 'esvPageBridge';
   const MAX_OUTER_HTML_CHARS = 262144;
+  const IS_TOP_FRAME = (() => {
+    try { return window === window.top; } catch (_) { return false; }
+  })();
   const sessionToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
   let port = null;
-  try {
-    port = browser.runtime.connectNative(PAGE_APP);
-    port.onMessage.addListener(handleCommand);
-    port.postMessage({
-      type: 'hello',
-      sessionToken,
-      href: String(location.href || '').substring(0, 8192),
-    });
-  } catch (_) {
-    port = null;
+  function sendBindTab() {
+    if (!IS_TOP_FRAME) return;
+    try {
+      browser.runtime.sendMessage({
+        type: 'bindTab',
+        sessionToken,
+        isPrivate: Boolean(browser.extension && browser.extension.inIncognitoContext),
+        href: String(location.href || '').substring(0, 8192),
+      });
+    } catch (_) {}
+  }
+
+  function ensurePort() {
+    if (!IS_TOP_FRAME) return null;
+    if (port) return port;
+    try {
+      const next = browser.runtime.connectNative(PAGE_APP);
+      port = next;
+      next.onMessage.addListener(handleCommand);
+      next.onDisconnect.addListener(() => {
+        if (port === next) port = null;
+      });
+      next.postMessage({
+        type: 'hello',
+        sessionToken,
+        href: String(location.href || '').substring(0, 8192),
+      });
+    } catch (_) {
+      port = null;
+    }
+    sendBindTab();
+    return port;
+  }
+
+  function notifyDomReady() {
+    if (!IS_TOP_FRAME) return;
+    try {
+      const state = document.readyState;
+      if (state === 'interactive' || state === 'complete') {
+        reply({
+          type: 'domReady',
+          sessionToken,
+          href: String(location.href || '').substring(0, 8192),
+        });
+      }
+    } catch (_) {}
+  }
+  if (IS_TOP_FRAME) {
+    ensurePort();
+    try {
+      const state = document.readyState;
+      if (state === 'interactive' || state === 'complete') {
+        notifyDomReady();
+      } else {
+        document.addEventListener('DOMContentLoaded', () => {
+          notifyDomReady();
+        }, { once: true });
+      }
+      window.addEventListener('pageshow', () => {
+        if (!port) ensurePort();
+        else sendBindTab();
+        notifyDomReady();
+      });
+    } catch (_) {}
+  }
+
+  function reply(payload) {
+    if (!IS_TOP_FRAME) return;
+    const activePort = port || ensurePort();
+    if (!activePort) return;
+    try {
+      activePort.postMessage(payload);
+    } catch (_) {
+      port = null;
+    }
+  }
+
+  function collectVideosInRoot(root, out, seen) {
+    if (!root || out.length >= 32) return;
+    try {
+      if (root.localName === 'video' && seen.indexOf(root) === -1) {
+        seen.push(root);
+        out.push(root);
+      }
+      if (root.querySelectorAll) {
+        const direct = root.querySelectorAll('video');
+        for (let i = 0; i < direct.length && out.length < 32; i++) {
+          if (seen.indexOf(direct[i]) === -1) {
+            seen.push(direct[i]);
+            out.push(direct[i]);
+          }
+        }
+        const frames = root.querySelectorAll('iframe');
+        for (let f = 0; f < frames.length && out.length < 32; f++) {
+          try {
+            const doc = frames[f].contentDocument;
+            if (doc) collectVideosInRoot(doc, out, seen);
+          } catch (_) {}
+        }
+        const all = root.querySelectorAll('*');
+        for (let k = 0; k < all.length && k < 1024 && out.length < 32; k++) {
+          if (all[k].shadowRoot) collectVideosInRoot(all[k].shadowRoot, out, seen);
+        }
+      }
+    } catch (_) {}
+  }
+
+  function pickBestVideo(videos) {
+    let best = null;
+    let bestScore = -1;
+    for (let i = 0; i < videos.length; i++) {
+      const v = videos[i];
+      let score = 0;
+      if (!v.paused && !v.ended && (v.readyState || 0) > 0) score += 1000000;
+      if (Number.isFinite(v.duration) && v.duration > 0) score += 10000;
+      try {
+        const r = v.getBoundingClientRect ? v.getBoundingClientRect() : null;
+        if (r && r.width > 0 && r.height > 0) score += Math.min(9999, Math.round((r.width * r.height) / 100));
+      } catch (_) {}
+      if (score > bestScore) {
+        bestScore = score;
+        best = v;
+      }
+    }
+    return best;
+  }
+
+  function findActiveVideo() {
+    try {
+      const fs = document.fullscreenElement || document.webkitFullscreenElement;
+      if (fs) {
+        const fsVideos = [];
+        collectVideosInRoot(fs, fsVideos, []);
+        if (fsVideos.length > 0) return pickBestVideo(fsVideos);
+        if (fs.localName === 'iframe' || (fs.querySelector && fs.querySelector('iframe'))) {
+          return null;
+        }
+      }
+      const allVideos = [];
+      collectVideosInRoot(document, allVideos, []);
+      if (allVideos.length > 0) return pickBestVideo(allVideos);
+    } catch (_) {}
+    return null;
+  }
+
+  function readVideoState(v, overridePaused) {
+    if (!v) return { found: false, paused: false, ended: false, currentTime: 0, duration: 0, loop: false };
+    const dur = Number.isFinite(v.duration) && v.duration >= 0 ? v.duration : 0;
+    const pos = Number.isFinite(v.currentTime) && v.currentTime >= 0 ? v.currentTime : 0;
+    const nearEndPaused = Boolean(v.paused && dur > 1.5 && pos >= dur - 0.35);
+    const ended = Boolean(v.ended || nearEndPaused);
+    const paused = typeof overridePaused === 'boolean' ? overridePaused : Boolean(v.paused || ended);
+    if (fsNativeControlsHidden) {
+      observeFsPlaybackProgress(v);
+    }
+    return {
+      found: true,
+      paused,
+      ended,
+      currentTime: pos,
+      duration: dur,
+      loop: Boolean(v.__esvLoopEnabled),
+    };
+  }
+
+  function applyLoopState(v, loop) {
+    if (!v) return;
+    const enabled = Boolean(loop);
+    v.__esvLoopEnabled = enabled;
+    v.loop = enabled;
+    if (!v.__esvLoopListenerAttached && v.addEventListener) {
+      v.__esvLoopListenerAttached = true;
+      v.addEventListener('ended', () => {
+        if (!v.__esvLoopEnabled) return;
+        try {
+          v.currentTime = 0;
+          const p = v.play();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } catch (_) {}
+      });
+    }
+  }
+
+  const FS_STYLE_ID = 'esv-fs-hide-controls-style';
+  const FS_ROOT_ATTR = 'data-esv-fs-root';
+  const FS_KEEP_ATTR = 'data-esv-fs-keep';
+  const FS_VIDEO_ATTR = 'data-esv-fs-video';
+  const FS_FRAME_ATTR = 'data-esv-fs-frame';
+  const FS_IGNORE_TAGS = {
+    source: 1, track: 1, style: 1, link: 1, script: 1, template: 1, slot: 1,
+  };
+  const FS_MEDIA_CONTROLS_CSS =
+    'video::-moz-media-controls,' +
+    'video::-webkit-media-controls,' +
+    'video::-webkit-media-controls-enclosure,' +
+    'video::-webkit-media-controls-panel {' +
+    'display: none !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important;' +
+    '}';
+  const FS_CENTER_MEDIA_CSS =
+    '[' + FS_ROOT_ATTR + '="1"] {' +
+    'background: #000 !important; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important;' +
+    '}' +
+    '[' + FS_KEEP_ATTR + '="1"] {' +
+    'transform: none !important; filter: none !important; perspective: none !important; contain: none !important;' +
+    '}' +
+    'video[' + FS_VIDEO_ATTR + '="1"] {' +
+    'position: fixed !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important;' +
+    'width: 100% !important; height: 100% !important; max-width: 100% !important; max-height: 100% !important;' +
+    'min-width: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important;' +
+    'transform: none !important; object-fit: contain !important; background: #000 !important;' +
+    '}' +
+    'iframe[' + FS_FRAME_ATTR + '="1"] {' +
+    'position: fixed !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important;' +
+    'width: 100% !important; height: 100% !important; max-width: 100% !important; max-height: 100% !important;' +
+    'border: 0 !important; margin: 0 !important; padding: 0 !important; transform: none !important; background: #000 !important;' +
+    '}';
+  const FS_DOC_CSS =
+    FS_MEDIA_CONTROLS_CSS +
+    FS_CENTER_MEDIA_CSS +
+    '[' + FS_ROOT_ATTR + '="1"] :not([' + FS_KEEP_ATTR + '="1"]):not(source):not(track):not(style):not(link):not(script):not(template) {' +
+    'display: none !important; opacity: 0 !important; visibility: hidden !important; height: 0 !important; max-height: 0 !important; overflow: hidden !important; pointer-events: none !important;' +
+    '}';
+  const FS_SHADOW_CSS =
+    FS_MEDIA_CONTROLS_CSS +
+    FS_CENTER_MEDIA_CSS +
+    ':host([' + FS_KEEP_ATTR + '="1"]) :not([' + FS_KEEP_ATTR + '="1"]):not(source):not(track):not(style):not(link):not(script):not(template):not(slot),' +
+    '[' + FS_ROOT_ATTR + '="1"] :not([' + FS_KEEP_ATTR + '="1"]):not(source):not(track):not(style):not(link):not(script):not(template):not(slot) {' +
+    'display: none !important; opacity: 0 !important; visibility: hidden !important; height: 0 !important; max-height: 0 !important; overflow: hidden !important; pointer-events: none !important;' +
+    '}';
+
+  let fsNativeControlsHidden = false;
+  let fsSyncRunning = false;
+  let fsResyncTimer = null;
+  let fsCatchupTimer = null;
+  let fsCatchupTimer2 = null;
+  let fsObserver = null;
+  let fsMediaListenersAttached = false;
+  const suppressedVideos = [];
+  const hiddenCustomOverlays = [];
+  const markedRoots = [];
+  const markedKeepNodes = [];
+  const markedVideos = [];
+  const markedFrames = [];
+  const injectedStyleNodes = [];
+
+  function ensureStyleInRoot(rootNode, cssText) {
+    try {
+      if (!rootNode) return;
+      if (rootNode.nodeType === 9) {
+        if (rootNode.getElementById && rootNode.getElementById(FS_STYLE_ID)) return;
+        const parent = rootNode.head || rootNode.documentElement;
+        if (!parent) return;
+        const style = rootNode.createElement('style');
+        style.id = FS_STYLE_ID;
+        style.textContent = cssText;
+        parent.appendChild(style);
+        injectedStyleNodes.push(style);
+        return;
+      }
+      if (rootNode.querySelector && rootNode.querySelector('#' + FS_STYLE_ID)) return;
+      const docOwner = rootNode.ownerDocument || document;
+      const style = docOwner.createElement('style');
+      style.id = FS_STYLE_ID;
+      style.textContent = cssText;
+      rootNode.appendChild(style);
+      injectedStyleNodes.push(style);
+    } catch (_) {}
+  }
+
+  function removeAllInjectedStyles() {
+    try {
+      const topStyle = document.getElementById(FS_STYLE_ID);
+      if (topStyle && topStyle.parentNode) topStyle.parentNode.removeChild(topStyle);
+    } catch (_) {}
+    while (injectedStyleNodes.length > 0) {
+      const s = injectedStyleNodes.pop();
+      try { if (s && s.parentNode) s.parentNode.removeChild(s); } catch (_) {}
+    }
+  }
+
+  function collectMediaTargets(root, videosOut, framesOut, shadowRootsOut, docsOut, seenNodes) {
+    if (!root || videosOut.length + framesOut.length >= 64) return;
+    try {
+      if (root.nodeType === 9 && docsOut.indexOf(root) === -1) docsOut.push(root);
+      if (root.localName === 'video' && seenNodes.indexOf(root) === -1) {
+        seenNodes.push(root);
+        videosOut.push(root);
+      } else if (root.localName === 'iframe' && seenNodes.indexOf(root) === -1) {
+        seenNodes.push(root);
+        framesOut.push(root);
+      }
+      if (root.querySelectorAll) {
+        const directVideos = root.querySelectorAll('video');
+        for (let i = 0; i < directVideos.length && videosOut.length < 32; i++) {
+          if (seenNodes.indexOf(directVideos[i]) === -1) {
+            seenNodes.push(directVideos[i]);
+            videosOut.push(directVideos[i]);
+          }
+        }
+        const frames = root.querySelectorAll('iframe');
+        for (let f = 0; f < frames.length && framesOut.length < 32; f++) {
+          const fr = frames[f];
+          if (seenNodes.indexOf(fr) === -1) {
+            seenNodes.push(fr);
+            framesOut.push(fr);
+          }
+          try {
+            const doc = fr.contentDocument;
+            if (doc) collectMediaTargets(doc, videosOut, framesOut, shadowRootsOut, docsOut, seenNodes);
+          } catch (_) {}
+        }
+        const all = root.querySelectorAll('*');
+        for (let k = 0; k < all.length && k < 1024; k++) {
+          const sr = all[k].shadowRoot;
+          if (sr) {
+            if (shadowRootsOut.indexOf(sr) === -1) shadowRootsOut.push(sr);
+            collectMediaTargets(sr, videosOut, framesOut, shadowRootsOut, docsOut, seenNodes);
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  function markRootNode(el) {
+    if (!el || !el.setAttribute) return;
+    try {
+      if (el.getAttribute(FS_ROOT_ATTR) !== '1') {
+        el.setAttribute(FS_ROOT_ATTR, '1');
+      }
+      if (markedRoots.indexOf(el) === -1) markedRoots.push(el);
+    } catch (_) {}
+  }
+
+  function markKeepNode(el) {
+    if (!el || !el.setAttribute) return;
+    try {
+      if (el.getAttribute(FS_KEEP_ATTR) !== '1') {
+        el.setAttribute(FS_KEEP_ATTR, '1');
+      }
+      if (markedKeepNodes.indexOf(el) === -1) markedKeepNodes.push(el);
+    } catch (_) {}
+  }
+
+  function markKeepAncestors(el, stopRoot) {
+    let cur = el;
+    let steps = 0;
+    while (cur && steps++ < 128) {
+      if (cur.nodeType === 1) {
+        markKeepNode(cur);
+        if (cur === stopRoot) break;
+      }
+      if (cur.parentElement) {
+        cur = cur.parentElement;
+      } else {
+        const rootNode = cur.getRootNode ? cur.getRootNode() : null;
+        if (rootNode && rootNode.host) {
+          ensureStyleInRoot(rootNode, FS_SHADOW_CSS);
+          if (fsObserver) {
+            try {
+              fsObserver.observe(rootNode, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['controls', 'style', 'class', 'hidden'],
+              });
+            } catch (_) {}
+          }
+          cur = rootNode.host;
+        } else if (rootNode && rootNode.nodeType === 9 && rootNode !== document) {
+          ensureStyleInRoot(rootNode, FS_DOC_CSS);
+          let fe = null;
+          try { fe = rootNode.defaultView && rootNode.defaultView.frameElement; } catch (_) {}
+          cur = fe || null;
+        } else {
+          cur = null;
+        }
+      }
+    }
+  }
+
+  function hideNonKeepElementInline(el) {
+    if (!el || !el.style || el.nodeType !== 1) return;
+    const tag = el.localName || '';
+    if (Object.prototype.hasOwnProperty.call(FS_IGNORE_TAGS, tag)) return;
+    try {
+      if (el.getAttribute && (el.getAttribute(FS_KEEP_ATTR) === '1' || el.getAttribute(FS_ROOT_ATTR) === '1')) return;
+      let tracked = false;
+      for (let i = 0; i < hiddenCustomOverlays.length; i++) {
+        if (hiddenCustomOverlays[i].el === el) {
+          tracked = true;
+          break;
+        }
+      }
+      if (!tracked) {
+        hiddenCustomOverlays.push({
+          el,
+          display: el.style.getPropertyValue('display') || '',
+          displayPrio: el.style.getPropertyPriority('display') || '',
+          visibility: el.style.getPropertyValue('visibility') || '',
+          visibilityPrio: el.style.getPropertyPriority('visibility') || '',
+        });
+      }
+      if (el.style.getPropertyValue('display') !== 'none' || el.style.getPropertyPriority('display') !== 'important') {
+        el.style.setProperty('display', 'none', 'important');
+      }
+      if (el.style.getPropertyValue('visibility') !== 'hidden' || el.style.getPropertyPriority('visibility') !== 'important') {
+        el.style.setProperty('visibility', 'hidden', 'important');
+      }
+    } catch (_) {}
+  }
+
+  function hideBoundaryChildren(parentNode) {
+    if (!parentNode || !parentNode.children) return;
+    const kids = parentNode.children;
+    for (let i = 0; i < kids.length; i++) {
+      const child = kids[i];
+      if (!child || child.nodeType !== 1) continue;
+      if (child.getAttribute && child.getAttribute(FS_KEEP_ATTR) === '1') {
+        hideBoundaryChildren(child);
+        if (child.shadowRoot) {
+          hideBoundaryChildren(child.shadowRoot);
+        }
+      } else {
+        hideNonKeepElementInline(child);
+      }
+    }
+  }
+
+  function clearMarkedMedia() {
+    while (markedVideos.length > 0) {
+      const v = markedVideos.pop();
+      try { if (v && v.removeAttribute) v.removeAttribute(FS_VIDEO_ATTR); } catch (_) {}
+    }
+    while (markedFrames.length > 0) {
+      const f = markedFrames.pop();
+      try { if (f && f.removeAttribute) f.removeAttribute(FS_FRAME_ATTR); } catch (_) {}
+    }
+  }
+
+  function syncMarkedMedia(primaryVideo, primaryFrame) {
+    for (let i = markedVideos.length - 1; i >= 0; i--) {
+      if (markedVideos[i] !== primaryVideo) {
+        const old = markedVideos.splice(i, 1)[0];
+        try { if (old && old.removeAttribute) old.removeAttribute(FS_VIDEO_ATTR); } catch (_) {}
+      }
+    }
+    for (let i = markedFrames.length - 1; i >= 0; i--) {
+      if (markedFrames[i] !== primaryFrame) {
+        const old = markedFrames.splice(i, 1)[0];
+        try { if (old && old.removeAttribute) old.removeAttribute(FS_FRAME_ATTR); } catch (_) {}
+      }
+    }
+    if (primaryVideo && primaryVideo.setAttribute) {
+      try {
+        if (primaryVideo.getAttribute(FS_VIDEO_ATTR) !== '1') {
+          primaryVideo.setAttribute(FS_VIDEO_ATTR, '1');
+        }
+        if (markedVideos.indexOf(primaryVideo) === -1) markedVideos.push(primaryVideo);
+      } catch (_) {}
+    } else if (primaryFrame && primaryFrame.setAttribute) {
+      try {
+        if (primaryFrame.getAttribute(FS_FRAME_ATTR) !== '1') {
+          primaryFrame.setAttribute(FS_FRAME_ATTR, '1');
+        }
+        if (markedFrames.indexOf(primaryFrame) === -1) markedFrames.push(primaryFrame);
+      } catch (_) {}
+    }
+  }
+
+  function notifyFullscreenVideoEnded() {
+    if (IS_TOP_FRAME) {
+      reply({ type: 'fullscreenVideoEnded', sessionToken });
+    } else {
+      try {
+        if (browser && browser.runtime && browser.runtime.sendMessage) {
+          browser.runtime.sendMessage({ type: 'subframeVideoEnded' }).catch(() => {});
+        }
+      } catch (_) {}
+    }
+  }
+
+  let fsTrackHref = '';
+  let fsTrackSrc = '';
+  let fsTrackDuration = 0;
+  let fsTrackReachedNearEnd = false;
+  let fsTrackEndSignaled = false;
+
+  function resetFsPlaybackTracker() {
+    fsTrackHref = '';
+    fsTrackSrc = '';
+    fsTrackDuration = 0;
+    fsTrackReachedNearEnd = false;
+    fsTrackEndSignaled = false;
+  }
+
+  function observeFsPlaybackProgress(v) {
+    if (!fsNativeControlsHidden || !v || v.localName !== 'video') return;
+    if (v.__esvLoopEnabled) {
+      fsTrackReachedNearEnd = false;
+      fsTrackEndSignaled = false;
+      return;
+    }
+    const href = String(location.href || '');
+    const src = String(v.currentSrc || v.src || '');
+    const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+    const pos = Number.isFinite(v.currentTime) && v.currentTime >= 0 ? v.currentTime : 0;
+
+    if (fsTrackReachedNearEnd && !fsTrackEndSignaled) {
+      const switchedVideo = (fsTrackHref && href !== fsTrackHref) ||
+        (fsTrackSrc && src && src !== fsTrackSrc) ||
+        (fsTrackDuration > 2.0 && dur > 2.0 && Math.abs(dur - fsTrackDuration) > 1.0);
+      const wrappedToStart = fsTrackDuration > 2.0 && pos < 1.0;
+      if (switchedVideo || wrappedToStart) {
+        fsTrackEndSignaled = true;
+        fsTrackReachedNearEnd = false;
+        notifyFullscreenVideoEnded();
+      }
+    }
+
+    if (dur > 2.0 && pos >= dur - 2.5) {
+      fsTrackReachedNearEnd = true;
+    } else if (pos < dur - 4.0) {
+      fsTrackReachedNearEnd = false;
+      fsTrackEndSignaled = false;
+    }
+    if (v.ended || (v.paused && dur > 1.5 && pos >= dur - 0.35)) {
+      if (!fsTrackEndSignaled) {
+        fsTrackEndSignaled = true;
+        notifyFullscreenVideoEnded();
+      }
+    }
+    fsTrackHref = href;
+    if (src) fsTrackSrc = src;
+    if (dur > 0) fsTrackDuration = dur;
+  }
+
+  function onFsMediaEvent(evt) {
+    if (!fsNativeControlsHidden) return;
+    applyFullscreenControlSuppression(true);
+    scheduleFsResync();
+    const target = evt && evt.target ? evt.target : null;
+    if (target && target.localName === 'video') {
+      observeFsPlaybackProgress(target);
+    }
+  }
+
+  function onFsTimeUpdate(evt) {
+    if (!fsNativeControlsHidden) return;
+    const target = evt && evt.target ? evt.target : null;
+    if (!target || target.localName !== 'video') return;
+    observeFsPlaybackProgress(target);
+  }
+
+  function onFsMediaEnded(evt) {
+    if (!fsNativeControlsHidden) return;
+    onFsMediaEvent(evt);
+    const target = evt && evt.target ? evt.target : null;
+    if (!target || target.localName !== 'video') return;
+    if (target.__esvLoopEnabled) return;
+    const active = findActiveVideo();
+    if (!active || active === target) {
+      fsTrackEndSignaled = true;
+      notifyFullscreenVideoEnded();
+    }
+  }
+
+  function attachFsMediaListeners() {
+    if (fsMediaListenersAttached) return;
+    fsMediaListenersAttached = true;
+    resetFsPlaybackTracker();
+    try {
+      document.addEventListener('pause', onFsMediaEvent, true);
+      document.addEventListener('play', onFsMediaEvent, true);
+      document.addEventListener('timeupdate', onFsTimeUpdate, true);
+      document.addEventListener('ended', onFsMediaEnded, true);
+    } catch (_) {}
+  }
+
+  function detachFsMediaListeners() {
+    if (!fsMediaListenersAttached) return;
+    fsMediaListenersAttached = false;
+    resetFsPlaybackTracker();
+    try {
+      document.removeEventListener('pause', onFsMediaEvent, true);
+      document.removeEventListener('play', onFsMediaEvent, true);
+      document.removeEventListener('timeupdate', onFsTimeUpdate, true);
+      document.removeEventListener('ended', onFsMediaEnded, true);
+    } catch (_) {}
+  }
+
+  function ensureFsObserver(targetRoot) {
+    if (typeof MutationObserver === 'undefined' || !targetRoot) return;
+    if (!fsObserver) {
+      fsObserver = new MutationObserver(() => {
+        if (!fsNativeControlsHidden || fsSyncRunning) return;
+        scheduleFsResync();
+      });
+    } else {
+      try { fsObserver.disconnect(); } catch (_) {}
+    }
+    try {
+      const isVideoOnly = targetRoot.localName === 'video';
+      fsObserver.observe(
+        targetRoot,
+        isVideoOnly
+          ? { attributes: true, attributeFilter: ['controls', 'style', 'class'] }
+          : { childList: true, subtree: true, attributes: true, attributeFilter: ['controls', 'style', 'class', 'hidden'] },
+      );
+    } catch (_) {}
+  }
+
+  function disconnectFsObserver() {
+    if (fsObserver) {
+      try { fsObserver.disconnect(); } catch (_) {}
+      fsObserver = null;
+    }
+  }
+
+  function clearFsTimers() {
+    if (fsResyncTimer !== null) {
+      clearTimeout(fsResyncTimer);
+      fsResyncTimer = null;
+    }
+    if (fsCatchupTimer !== null) {
+      clearTimeout(fsCatchupTimer);
+      fsCatchupTimer = null;
+    }
+    if (fsCatchupTimer2 !== null) {
+      clearTimeout(fsCatchupTimer2);
+      fsCatchupTimer2 = null;
+    }
+  }
+
+  function scheduleFsResync() {
+    if (!fsNativeControlsHidden || fsResyncTimer !== null) return;
+    fsResyncTimer = setTimeout(() => {
+      fsResyncTimer = null;
+      if (fsNativeControlsHidden) applyFullscreenControlSuppression(true);
+    }, 16);
+  }
+
+  function applyFullscreenControlSuppression(hide) {
+    if (fsSyncRunning) return;
+    fsSyncRunning = true;
+    try {
+      if (hide) {
+        fsNativeControlsHidden = true;
+        ensureStyleInRoot(document, FS_DOC_CSS);
+        attachFsMediaListeners();
+        const fs = document.fullscreenElement || document.webkitFullscreenElement;
+        const videos = [];
+        const frames = [];
+        const shadowRoots = [];
+        const docs = [document];
+        if (fs) {
+          collectMediaTargets(fs, videos, frames, shadowRoots, docs, []);
+        }
+        if (videos.length === 0) {
+          collectMediaTargets(document, videos, frames, shadowRoots, docs, []);
+        }
+        for (let d = 0; d < docs.length; d++) {
+          ensureStyleInRoot(docs[d], FS_DOC_CSS);
+        }
+        for (let s = 0; s < shadowRoots.length; s++) {
+          ensureStyleInRoot(shadowRoots[s], FS_SHADOW_CSS);
+        }
+        for (let i = 0; i < videos.length; i++) {
+          const v = videos[i];
+          if (!v.__esvControlsSuppressed) {
+            v.__esvControlsSuppressed = true;
+            v.__esvOrigControlsAttr = Boolean(v.hasAttribute && v.hasAttribute('controls'));
+            v.__esvOrigControlsProp = Boolean(v.controls);
+            suppressedVideos.push(v);
+          }
+          try { if (v.controls) v.controls = false; } catch (_) {}
+          try { if (v.hasAttribute && v.hasAttribute('controls')) v.removeAttribute('controls'); } catch (_) {}
+        }
+        const candidateRoot = fs || (!IS_TOP_FRAME && videos.length > 0 ? (document.body || document.documentElement) : null);
+        if (candidateRoot) {
+          ensureFsObserver(candidateRoot);
+          if (candidateRoot.localName === 'video') {
+            syncMarkedMedia(candidateRoot, null);
+          } else if (candidateRoot.localName === 'iframe') {
+            syncMarkedMedia(null, candidateRoot);
+          } else {
+            const rootVideos = [];
+            const rootFrames = [];
+            const rootShadows = [];
+            const rootDocs = [];
+            collectMediaTargets(candidateRoot, rootVideos, rootFrames, rootShadows, rootDocs, []);
+            if (rootVideos.length > 0 || rootFrames.length > 0) {
+              markRootNode(candidateRoot);
+              for (let i = 0; i < rootVideos.length; i++) {
+                markKeepAncestors(rootVideos[i], candidateRoot);
+              }
+              for (let i = 0; i < rootFrames.length; i++) {
+                markKeepAncestors(rootFrames[i], candidateRoot);
+              }
+              hideBoundaryChildren(candidateRoot);
+              const bestVideo = rootVideos.length > 0 ? pickBestVideo(rootVideos) : null;
+              syncMarkedMedia(bestVideo, bestVideo ? null : (rootFrames[0] || null));
+            }
+          }
+        }
+      } else {
+        fsNativeControlsHidden = false;
+        clearFsTimers();
+        disconnectFsObserver();
+        detachFsMediaListeners();
+        removeAllInjectedStyles();
+        clearMarkedMedia();
+        while (hiddenCustomOverlays.length > 0) {
+          const entry = hiddenCustomOverlays.pop();
+          if (!entry || !entry.el || !entry.el.style) continue;
+          try {
+            if (entry.display) entry.el.style.setProperty('display', entry.display, entry.displayPrio);
+            else entry.el.style.removeProperty('display');
+            if (entry.visibility) entry.el.style.setProperty('visibility', entry.visibility, entry.visibilityPrio);
+            else entry.el.style.removeProperty('visibility');
+          } catch (_) {}
+        }
+        while (markedRoots.length > 0) {
+          const r = markedRoots.pop();
+          try { if (r && r.removeAttribute) r.removeAttribute(FS_ROOT_ATTR); } catch (_) {}
+        }
+        while (markedKeepNodes.length > 0) {
+          const n = markedKeepNodes.pop();
+          try { if (n && n.removeAttribute) n.removeAttribute(FS_KEEP_ATTR); } catch (_) {}
+        }
+        while (suppressedVideos.length > 0) {
+          const v = suppressedVideos.pop();
+          if (!v) continue;
+          const hadProp = Boolean(v.__esvOrigControlsProp);
+          const hadAttr = Boolean(v.__esvOrigControlsAttr);
+          delete v.__esvControlsSuppressed;
+          delete v.__esvOrigControlsProp;
+          delete v.__esvOrigControlsAttr;
+          try { v.controls = hadProp || hadAttr; } catch (_) {}
+          try { if (hadAttr && v.setAttribute) v.setAttribute('controls', ''); } catch (_) {}
+        }
+      }
+    } catch (_) {
+    } finally {
+      if (fsObserver && typeof fsObserver.takeRecords === 'function') {
+        try { fsObserver.takeRecords(); } catch (_) {}
+      }
+      fsSyncRunning = false;
+    }
   }
 
   try {
-    browser.runtime.sendMessage({
-      type: 'bindTab',
-      sessionToken,
-      isPrivate: Boolean(browser.extension && browser.extension.inIncognitoContext),
-      href: String(location.href || '').substring(0, 8192),
-    });
+    const syncFsControls = () => {
+      const active = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      applyFullscreenControlSuppression(active);
+      if (active) {
+        if (fsCatchupTimer !== null) clearTimeout(fsCatchupTimer);
+        if (fsCatchupTimer2 !== null) clearTimeout(fsCatchupTimer2);
+        fsCatchupTimer = setTimeout(() => {
+          fsCatchupTimer = null;
+          if (fsNativeControlsHidden || document.fullscreenElement || document.webkitFullscreenElement) {
+            applyFullscreenControlSuppression(true);
+          }
+        }, 80);
+        fsCatchupTimer2 = setTimeout(() => {
+          fsCatchupTimer2 = null;
+          if (fsNativeControlsHidden || document.fullscreenElement || document.webkitFullscreenElement) {
+            applyFullscreenControlSuppression(true);
+          }
+        }, 250);
+      }
+    };
+    document.addEventListener('fullscreenchange', syncFsControls);
+    document.addEventListener('webkitfullscreenchange', syncFsControls);
   } catch (_) {}
 
-  function reply(payload) {
-    if (!port) return;
+  function forwardCommandToSubframes(msg) {
     try {
-      port.postMessage(payload);
+      if (!browser || !browser.runtime || !browser.runtime.sendMessage) {
+        return Promise.resolve(null);
+      }
+      return browser.runtime.sendMessage({
+        type: 'forwardFsCmd',
+        cmd: msg.cmd,
+        hidden: Boolean(msg.hidden),
+        paused: Boolean(msg.paused),
+        awaitPlaying: Boolean(msg.awaitPlaying),
+        seconds: typeof msg.seconds === 'number' ? msg.seconds : 0,
+        loop: Boolean(msg.loop),
+      }).catch(() => null);
+    } catch (_) {
+      return Promise.resolve(null);
+    }
+  }
+
+  function awaitVideoResumePaint(v, startTime) {
+    return new Promise((resolve) => {
+      let settled = false;
+      let timerId = null;
+      let rvfcId = null;
+      let firstMediaTime = null;
+      let rvfcCount = 0;
+      const cleanup = () => {
+        if (timerId !== null) {
+          try { clearTimeout(timerId); } catch (_) {}
+          timerId = null;
+        }
+        if (rvfcId !== null && typeof v.cancelVideoFrameCallback === 'function') {
+          try { v.cancelVideoFrameCallback(rvfcId); } catch (_) {}
+          rvfcId = null;
+        }
+        try { v.removeEventListener('timeupdate', onProgress); } catch (_) {}
+        try { v.removeEventListener('playing', onProgress); } catch (_) {}
+      };
+      const finishAfterRaf = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        const raf = typeof window.requestAnimationFrame === 'function'
+          ? window.requestAnimationFrame
+          : (cb) => setTimeout(cb, 16);
+        raf(() => raf(() => resolve(readVideoState(v, false))));
+      };
+      const onProgress = () => {
+        if (settled || v.paused || v.ended || v.readyState < 2) return;
+        if (Number.isFinite(v.currentTime) && v.currentTime > startTime + 0.03) {
+          finishAfterRaf();
+        }
+      };
+      timerId = setTimeout(finishAfterRaf, 1200);
+      if (typeof v.requestVideoFrameCallback === 'function') {
+        const onFrame = (_now, metadata) => {
+          if (settled) return;
+          rvfcCount += 1;
+          const mediaTime = metadata && typeof metadata.mediaTime === 'number' ? metadata.mediaTime : v.currentTime;
+          if (firstMediaTime === null) firstMediaTime = mediaTime;
+          if (!v.paused && !v.ended && (rvfcCount >= 3 || (rvfcCount >= 2 && mediaTime > firstMediaTime + 0.015))) {
+            rvfcId = null;
+            finishAfterRaf();
+            return;
+          }
+          rvfcId = v.requestVideoFrameCallback(onFrame);
+        };
+        try {
+          rvfcId = v.requestVideoFrameCallback(onFrame);
+        } catch (_) {}
+      }
+      try {
+        v.addEventListener('timeupdate', onProgress);
+        v.addEventListener('playing', onProgress);
+      } catch (_) {}
+    });
+  }
+
+  function executeVideoCommand(msg) {
+    if (fsNativeControlsHidden || document.fullscreenElement || document.webkitFullscreenElement) {
+      applyFullscreenControlSuppression(true);
+    }
+    const v = findActiveVideo();
+    if (!v) return null;
+    if (msg.cmd === 'getVideoState') {
+      return readVideoState(v);
+    }
+    if (msg.cmd === 'toggleVideoPlayPause') {
+      let nextPaused = false;
+      if (v.paused || v.ended) {
+        nextPaused = false;
+        try {
+          if (v.ended || (Number.isFinite(v.duration) && v.duration > 0 && v.currentTime >= v.duration - 0.15)) {
+            v.currentTime = 0;
+          }
+          const p = v.play();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } catch (_) {}
+      } else {
+        nextPaused = true;
+        try { v.pause(); } catch (_) {}
+      }
+      if (fsNativeControlsHidden || document.fullscreenElement || document.webkitFullscreenElement) {
+        applyFullscreenControlSuppression(true);
+        scheduleFsResync();
+      }
+      return readVideoState(v, nextPaused);
+    }
+    if (msg.cmd === 'setVideoPaused') {
+      const desiredPaused = Boolean(msg.paused);
+      const startTime = Number.isFinite(v.currentTime) ? v.currentTime : 0;
+      if (desiredPaused) {
+        try { v.pause(); } catch (_) {}
+      } else {
+        try {
+          if (v.ended || (Number.isFinite(v.duration) && v.duration > 0 && v.currentTime >= v.duration - 0.15)) {
+            v.currentTime = 0;
+          }
+          const p = v.play();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } catch (_) {}
+      }
+      if (fsNativeControlsHidden || document.fullscreenElement || document.webkitFullscreenElement) {
+        applyFullscreenControlSuppression(true);
+        scheduleFsResync();
+      }
+      if (!desiredPaused && msg.awaitPlaying) {
+        return awaitVideoResumePaint(v, startTime);
+      }
+      return readVideoState(v, desiredPaused);
+    }
+    if (msg.cmd === 'seekVideo') {
+      const raw = typeof msg.seconds === 'number' && Number.isFinite(msg.seconds) ? msg.seconds : 0;
+      const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : raw;
+      const clamped = Math.max(0, Math.min(raw, dur));
+      try { v.currentTime = clamped; } catch (_) {}
+      return readVideoState(v);
+    }
+    if (msg.cmd === 'setVideoLoop') {
+      applyLoopState(v, Boolean(msg.loop));
+      return readVideoState(v);
+    }
+    return null;
+  }
+
+  if (!IS_TOP_FRAME) {
+    try {
+      if (browser && browser.runtime && browser.runtime.onMessage) {
+        browser.runtime.onMessage.addListener((msg) => {
+          if (!msg || typeof msg !== 'object' || msg.type !== 'esvSubframeFsCmd') return;
+          if (msg.cmd === 'setFullscreenControlsHidden') {
+            applyFullscreenControlSuppression(Boolean(msg.hidden));
+            return;
+          }
+          const state = executeVideoCommand(msg);
+          if (state) return Promise.resolve(state);
+        });
+      }
+    } catch (_) {}
+  } else {
+    try {
+      if (browser && browser.runtime && browser.runtime.onMessage) {
+        browser.runtime.onMessage.addListener((msg) => {
+          if (!msg || typeof msg !== 'object' || msg.type !== 'esvTopFsVideoEnded') return;
+          if (fsNativeControlsHidden || document.fullscreenElement || document.webkitFullscreenElement) {
+            reply({ type: 'fullscreenVideoEnded', sessionToken });
+          }
+        });
+      }
     } catch (_) {}
   }
 
   function handleCommand(msg) {
-    if (!msg || typeof msg !== 'object') return;
+    if (!IS_TOP_FRAME || !msg || typeof msg !== 'object') return;
     const reqId = typeof msg.reqId === 'string' ? msg.reqId : '';
     if (!reqId) return;
     if (msg.cmd === 'checkVideoPresence') {
@@ -44,6 +966,27 @@
     }
     if (msg.cmd === 'inspectPageSave') {
       reply({ type: 'saveInspectResult', reqId, payload: inspectPageSave() });
+      return;
+    }
+    if (msg.cmd === 'setFullscreenControlsHidden') {
+      applyFullscreenControlSuppression(Boolean(msg.hidden));
+      forwardCommandToSubframes(msg);
+      reply({ type: 'fullscreenControlsResult', reqId, ok: true });
+      return;
+    }
+    if (msg.cmd === 'getVideoState' || msg.cmd === 'toggleVideoPlayPause' ||
+        msg.cmd === 'setVideoPaused' || msg.cmd === 'seekVideo' || msg.cmd === 'setVideoLoop') {
+      const localState = executeVideoCommand(msg);
+      if (localState) {
+        Promise.resolve(localState).then((resolved) => {
+          reply({ type: 'videoStateResult', reqId, state: JSON.stringify(resolved) });
+        });
+        return;
+      }
+      forwardCommandToSubframes(msg).then((subState) => {
+        const finalState = subState && typeof subState === 'object' ? subState : readVideoState(null);
+        reply({ type: 'videoStateResult', reqId, state: JSON.stringify(finalState) });
+      });
       return;
     }
     if (msg.cmd === 'extractOuterHtml') {

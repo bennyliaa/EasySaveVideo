@@ -357,6 +357,9 @@ class BoundedSiteVideoCrawler private constructor(
                 pagesScanned = baseScanned,
                 pageBudget = baseScanned + roundBudget,
                 items = emptyList(),
+                hasMorePages = continuation.remainingTasks.isNotEmpty(),
+                continuation = continuation,
+                remainingQueueCount = continuation.remainingTasks.size,
             )
         }
         if (continuation.remainingTasks.isEmpty()) {

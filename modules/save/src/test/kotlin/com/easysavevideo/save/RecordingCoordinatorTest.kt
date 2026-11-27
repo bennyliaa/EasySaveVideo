@@ -587,4 +587,113 @@ class RecordingCoordinatorTest {
         assertEquals(1, h.captureCalls); assertEquals(1, h.verifierCalls); assertEquals(0, h.networkCalls)
     }
 
+    @Test fun longRecordingCumulativeMuxerDriftPassesWithinBoundsAndRejectsExcess() {
+        val boundary = RecordingResumeBoundary(sampleIndex = 607L, ptsUs = 17_650_000L)
+        val longVideo = RecordingTrackEvidence(
+            sampleCount = 2910L,
+            firstPtsUs = 0L,
+            lastPtsUs = 88_300_000L,
+            lastDurationUs = 33_333L,
+            syncSampleCount = 60L,
+            firstSampleIsKeyFrame = true,
+        )
+        val longExpectation = RecordingArtifactExpectation(
+            descriptor = descriptor,
+            actualProfile = descriptor.requestedProfile,
+            audioOutcome = RecordingAudioOutcome.NO_AUDIO_REQUESTED,
+            stopReason = RecordingStopReason.USER_STOP,
+            video = longVideo,
+            audio = null,
+            effectiveDurationUs = 88_333_333L,
+            bytesWritten = 1024L,
+            resumeBoundaries = listOf(boundary),
+        )
+        val longTransfer = TransferResult("capture", 1024L, "video/mp4", 1024L, recordingExpectation = longExpectation)
+        assertEquals(100L, recordingTimestampToleranceUs(30L))
+        assertEquals(5_000L, recordingTimestampToleranceUs(2910L))
+
+        val driftedBoundary = RecordingResumeBoundary(sampleIndex = 607L, ptsUs = 17_650_150L)
+        val driftedVideo = RecordingTrackEvidence(
+            sampleCount = 2910L,
+            firstPtsUs = 0L,
+            lastPtsUs = longVideo.lastPtsUs + 380L,
+            lastDurationUs = 33_333L,
+            syncSampleCount = 60L,
+            firstSampleIsKeyFrame = true,
+        )
+        val accepted = Harness(
+            block = { longTransfer },
+            verify = {
+                VerificationEvidence(
+                    artifactId = it.artifactId,
+                    sizeBytes = 1024L,
+                    sha256 = "a".repeat(64),
+                    containerIsMp4 = true,
+                    videoTrackCount = 1,
+                    audioTrackCount = 0,
+                    durationMillis = 88_334L,
+                    width = 1280,
+                    height = 720,
+                    encrypted = false,
+                    decodedPositions = DecodePosition.entries.toSet(),
+                    audioTrackReadable = false,
+                    recordingProof = RecordingVerificationProof(
+                        video = driftedVideo,
+                        audio = null,
+                        videoMimeType = "video/avc",
+                        audioMimeType = null,
+                        audioSampleRate = null,
+                        audioChannelCount = null,
+                        terminalVideoOutputTimeUs = longVideo.lastPtsUs + 380L,
+                        videoOutputEos = true,
+                        decodedResumeBoundaries = listOf(driftedBoundary),
+                    ),
+                )
+            },
+        )
+        assertEquals(TaskState.SUCCEEDED, accepted.run().task.state)
+
+        val excessiveVideo = RecordingTrackEvidence(
+            sampleCount = 2910L,
+            firstPtsUs = 0L,
+            lastPtsUs = longVideo.lastPtsUs + 6_000L,
+            lastDurationUs = 33_333L,
+            syncSampleCount = 60L,
+            firstSampleIsKeyFrame = true,
+        )
+        val rejected = Harness(
+            block = { longTransfer },
+            verify = {
+                VerificationEvidence(
+                    artifactId = it.artifactId,
+                    sizeBytes = 1024L,
+                    sha256 = "a".repeat(64),
+                    containerIsMp4 = true,
+                    videoTrackCount = 1,
+                    audioTrackCount = 0,
+                    durationMillis = 88_339L,
+                    width = 1280,
+                    height = 720,
+                    encrypted = false,
+                    decodedPositions = DecodePosition.entries.toSet(),
+                    audioTrackReadable = false,
+                    recordingProof = RecordingVerificationProof(
+                        video = excessiveVideo,
+                        audio = null,
+                        videoMimeType = "video/avc",
+                        audioMimeType = null,
+                        audioSampleRate = null,
+                        audioChannelCount = null,
+                        terminalVideoOutputTimeUs = longVideo.lastPtsUs + 6_000L,
+                        videoOutputEos = true,
+                        decodedResumeBoundaries = listOf(boundary),
+                    ),
+                )
+            },
+        )
+        val rejectedRecord = rejected.run()
+        assertEquals(TaskState.FAILED, rejectedRecord.task.state)
+        assertEquals(SaveError.INVALID_MEDIA, rejectedRecord.error)
+    }
+
 }

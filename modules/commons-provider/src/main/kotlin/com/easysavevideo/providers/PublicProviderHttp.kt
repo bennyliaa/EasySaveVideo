@@ -157,6 +157,26 @@ internal class PublicProviderHttpClient(
         parse = parse,
     )
 
+    fun executeJsonOrTextGet(
+        uri: URI,
+        headers: Map<String, String>,
+        operation: DiscoveryOperation,
+        allowedRedirectHosts: Set<String> = emptySet(),
+        parse: (ByteArray, () -> Unit) -> ProviderPage,
+    ): ProviderPage = executeGet(
+        initialUri = uri,
+        requestHeaders = headers,
+        allowedRedirectHosts = allowedRedirectHosts,
+        operation = operation,
+        validateContentType = { parts ->
+            val mediaType = parts?.firstOrNull()
+            mediaType == "application/json" || mediaType == "text/html" ||
+                mediaType == "text/plain" || mediaType == "text/javascript"
+        },
+    ) { rawBytes, _, check ->
+        parse(rawBytes, check)
+    }
+
     private fun executeGet(
         initialUri: URI,
         requestHeaders: Map<String, String>,
@@ -185,7 +205,7 @@ internal class PublicProviderHttpClient(
             val maximumBytes = minOf(MAX_BODY_BYTES, operation.context.resourceBudget.maxBytes ?: Long.MAX_VALUE)
             if (maximumBytes < 1L) throw DiscoveryFailure(DiscoveryError.RESPONSE_TOO_LARGE)
             var currentUri = initialUri
-            var redirectsRemaining = if (allowedRedirectHosts.isEmpty()) 0 else 1
+            var redirectsRemaining = if (allowedRedirectHosts.isEmpty()) 0 else MAX_REDIRECTS
             while (true) {
                 check()
                 val remaining = (deadline - clock.nowMillis()).coerceAtLeast(1L)
@@ -438,6 +458,7 @@ internal class PublicProviderHttpClient(
         const val MAX_BODY_BYTES = 2L * 1024 * 1024
         const val MAX_CONNECT_MILLIS = 5_000L
         const val MAX_DEADLINE_MILLIS = 15_000L
+        private const val MAX_REDIRECTS = 3
         private const val USER_AGENT = "EasySaveVideo/1.0"
         private val HEADER_NAME_REGEX = Regex("[A-Za-z0-9-]{1,128}")
         private val TRACKED_HEADERS = setOf("content-type", "content-length", "content-encoding", "retry-after", "location")
@@ -459,7 +480,7 @@ internal class PublicProviderHttpClient(
             val builder = (base?.newBuilder() ?: OkHttpClient.Builder().apply {
                 installSystemTlsWithoutClientCredentials(this)
                 proxy(Proxy.NO_PROXY)
-                connectionPool(ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
+                connectionPool(ConnectionPool(2, 30, TimeUnit.SECONDS))
             })
                 .cookieJar(CookieJar.NO_COOKIES)
                 .authenticator(Authenticator.NONE)
@@ -467,7 +488,7 @@ internal class PublicProviderHttpClient(
                 .cache(null)
                 .followRedirects(false)
                 .followSslRedirects(false)
-                .retryOnConnectionFailure(false)
+                .retryOnConnectionFailure(true)
                 .connectTimeout(MAX_CONNECT_MILLIS, TimeUnit.MILLISECONDS)
                 .readTimeout(MAX_DEADLINE_MILLIS, TimeUnit.MILLISECONDS)
                 .writeTimeout(MAX_DEADLINE_MILLIS, TimeUnit.MILLISECONDS)
@@ -475,10 +496,19 @@ internal class PublicProviderHttpClient(
                 .dns(object : Dns {
                     override fun lookup(hostname: String): List<InetAddress> {
                         val answers = delegateDns.lookup(hostname)
-                        if (answers.isEmpty() || answers.any { !CommonsUrlPolicy.isPublicAddress(it) }) {
+                        if (answers.isEmpty() || answers.any { addr ->
+                                addr.isAnyLocalAddress || addr.isLoopbackAddress ||
+                                    addr.isLinkLocalAddress || addr.isSiteLocalAddress ||
+                                    (addr.address.size == 4 && !CommonsUrlPolicy.isPublicAddress(addr))
+                            }) {
                             throw UnknownHostException("Non-public address rejected")
                         }
-                        return answers
+                        val publicAnswers = answers.filter(CommonsUrlPolicy::isPublicAddress)
+                            .sortedBy { if (it.address.size == 4) 0 else 1 }
+                        if (publicAnswers.isEmpty()) {
+                            throw UnknownHostException("Non-public address rejected")
+                        }
+                        return publicAnswers
                     }
                 })
                 .addNetworkInterceptor { chain ->

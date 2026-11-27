@@ -52,16 +52,9 @@ class DeclarativeProviderWiringContractTest {
     @Test fun phoneSourcesScreenDisplaysReadOnlyDeclarativeStatusWithoutTouchingTabletBranch() {
         val screen = mainSource("ui/ProviderManagementScreen.kt")
         assertTrue(screen.contains("declarativeStatus: DeclarativeProviderHostStatus = DeclarativeProviderRegistration.status()"))
-        val wideBranch = screen.substringAfter("if (wide) {").substringBefore("} else {")
-        val phoneBranch = screen.substringAfter("} else {").substringBefore("confirmation?.let")
-        assertFalse(wideBranch.contains("DeclarativeProviderSection"))
-        assertTrue(phoneBranch.contains("DeclarativeProviderSection(declarativeStatus)"))
-        val section = screen.substringAfter("@Composable\nprivate fun DeclarativeProviderSection(")
-            .substringBefore("@Composable\nprivate fun ProviderSection(")
-        assertTrue(section.contains("DeclarativeProviderPresentationPolicy.present(status)"))
-        assertTrue(section.contains("ProviderSection("))
-        for (forbidden in listOf("EsvButton(", "Switch(", "Checkbox(", "INTERPRETER_ENABLED =")) {
-            assertFalse(forbidden, section.contains(forbidden))
+        assertFalse(screen.contains("DeclarativeProviderSection"))
+        for (forbidden in listOf("INTERPRETER_ENABLED =")) {
+            assertFalse(forbidden, screen.contains(forbidden))
         }
         val activity = mainSource("MainActivity.kt")
         assertTrue(activity.contains("declarativeStatus = DeclarativeProviderRegistration.status()"))

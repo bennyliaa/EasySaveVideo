@@ -2,7 +2,7 @@ package com.easysavevideo.app.ui.shell
 
 /** Finite compile-time destinations. Arguments never contain page addresses or media. */
 enum class EsvDestination(val route: String) {
-    DISCOVER("discover"), TASKS("tasks"), RECORD("record"), LIBRARY("library"),
+    DISCOVER("discover"), TASKS("tasks"), RECORD("record"), LIBRARY("library"), SAFEBOX("safebox"),
     SETTINGS("settings"), BROWSER("browser"), SOURCES("sources"), EDITOR("editor"), VAULT("vault");
 
     val root: EsvDestination get() = when (this) {
@@ -12,7 +12,7 @@ enum class EsvDestination(val route: String) {
         else -> this
     }
     companion object {
-        val roots = listOf(DISCOVER, TASKS, RECORD, LIBRARY)
+        val roots = listOf(DISCOVER, TASKS, LIBRARY, SAFEBOX)
         fun fromRoute(route: String?) = entries.firstOrNull { it.route == route } ?: DISCOVER
     }
 }

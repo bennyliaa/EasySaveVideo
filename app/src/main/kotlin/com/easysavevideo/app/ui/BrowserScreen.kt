@@ -13,8 +13,13 @@ import com.easysavevideo.app.browser.privacy.PrivateBrowsingPhase
 import com.easysavevideo.app.browser.privacy.privateProfileImeFlags
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -40,6 +45,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.pluralStringResource
 import com.easysavevideo.app.browser.bookmarks.*
@@ -48,10 +55,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.easysavevideo.app.recording.FullscreenRecordingPhase
+import com.easysavevideo.app.recording.FullscreenRecordingPolicy
+import com.easysavevideo.app.recording.FullscreenRecordingUiState
 import com.easysavevideo.app.save.AndroidSaveRuntime
+import com.easysavevideo.app.save.PreviewSeekPolicy
 import com.easysavevideo.app.save.SaveSelectionPanel
 import com.easysavevideo.app.save.SaveSelectionPresentation
 import com.easysavevideo.app.save.SaveSelectionDialog
@@ -73,6 +91,7 @@ import com.easysavevideo.app.entitlements.DevelopmentEntitlementPanel
 import com.easysavevideo.app.theme.*
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.easysavevideo.app.R
 import com.easysavevideo.core.model.*
 
@@ -100,7 +119,6 @@ fun BrowserScreen(
     saveRuntime: AndroidSaveRuntime? = null,
     interactiveJsDialogs: Boolean = true,
     onVideoSearchDraft: ((String) -> Unit)? = null,
-    onRecording: (() -> Unit)? = null,
     newTabInputGeneration: Long = 0,
     canSubmitNewTabInput: (Long) -> Boolean = { false },
     settingsEditable: Boolean = false,
@@ -108,12 +126,20 @@ fun BrowserScreen(
     onPresentationApplied: () -> Unit = {},
     quickPanel: BrowserQuickPanel? = null,
     onQuickPanelHandled: () -> Unit = {},
+    pendingIncognitoUrl: String? = null,
+    onPendingIncognitoUrlConsumed: () -> Unit = {},
     resumeAfterConfiguration: Boolean = false,
     onResumeHandled: () -> Unit = {},
     onPresentationLayout: () -> Unit = {},
     fullscreenLandscape: Boolean = false,
     onToggleFullscreenLandscape: () -> Unit = {},
     onFullscreenSave: () -> Unit = onSave,
+    fullscreenRecordingState: FullscreenRecordingUiState = FullscreenRecordingUiState(),
+    onFullscreenStartRecording: () -> Unit = {},
+    onFullscreenPauseRecording: () -> Unit = {},
+    onFullscreenResumeRecording: () -> Unit = {},
+    onFullscreenStopRecording: () -> Unit = {},
+    onFullscreenDiscardRecording: () -> Unit = {},
     onNavigateBack: (() -> Unit)? = null,
 ) {
     val visuals = LocalEsvVisuals.current
@@ -241,6 +267,14 @@ fun BrowserScreen(
             addressClearToken = addressClearGate.invalidate()
         }
     }
+    val noticePageKey = Triple(selected?.context?.tabId, selected?.epoch, selected?.address?.value?.substringBefore('#'))
+    var lastNoticePageKey by remember { mutableStateOf(noticePageKey) }
+    LaunchedEffect(noticePageKey) {
+        if (noticePageKey != lastNoticePageKey) {
+            lastNoticePageKey = noticePageKey
+            onDismissSaveNotice()
+        }
+    }
     fun go() {
         if (!inputAllowed() || !canNavigateBrowserAddress(selected, browser.state.selectedTab, clearInspectionRevision,
                 browser.saveInspectionRevision, currentClearEnvironment())) return
@@ -285,6 +319,24 @@ fun BrowserScreen(
             }
         }
     }
+    val latestPrivateModeActionAllowed by rememberUpdatedState({ privateModeActionAllowed() })
+    LaunchedEffect(privateMode, pendingIncognitoUrl) {
+        val targetUrl = pendingIncognitoUrl ?: return@LaunchedEffect
+        if (!browser.isPrivateMode) {
+            repeat(24) {
+                if (browser.isPrivateMode) return@repeat
+                if (browser.privateEntryAvailable && latestPrivateModeActionAllowed()) {
+                    focus.clearFocus()
+                    if (browser.enterPrivateMode()) prepareModeChange()
+                }
+                delay(50)
+            }
+        }
+        if (browser.isPrivateMode) {
+            onPendingIncognitoUrlConsumed()
+            browser.navigateFromList(targetUrl)
+        }
+    }
     // After a configuration change the recreated host has the tab but no WebView. Reopen the current
     // ordinary address once through the same guard as "Open or retry address"; inspection is never started.
     // Read the guard of the latest composition: the first one may predate the restored tab.
@@ -301,8 +353,91 @@ fun BrowserScreen(
     }
     val backSelection = saveRuntime?.currentSelectionPresentationIdentity
     val interactiveSaveSelection = saveRuntime?.selection != null && saveRuntime.backgroundSaveInFlight == false
+    var recordingToolbarRevealed by remember { mutableStateOf(false) }
+    var pendingToolbarReveal by remember { mutableStateOf(false) }
+    var resumeInFlight by remember { mutableStateOf(false) }
+    var autoPausedVideoForRecordingToolbar by remember { mutableStateOf(false) }
+    var previousRecordingPhase by remember { mutableStateOf(FullscreenRecordingPhase.IDLE) }
+    val coroutineScope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val latestRecordingState by rememberUpdatedState(fullscreenRecordingState)
+    val latestOnPauseRecording by rememberUpdatedState(onFullscreenPauseRecording)
+    val latestOnResumeRecording by rememberUpdatedState(onFullscreenResumeRecording)
+    val latestOnStopRecording by rememberUpdatedState(onFullscreenStopRecording)
+    val latestOnDiscardRecording by rememberUpdatedState(onFullscreenDiscardRecording)
+
+    fun syncPauseVideoForRecordingToolbar() {
+        if (!browser.fullscreenMediaPaused) {
+            autoPausedVideoForRecordingToolbar = true
+            browser.applyFullscreenMediaPaused(true)
+        }
+    }
+
+    fun requestRevealRecordingToolbar() {
+        if (resumeInFlight) return
+        when (latestRecordingState.phase) {
+            FullscreenRecordingPhase.PAUSED -> {
+                if (latestRecordingState.canPauseResume) syncPauseVideoForRecordingToolbar()
+                recordingToolbarRevealed = true
+                pendingToolbarReveal = false
+            }
+            FullscreenRecordingPhase.RECORDING, FullscreenRecordingPhase.RESUMING -> {
+                if (latestRecordingState.canPauseResume) {
+                    // Pause the recorder before pausing the web video so frozen frames are not captured.
+                    pendingToolbarReveal = true
+                    latestOnPauseRecording()
+                } else {
+                    recordingToolbarRevealed = true
+                    pendingToolbarReveal = false
+                }
+            }
+            FullscreenRecordingPhase.PREPARING -> {
+                pendingToolbarReveal = true
+            }
+            FullscreenRecordingPhase.IDLE, FullscreenRecordingPhase.STOPPING -> Unit
+        }
+    }
+
+    fun requestCleanResume() {
+        if (resumeInFlight) return
+        resumeInFlight = true
+        recordingToolbarRevealed = false
+        pendingToolbarReveal = false
+        autoPausedVideoForRecordingToolbar = false
+        coroutineScope.launch {
+            try {
+                // Ensure the dedicated toolbar is removed and composited out, then wait for live video
+                // playback before resuming the recorder so no paused frames are recorded into output.
+                withFrameNanos { }
+                withFrameNanos { }
+                val hiddenAtMs = android.os.SystemClock.elapsedRealtime()
+                if (browser.fullScreenView != null) {
+                    val playbackReady = kotlinx.coroutines.CompletableDeferred<Unit>()
+                    browser.applyFullscreenMediaPaused(paused = false, awaitPlaying = true) {
+                        playbackReady.complete(Unit)
+                    }
+                    kotlinx.coroutines.withTimeoutOrNull(1_800L) { playbackReady.await() }
+                }
+                val remainingHideMs = FullscreenRecordingPolicy.RESUME_HIDE_DELAY_MS -
+                    (android.os.SystemClock.elapsedRealtime() - hiddenAtMs)
+                if (remainingHideMs > 0L) delay(remainingHideMs)
+                if (latestRecordingState.phase == FullscreenRecordingPhase.PAUSED && browser.fullScreenView != null) {
+                    latestOnResumeRecording()
+                }
+            } finally {
+                resumeInFlight = false
+            }
+        }
+    }
+
     BackHandler(enabled = (interactiveSaveSelection || historyOpen || bookmarksOpen || settingsOpen || browser.fullScreenView != null || browser.selectedCanGoBack())) {
         if (!rootActionAllowed()) return@BackHandler
+        if (latestRecordingState.active && browser.fullScreenView != null) {
+            if (!recordingToolbarRevealed) {
+                requestRevealRecordingToolbar()
+            }
+            return@BackHandler
+        }
         if (interactiveSaveSelection) {
             if (saveRuntime?.currentSelectionPresentationIdentity === backSelection) saveRuntime.dismissSelection()
         }
@@ -319,7 +454,7 @@ fun BrowserScreen(
         }
     }
     val inspectorContent: @Composable (Modifier, SaveSelectionPresentation) -> Unit = { modifier, presentation ->
-        saveRuntime?.let { SaveSelectionPanel(it, browser, modifier, presentation, onRecord = onRecording) }
+        saveRuntime?.let { SaveSelectionPanel(it, browser, modifier, presentation, onRecord = null) }
     }
     val latestInspectorContent = rememberUpdatedState(inspectorContent)
     val inspectorPanel = remember { movableContentOf<Modifier, SaveSelectionPresentation> { modifier, presentation -> latestInspectorContent.value(modifier, presentation) } }
@@ -329,10 +464,44 @@ fun BrowserScreen(
     var overlayGestureLayout by remember { mutableStateOf<FullscreenVideoGestureLayout?>(null) }
     var fullscreenControlsVisible by remember { mutableStateOf(true) }
     var fullscreenControlsNonce by remember { mutableIntStateOf(0) }
+    var fullscreenScrubMillis by remember { mutableStateOf<Long?>(null) }
     val handleFullscreenVideoTap: (Float) -> Unit = { yFraction ->
-        val next = FullscreenControlsOverlayPolicy.nextVisibilityOnTap(fullscreenControlsVisible, yFraction)
-        fullscreenControlsVisible = next
-        if (next) fullscreenControlsNonce++
+        val recState = latestRecordingState
+        if (recState.active) {
+            if (recordingToolbarRevealed && recState.phase == FullscreenRecordingPhase.PAUSED) {
+                requestCleanResume()
+            } else {
+                requestRevealRecordingToolbar()
+            }
+        } else {
+            val next = FullscreenControlsOverlayPolicy.nextVisibilityOnTap(fullscreenControlsVisible, yFraction)
+            fullscreenControlsVisible = next
+            if (next) {
+                fullscreenControlsNonce++
+                browser.refreshFullscreenMediaState()
+            }
+        }
+    }
+    val handleFullscreenDoubleTap: () -> Unit = {
+        if (rootActionAllowed() && browser.fullScreenView != null) {
+            if (latestRecordingState.active) {
+                handleFullscreenVideoTap(0.5f)
+            } else {
+                browser.toggleFullscreenPlayPause()
+                if (!FullscreenRecordingPolicy.shouldSuppressCaptureOverlays(latestRecordingState.phase)) {
+                    webGestureFeedback = WebVideoGestureFeedback(
+                        if (browser.fullscreenMediaPaused) WebVideoGestureKind.PAUSE else WebVideoGestureKind.PLAY,
+                    )
+                }
+            }
+        }
+    }
+    val handleFullscreenGestureFeedback: (WebVideoGestureFeedback?) -> Unit = { feedback ->
+        webGestureFeedback = if (feedback != null && FullscreenRecordingPolicy.shouldSuppressCaptureOverlays(latestRecordingState.phase)) {
+            null
+        } else {
+            feedback
+        }
     }
     LaunchedEffect(webGestureFeedback) {
         if (webGestureFeedback != null) {
@@ -346,19 +515,126 @@ fun BrowserScreen(
             val pane = responsivePaneLayout(maxWidth.value, maxHeight.value, LocalDensity.current.fontScale, visuals.spacingMedium.value)
             val wide = pane.split
             val isFullscreen = browser.fullScreenView != null
-            LaunchedEffect(isFullscreen) {
-                if (isFullscreen) {
+            LaunchedEffect(fullscreenRecordingState.phase, isFullscreen) {
+                val phase = fullscreenRecordingState.phase
+                if (!isFullscreen || phase in setOf(FullscreenRecordingPhase.IDLE, FullscreenRecordingPhase.STOPPING)) {
+                    recordingToolbarRevealed = false
+                    pendingToolbarReveal = false
+                    resumeInFlight = false
+                    autoPausedVideoForRecordingToolbar = false
+                }
+                if (phase != FullscreenRecordingPhase.IDLE) {
+                    fullscreenControlsVisible = false
+                    webGestureFeedback = null
+                } else if (isFullscreen && previousRecordingPhase != FullscreenRecordingPhase.IDLE) {
                     fullscreenControlsVisible = true
                     fullscreenControlsNonce++
+                    browser.refreshFullscreenMediaState()
+                }
+                if (previousRecordingPhase in setOf(FullscreenRecordingPhase.IDLE, FullscreenRecordingPhase.PREPARING) &&
+                    phase == FullscreenRecordingPhase.RECORDING
+                ) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (!pendingToolbarReveal) {
+                        browser.applyFullscreenMediaPaused(paused = false)
+                    }
+                }
+                if (phase == FullscreenRecordingPhase.RECORDING && pendingToolbarReveal) {
+                    if (fullscreenRecordingState.canPauseResume) {
+                        latestOnPauseRecording()
+                    } else {
+                        recordingToolbarRevealed = true
+                        pendingToolbarReveal = false
+                    }
+                }
+                previousRecordingPhase = phase
+            }
+            LaunchedEffect(fullscreenRecordingState.phase, pendingToolbarReveal) {
+                if (!pendingToolbarReveal) return@LaunchedEffect
+                when (fullscreenRecordingState.phase) {
+                    FullscreenRecordingPhase.PAUSED -> {
+                        if (fullscreenRecordingState.canPauseResume) syncPauseVideoForRecordingToolbar()
+                        browser.refreshFullscreenMediaState()
+                        delay(FullscreenRecordingPolicy.PAUSE_SETTLE_DELAY_MS)
+                        recordingToolbarRevealed = true
+                        pendingToolbarReveal = false
+                    }
+                    FullscreenRecordingPhase.PREPARING -> {
+                        delay(FullscreenRecordingPolicy.PREPARING_FALLBACK_REVEAL_MS)
+                        recordingToolbarRevealed = true
+                        pendingToolbarReveal = false
+                    }
+                    else -> Unit
+                }
+            }
+            LaunchedEffect(isFullscreen) {
+                if (isFullscreen) {
+                    fullscreenControlsVisible = !latestRecordingState.active
+                    fullscreenControlsNonce++
+                    fullscreenScrubMillis = null
+                    browser.refreshFullscreenMediaState()
                 } else {
                     fullscreenControlsVisible = true
+                    fullscreenScrubMillis = null
                     webGestureFeedback = null
                     webZoomScale = 1f
                     overlayGestureLayout = null
                 }
             }
-            LaunchedEffect(browser.fullscreenMediaControlPulse) {
-                if (isFullscreen && browser.fullscreenMediaControlPulse > 0) {
+            var recordingStartEndedPulse by remember { mutableIntStateOf(0) }
+            var autoStopTriggeredForRecording by remember { mutableStateOf(false) }
+            LaunchedEffect(fullscreenRecordingState.active, isFullscreen) {
+                if (isFullscreen && fullscreenRecordingState.active) {
+                    recordingStartEndedPulse = browser.fullscreenVideoEndedPulse
+                    autoStopTriggeredForRecording = false
+                } else {
+                    autoStopTriggeredForRecording = false
+                }
+            }
+            LaunchedEffect(
+                isFullscreen,
+                fullscreenRecordingState.phase,
+                browser.fullscreenLoopEnabled,
+                browser.fullscreenVideoEndedPulse,
+            ) {
+                if (isFullscreen &&
+                    !autoStopTriggeredForRecording &&
+                    FullscreenRecordingPolicy.shouldAutoStopOnVideoEnd(
+                        phase = fullscreenRecordingState.phase,
+                        loopEnabled = browser.fullscreenLoopEnabled,
+                        endedPulseAdvanced = browser.fullscreenVideoEndedPulse > recordingStartEndedPulse,
+                    )
+                ) {
+                    autoStopTriggeredForRecording = true
+                    recordingToolbarRevealed = false
+                    pendingToolbarReveal = false
+                    autoPausedVideoForRecordingToolbar = false
+                    latestOnStopRecording()
+                }
+            }
+            LaunchedEffect(
+                isFullscreen,
+                fullscreenControlsVisible,
+                fullscreenRecordingState.active,
+                fullscreenRecordingState.phase,
+                browser.fullscreenLoopEnabled,
+            ) {
+                val shouldPollForControls = isFullscreen && fullscreenControlsVisible && !fullscreenRecordingState.active
+                val shouldPollForRecordingEnd = isFullscreen &&
+                    !browser.fullscreenLoopEnabled &&
+                    fullscreenRecordingState.phase in setOf(
+                        FullscreenRecordingPhase.RECORDING,
+                        FullscreenRecordingPhase.RESUMING,
+                    )
+                if (shouldPollForControls || shouldPollForRecordingEnd) {
+                    while (true) {
+                        browser.refreshFullscreenMediaState()
+                        delay(500L)
+                    }
+                }
+            }
+            LaunchedEffect(browser.fullscreenMediaControlPulse, fullscreenRecordingState.active) {
+                if (isFullscreen && !fullscreenRecordingState.active && browser.fullscreenMediaControlPulse > 0) {
                     if (browser.fullscreenMediaPaused) {
                         fullscreenControlsVisible = true
                         fullscreenControlsNonce++
@@ -367,16 +643,20 @@ fun BrowserScreen(
                     }
                 }
             }
-            LaunchedEffect(isFullscreen, fullscreenControlsVisible, fullscreenControlsNonce, browser.fullscreenMediaPaused) {
-                if (isFullscreen && fullscreenControlsVisible && !browser.fullscreenMediaPaused) {
+            LaunchedEffect(
+                isFullscreen,
+                fullscreenControlsVisible,
+                fullscreenControlsNonce,
+                browser.fullscreenMediaPaused,
+                fullscreenScrubMillis,
+            ) {
+                if (isFullscreen &&
+                    fullscreenControlsVisible &&
+                    !browser.fullscreenMediaPaused &&
+                    fullscreenScrubMillis == null
+                ) {
                     delay(FullscreenControlsOverlayPolicy.AUTO_HIDE_DELAY_MS)
                     fullscreenControlsVisible = false
-                }
-            }
-            LaunchedEffect(isFullscreen, saveNotice) {
-                if (isFullscreen && saveNotice != null) {
-                    delay(3_000L)
-                    onDismissSaveNotice()
                 }
             }
             val inspector = browserInspectorLayout(
@@ -390,7 +670,7 @@ fun BrowserScreen(
                 // header actions live in the inline menu below; it is not a popup window (private mode safe).
                 if (!isFullscreen) Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) visuals.spacingSmall else visuals.spacingExtraSmall, vertical = visuals.spacingExtraSmall),
                     verticalAlignment = Alignment.CenterVertically) {
-                    val canGoBackInTab = (selected?.canGoBack == true || browser.selectedCanGoBack()) && browser.selectedView() != null
+                    val canGoBackInTab = browser.selectedCanGoBack() && browser.selectedView() != null
                     val canNavigateBack = canGoBackInTab || (!privateMode && onNavigateBack != null)
                     IconButton(
                         onClick = {
@@ -439,15 +719,15 @@ fun BrowserScreen(
                                         RoundedCornerShape(if (wide) visuals.corner else visuals.sheetCorner),
                                     )
                                     .padding(
-                                        start = if (wide) visuals.spacingCompact else visuals.spacingCompact,
-                                        end = if (editing && address.isNotEmpty()) 0.dp else if (wide) visuals.spacingCompact else visuals.spacingCompact,
-                                        top = if (editing && address.isNotEmpty()) 0.dp else visuals.spacingExtraSmall,
-                                        bottom = if (editing && address.isNotEmpty()) 0.dp else visuals.spacingExtraSmall,
+                                        start = visuals.spacingCompact,
+                                        end = visuals.spacingCompact,
+                                        top = visuals.spacingExtraSmall,
+                                        bottom = visuals.spacingExtraSmall,
                                     ),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(visuals.spacingExtraSmall),
                             ) {
-                                // Phones give the address the width (PPT 9); the private banner below still marks Incognito.
+                                // Phones give the address the width (PPT 9).
                                 if (wide) Icon(
                                     if (privateMode) EsvGlyphs.incognito else EsvGlyphs.link,
                                     contentDescription = null,
@@ -463,9 +743,6 @@ fun BrowserScreen(
                                     )
                                     innerTextField()
                                 }
-                                if (editing && address.isNotEmpty()) InputClearButton(R.string.input_clear_address,
-                                    enabled = address.isNotEmpty() && addressClearGate.active && clearOwnerCurrent(),
-                                    onClear = ::clearAddressDraft)
                             }
                         },
                     )
@@ -500,15 +777,6 @@ fun BrowserScreen(
                     EsvText(stringResource(R.string.browser_v2_third_party_page),
                         style = visuals.captionTextStyle, color = visuals.colors.muted, maxLines = 1)
                 }
-                if (privateMode) Row(Modifier.fillMaxWidth().background(visuals.colors.surface).padding(horizontal = visuals.spacingMedium,
-                    vertical = visuals.spacingExtraSmall), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(visuals.spacingSmall)) {
-                    Icon(EsvGlyphs.incognito, contentDescription = null, Modifier.size(visuals.iconSize), tint = visuals.colors.accent)
-                    Column(Modifier.weight(1f)) {
-                        EsvText(stringResource(R.string.private_browser_title), style = visuals.bodyTextStyle)
-                        EsvText(stringResource(R.string.private_browser_session_note), style = visuals.captionTextStyle, color = visuals.colors.muted, maxLines = 2)
-                    }
-                }
                 // Tabs: always visible on wide windows (PPT 11); behind the tab-count button on phones.
                 if (wide || tabsExpanded) LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = visuals.spacingMedium),
                     horizontalArrangement = Arrangement.spacedBy(visuals.spacingSmall)) {
@@ -527,11 +795,6 @@ fun BrowserScreen(
                             }
                         }
                     }
-                    item { OutlinedButton(onClick = { if (rootActionAllowed()) { editing = false; browser.newTab() } },
-                        shape = RoundedCornerShape(visuals.corner), modifier = Modifier.heightIn(min = 48.dp)) {
-                        // One resource for "new tab" everywhere (tab title and this button); the plus is an icon, not copy.
-                        Icon(EsvGlyphs.plus, contentDescription = null, Modifier.size(visuals.iconSize))
-                        Text(stringResource(R.string.flow_new_tab), modifier = Modifier.padding(start = visuals.spacingExtraSmall)) } }
                 }
                 if (moreControls) Row(Modifier.fillMaxWidth().padding(horizontal = visuals.spacingMedium)
                     .background(visuals.colors.surface, RoundedCornerShape(visuals.cardCorner)).padding(visuals.spacingSmall)) {
@@ -568,22 +831,15 @@ fun BrowserScreen(
                     com.easysavevideo.app.ui.shell.LocalEsvPageSettingsEntry.current?.let { entry ->
                         BrowserMenuAction(stringResource(R.string.ui_settings), onClick = { if (rootActionAllowed()) entry.open() }, enabled = entry.enabled)
                     }
-                    BrowserMenuAction(stringResource(if (privateMode) R.string.private_browser_return_ordinary else R.string.private_browser_enter),
-                        enabled = privateModeActionAllowed() && (privateMode || privateReady), onClick = {
+                    if (privateMode) BrowserMenuAction(stringResource(R.string.private_browser_return_ordinary),
+                        enabled = privateModeActionAllowed(), onClick = {
                             if (!privateModeActionAllowed()) return@BrowserMenuAction
-                            if (privateMode) { focus.clearFocus(); if (browser.returnToOrdinaryMode()) prepareModeChange() }
-                            else if (privateReady) { focus.clearFocus(); if (browser.enterPrivateMode()) prepareModeChange() }
+                            focus.clearFocus(); if (browser.returnToOrdinaryMode()) prepareModeChange()
                         })
                     if (privatePhase == PrivateBrowsingPhase.ACTIVE) BrowserMenuAction(stringResource(R.string.private_browser_exit),
                         enabled = privateModeActionAllowed(), onClick = { if (privateModeActionAllowed()) confirmPrivateExit = true })
                     }
                 }
-                if (moreControls && !privateMode && !privateReady) EsvText(stringResource(when (privatePhase) {
-                    PrivateBrowsingPhase.COLD, PrivateBrowsingPhase.OPENING, PrivateBrowsingPhase.RECOVERING, PrivateBrowsingPhase.DRAINING, PrivateBrowsingPhase.CLEARING -> R.string.private_browser_cleaning
-                    PrivateBrowsingPhase.UNAVAILABLE -> R.string.private_browser_unsupported
-                    PrivateBrowsingPhase.QUARANTINED, PrivateBrowsingPhase.RETIREMENT_REQUIRED -> R.string.private_browser_blocked
-                    else -> if (browser.privateIntegrationReady) R.string.private_browser_busy else R.string.private_browser_not_ready
-                }), style = visuals.captionTextStyle, color = visuals.colors.muted, modifier = Modifier.padding(horizontal = visuals.spacingMedium))
                 if (!bookmarksOpen) bookmarks?.state?.notice?.let { message ->
                     BookmarkNoticeRow(message, bookmarks::dismissNotice,
                         Modifier.background(visuals.colors.surface).padding(visuals.spacingMedium), canAct = ::rootActionAllowed)
@@ -662,18 +918,25 @@ fun BrowserScreen(
                                     val bound = if (!privateMode || browser.beforePrivateViewAttachment(view)) view else View(context)
                                     setTargetView(bound)
                                     setFullscreenActive(isFullscreen)
-                                    onFeedback = { webGestureFeedback = it }
+                                    onFeedback = handleFullscreenGestureFeedback
                                     onZoomChanged = { webZoomScale = it }
                                     onFullscreenTap = handleFullscreenVideoTap
+                                    onFullscreenDoubleTap = handleFullscreenDoubleTap
                                     primaryGestureLayout = this
                                 }
                             }, update = { container ->
                                 container.setFullscreenActive(isFullscreen)
-                                container.onFeedback = { webGestureFeedback = it }
+                                container.onFeedback = handleFullscreenGestureFeedback
                                 container.onZoomChanged = { webZoomScale = it }
                                 container.onFullscreenTap = handleFullscreenVideoTap
+                                container.onFullscreenDoubleTap = handleFullscreenDoubleTap
                                 primaryGestureLayout = container
                             }, modifier = Modifier.fillMaxSize())
+                        }
+                        LaunchedEffect(selected?.address, pendingIncognitoUrl, quickPanel, privateMode) {
+                            if (selected?.address == null && pendingIncognitoUrl == null && quickPanel == null && !privateMode) {
+                                onDiscovery()
+                            }
                         }
                         val showEmpty = view == null || blockedPage
                         if (showEmpty) Column(Modifier.fillMaxSize().background(visuals.colors.bg).padding(visuals.spacingLarge)
@@ -682,7 +945,7 @@ fun BrowserScreen(
                             EsvText(if (!browser.platformAvailable) stringResource(R.string.flow_web_unavailable) else if (selected?.loadState == BrowserLoadState.CANCELLED) stringResource(R.string.flow_web_stopped) else if (selected?.error != null) stringResource(browserErrorResource(selected.error!!.code)) else stringResource(R.string.flow_browse_empty),
                                 style = visuals.titleTextStyle)
                             Spacer(Modifier.height(visuals.spacingMedium))
-                            if (selected?.address == null && onVideoSearchDraft != null) {
+                            if (false && selected?.address == null && onVideoSearchDraft != null) {
                                 OutlinedTextField(value = videoInput, onValueChange = { if (clearOwnerCurrent() && NewTabInputPolicy.canSubmit(selected, browser.state.selectedTab, true)) { videoInput = it.take(8193); videoInputError = false; videoClearToken = videoClearGate.invalidate() } },
                                     modifier = Modifier.fillMaxWidth(), textStyle = visuals.bodyTextStyle, singleLine = true,
                                     label = { Text(stringResource(R.string.new_tab_video_input)) }, isError = videoInputError,
@@ -716,12 +979,8 @@ fun BrowserScreen(
                                     onClick = { submitVideoInput() }, enabled = videoInput.isNotBlank())
                                 Spacer(Modifier.height(visuals.spacingMedium))
                             }
-                            EsvText(stringResource(R.string.flow_browserscreen_18), color = visuals.colors.muted)
-                            Spacer(Modifier.height(visuals.spacingMedium))
                             if (selected?.address != null) EsvButton(stringResource(R.string.flow_browserscreen_19), onClick = { if (rootActionAllowed()) browser.reload() })
                             if (!browser.platformAvailable && selected?.address != null) EsvButton(stringResource(R.string.flow_browserscreen_20), onClick = { if (rootActionAllowed()) openExternal() })
-                            Spacer(Modifier.height(visuals.spacingLarge))
-                            EsvText(stringResource(R.string.flow_browserscreen_21), style = visuals.captionTextStyle, color = visuals.colors.muted)
                         }
                     }
                     if (!isFullscreen) {
@@ -757,16 +1016,6 @@ fun BrowserScreen(
                                 enabled = browserInspectEnabled(selected.loadState == BrowserLoadState.READY, saveScanning,
                                     saveRuntime?.selection != null, saveRuntime?.preparingStream == true || saveRuntime?.hlsPreparation != null),
                                 icon = EsvGlyphs.download)
-                            if (browser.videoPresence == BrowserVideoPresence.PRESENT && onRecording != null) {
-                                OutlinedButton(onClick = { if (rootActionAllowed()) onRecording() }, shape = RoundedCornerShape(visuals.buttonCorner),
-                                    border = BorderStroke(visuals.borderWidth, visuals.colors.border.copy(alpha = 0.40f)),
-                                    colors = ButtonDefaults.outlinedButtonColors(containerColor = visuals.colors.surface, contentColor = visuals.colors.text),
-                                    contentPadding = PaddingValues(horizontal = visuals.spacingCompact, vertical = visuals.spacingSmall),
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                                    Icon(EsvGlyphs.record, contentDescription = null, Modifier.size(18.dp))
-                                    Text(stringResource(R.string.video_presence_record), style = esvCompactButtonStyle(), modifier = Modifier.padding(start = visuals.spacingExtraSmall), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
                         }
                     }
                 }
@@ -824,52 +1073,66 @@ fun BrowserScreen(
                                     val bound = if (!privateMode || browser.beforePrivateViewAttachment(view)) view else View(context)
                                     setTargetView(bound)
                                     setFullscreenActive(true)
-                                    onFeedback = { webGestureFeedback = it }
+                                    onFeedback = handleFullscreenGestureFeedback
                                     onZoomChanged = { webZoomScale = it }
                                     onFullscreenTap = handleFullscreenVideoTap
+                                    onFullscreenDoubleTap = handleFullscreenDoubleTap
                                     overlayGestureLayout = this
                                 }
                             }, update = { container ->
                                 container.setFullscreenActive(true)
-                                container.onFeedback = { webGestureFeedback = it }
+                                container.onFeedback = handleFullscreenGestureFeedback
                                 container.onZoomChanged = { webZoomScale = it }
                                 container.onFullscreenTap = handleFullscreenVideoTap
+                                container.onFullscreenDoubleTap = handleFullscreenDoubleTap
                                 overlayGestureLayout = container
                             }, modifier = Modifier.fillMaxSize())
                         }
                     }
-                    webGestureFeedback?.let { feedback ->
-                        val label = when (feedback.kind) {
-                            WebVideoGestureKind.BRIGHTNESS -> stringResource(R.string.web_video_brightness_badge, feedback.percent)
-                            WebVideoGestureKind.VOLUME -> stringResource(R.string.web_video_volume_badge, feedback.percent)
-                            WebVideoGestureKind.ZOOM -> stringResource(
-                                R.string.web_video_zoom_badge,
-                                VideoZoomTransformState(scale = feedback.zoomScale).formattedMultiplier(),
-                            )
-                        }
-                        Box(
-                            Modifier.align(Alignment.Center)
-                                .clip(RoundedCornerShape(visuals.sheetCorner))
-                                .background(esvDurationPillBg(), RoundedCornerShape(visuals.sheetCorner))
-                                .padding(horizontal = visuals.spacingMedium, vertical = visuals.spacingSmall),
-                        ) {
-                            EsvText(label, style = esvCompactBodyStyle(), color = esvDurationPillFg(), maxLines = 1)
+                    if (!FullscreenRecordingPolicy.shouldSuppressCaptureOverlays(fullscreenRecordingState.phase)) {
+                        webGestureFeedback?.let { feedback ->
+                            val label = when (feedback.kind) {
+                                WebVideoGestureKind.BRIGHTNESS -> stringResource(R.string.web_video_brightness_badge, feedback.percent)
+                                WebVideoGestureKind.VOLUME -> stringResource(R.string.web_video_volume_badge, feedback.percent)
+                                WebVideoGestureKind.ZOOM -> stringResource(
+                                    R.string.web_video_zoom_badge,
+                                    VideoZoomTransformState(scale = feedback.zoomScale).formattedMultiplier(),
+                                )
+                                WebVideoGestureKind.PLAY -> stringResource(R.string.web_video_playing_badge)
+                                WebVideoGestureKind.PAUSE -> stringResource(R.string.web_video_paused_badge)
+                            }
+                            Box(
+                                Modifier.align(Alignment.Center)
+                                    .clip(RoundedCornerShape(visuals.sheetCorner))
+                                    .background(esvDurationPillBg(), RoundedCornerShape(visuals.sheetCorner))
+                                    .padding(horizontal = visuals.spacingMedium, vertical = visuals.spacingSmall),
+                            ) {
+                                EsvText(label, style = esvCompactBodyStyle(), color = esvDurationPillFg(), maxLines = 1)
+                            }
                         }
                     }
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = fullscreenControlsVisible,
+                        visible = fullscreenControlsVisible &&
+                            !FullscreenRecordingPolicy.shouldHideNormalFullscreenControls(fullscreenRecordingState),
                         enter = androidx.compose.animation.fadeIn(),
                         exit = androidx.compose.animation.fadeOut(),
-                        modifier = Modifier.align(Alignment.TopEnd),
+                        modifier = Modifier.align(Alignment.TopCenter),
                     ) {
                         Row(
-                            Modifier.statusBarsPadding().padding(visuals.spacingCompact),
-                            horizontalArrangement = Arrangement.spacedBy(visuals.spacingSmall),
+                            Modifier.statusBarsPadding()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            FullscreenTopPillButton(
+                                text = stringResource(R.string.flow_browserscreen_22),
+                                primary = true,
+                                onClick = { if (rootActionAllowed() && browser.fullScreenView === view) browser.hideFullscreen() },
+                            )
                             if (webZoomScale > VideoZoomTransformState.ZOOM_ACTIVE_THRESHOLD) {
-                                EsvSecondaryButton(
-                                    stringResource(R.string.player_zoom_reset),
+                                FullscreenTopPillButton(
+                                    text = stringResource(R.string.player_zoom_reset),
                                     onClick = {
                                         if (rootActionAllowed() && browser.fullScreenView === view) {
                                             fullscreenControlsNonce++
@@ -886,8 +1149,8 @@ fun BrowserScreen(
                                 hasCandidates = saveRuntime?.selection != null,
                                 streamSelection = saveRuntime?.preparingStream == true || saveRuntime?.hlsPreparation != null,
                             )
-                            EsvSecondaryButton(
-                                stringResource(if (fullscreenSaveBusy) R.string.flow_inspecting else R.string.browser_v2_save_video),
+                            FullscreenTopPillButton(
+                                text = stringResource(if (fullscreenSaveBusy) R.string.flow_inspecting else R.string.browser_v2_save_video),
                                 onClick = {
                                     if (rootActionAllowed() && browser.fullScreenView === view) {
                                         fullscreenControlsNonce++
@@ -896,8 +1159,31 @@ fun BrowserScreen(
                                 },
                                 enabled = fullscreenSaveEnabled,
                             )
-                            EsvSecondaryButton(
-                                stringResource(if (fullscreenLandscape) R.string.player_rotate_portrait else R.string.player_rotate_landscape),
+                            FullscreenTopPillButton(
+                                text = stringResource(R.string.fullscreen_record_button),
+                                onClick = {
+                                    if (rootActionAllowed() && browser.fullScreenView === view) {
+                                        fullscreenControlsVisible = false
+                                        onFullscreenStartRecording()
+                                    }
+                                },
+                                enabled = fullscreenRecordingState.canStart,
+                                showRecordDot = true,
+                            )
+                            FullscreenTopPillButton(
+                                text = stringResource(
+                                    if (browser.fullscreenLoopEnabled) R.string.player_loop_mode_loop else R.string.player_loop_mode_single,
+                                ),
+                                active = browser.fullscreenLoopEnabled,
+                                onClick = {
+                                    if (rootActionAllowed() && browser.fullScreenView === view) {
+                                        fullscreenControlsNonce++
+                                        browser.toggleFullscreenLoop()
+                                    }
+                                },
+                            )
+                            FullscreenTopPillButton(
+                                text = stringResource(if (fullscreenLandscape) R.string.player_rotate_portrait else R.string.player_rotate_landscape),
                                 onClick = {
                                     if (rootActionAllowed() && browser.fullScreenView === view) {
                                         fullscreenControlsNonce++
@@ -905,19 +1191,157 @@ fun BrowserScreen(
                                     }
                                 },
                             )
-                            EsvButton(stringResource(R.string.flow_browserscreen_22), onClick = { if (rootActionAllowed() && browser.fullScreenView === view) browser.hideFullscreen() })
                         }
                     }
-                    saveNotice?.let { message ->
-                        Box(
-                            Modifier.align(Alignment.BottomCenter)
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = FullscreenRecordingPolicy.shouldShowDedicatedToolbar(
+                            phase = fullscreenRecordingState.phase,
+                            revealed = recordingToolbarRevealed,
+                            canPauseResume = fullscreenRecordingState.canPauseResume,
+                        ),
+                        enter = androidx.compose.animation.fadeIn(),
+                        exit = androidx.compose.animation.ExitTransition.None,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    ) {
+                        FullscreenRecordingToolbar(
+                            phase = fullscreenRecordingState.phase,
+                            effectiveDurationUs = fullscreenRecordingState.effectiveDurationUs,
+                            canPauseResume = fullscreenRecordingState.canPauseResume,
+                            resumeInFlight = resumeInFlight,
+                            fullscreenLandscape = fullscreenLandscape,
+                            onToggleLandscape = {
+                                if (rootActionAllowed() && browser.fullScreenView === view) {
+                                    onToggleFullscreenLandscape()
+                                }
+                            },
+                            onResume = {
+                                if (rootActionAllowed() && browser.fullScreenView === view) {
+                                    requestCleanResume()
+                                }
+                            },
+                            onStopAndSave = {
+                                if (rootActionAllowed() && browser.fullScreenView === view) {
+                                    recordingToolbarRevealed = false
+                                    pendingToolbarReveal = false
+                                    autoPausedVideoForRecordingToolbar = false
+                                    latestOnStopRecording()
+                                }
+                            },
+                            onDiscard = {
+                                if (rootActionAllowed() && browser.fullScreenView === view) {
+                                    recordingToolbarRevealed = false
+                                    pendingToolbarReveal = false
+                                    autoPausedVideoForRecordingToolbar = false
+                                    latestOnDiscardRecording()
+                                }
+                            },
+                        )
+                    }
+                    val showPausedRecordingProgressBar = FullscreenRecordingPolicy.shouldShowDedicatedToolbar(
+                        phase = fullscreenRecordingState.phase,
+                        revealed = recordingToolbarRevealed,
+                        canPauseResume = fullscreenRecordingState.canPauseResume,
+                    ) && fullscreenRecordingState.phase == FullscreenRecordingPhase.PAUSED
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = (fullscreenControlsVisible &&
+                            !FullscreenRecordingPolicy.shouldHideNormalFullscreenControls(fullscreenRecordingState)) ||
+                            showPausedRecordingProgressBar,
+                        enter = androidx.compose.animation.fadeIn(),
+                        exit = if (fullscreenRecordingState.active) {
+                            androidx.compose.animation.ExitTransition.None
+                        } else {
+                            androidx.compose.animation.fadeOut()
+                        },
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    ) {
+                        val totalDurationMs = browser.fullscreenDurationMillis.coerceAtLeast(0L)
+                        val displayedPosMs = (fullscreenScrubMillis ?: browser.fullscreenPositionMillis)
+                            .let { pos -> if (totalDurationMs > 0L) pos.coerceIn(0L, totalDurationMs) else pos.coerceAtLeast(0L) }
+                        val sliderFraction = PreviewSeekPolicy.fraction(displayedPosMs, totalDurationMs)
+                        val bottomBarInteraction = remember { MutableInteractionSource() }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
                                 .navigationBarsPadding()
-                                .padding(horizontal = visuals.spacingMedium, vertical = visuals.spacingLarge)
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
                                 .clip(RoundedCornerShape(visuals.sheetCorner))
                                 .background(esvDurationPillBg(), RoundedCornerShape(visuals.sheetCorner))
-                                .padding(horizontal = visuals.spacingMedium, vertical = visuals.spacingSmall),
+                                .clickable(
+                                    interactionSource = bottomBarInteraction,
+                                    indication = null,
+                                ) {
+                                    if (!fullscreenRecordingState.active) {
+                                        fullscreenControlsVisible = true
+                                        fullscreenControlsNonce++
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            EsvText(message, style = esvCompactBodyStyle(), color = esvDurationPillFg(), maxLines = 2)
+                            IconButton(
+                                onClick = {
+                                    if (rootActionAllowed() && browser.fullScreenView === view) {
+                                        if (fullscreenRecordingState.active) {
+                                            requestCleanResume()
+                                        } else {
+                                            fullscreenControlsNonce++
+                                            browser.toggleFullscreenPlayPause()
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (browser.fullscreenMediaPaused) EsvGlyphs.play else EsvGlyphs.pause,
+                                    contentDescription = stringResource(
+                                        if (browser.fullscreenMediaPaused) R.string.player_play else R.string.player_pause,
+                                    ),
+                                    modifier = Modifier.size(20.dp),
+                                    tint = esvDurationPillFg(),
+                                )
+                            }
+                            Text(
+                                text = PreviewSeekPolicy.formatTimestamp(displayedPosMs),
+                                style = visuals.captionTextStyle.copy(
+                                    color = esvDurationPillFg(),
+                                    fontWeight = FontWeight.Medium,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                            FullscreenVideoScrubBar(
+                                fraction = sliderFraction,
+                                enabled = totalDurationMs > 0L,
+                                activeColor = visuals.colors.accent,
+                                inactiveColor = esvDurationPillFg().copy(alpha = 0.30f),
+                                onFractionChange = { fraction ->
+                                    if (totalDurationMs > 0L) {
+                                        fullscreenControlsNonce++
+                                        fullscreenScrubMillis = PreviewSeekPolicy.fromFraction(fraction, totalDurationMs)
+                                    }
+                                },
+                                onScrubFinished = {
+                                    val target = fullscreenScrubMillis
+                                    fullscreenScrubMillis = null
+                                    if (target != null && rootActionAllowed() && browser.fullScreenView === view) {
+                                        fullscreenControlsNonce++
+                                        browser.seekFullscreenMedia(target)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = PreviewSeekPolicy.formatTimestamp(totalDurationMs),
+                                style = visuals.captionTextStyle.copy(
+                                    color = esvDurationPillFg().copy(alpha = 0.85f),
+                                    fontWeight = FontWeight.Medium,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
                 }
@@ -1082,6 +1506,319 @@ internal fun browserErrorResource(code: ErrorCode): Int = when (code) {
     else -> R.string.browser_copy_error_unavailable
 }
 
+
+/** Slim video-player progress bar keeping the accent track and a compact circular thumb. */
+@Composable
+private fun FullscreenVideoScrubBar(
+    fraction: Float,
+    enabled: Boolean,
+    activeColor: Color,
+    inactiveColor: Color,
+    onFractionChange: (Float) -> Unit,
+    onScrubFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var dragging by remember { mutableStateOf(false) }
+    val currentOnFractionChange by rememberUpdatedState(onFractionChange)
+    val currentOnScrubFinished by rememberUpdatedState(onScrubFinished)
+    val clamped = fraction.coerceIn(0f, 1f)
+
+    Canvas(
+        modifier = modifier
+            .heightIn(min = 36.dp)
+            .then(
+                if (!enabled) {
+                    Modifier
+                } else {
+                    Modifier
+                        .pointerInput(enabled) {
+                            val thumbRadiusPx = 5.dp.toPx()
+                            detectTapGestures { offset ->
+                                currentOnFractionChange(scrubFractionAt(offset.x, size.width, thumbRadiusPx))
+                                currentOnScrubFinished()
+                            }
+                        }
+                        .pointerInput(enabled) {
+                            val thumbRadiusPx = 5.dp.toPx()
+                            detectHorizontalDragGestures(
+                                onDragStart = { offset ->
+                                    dragging = true
+                                    currentOnFractionChange(scrubFractionAt(offset.x, size.width, thumbRadiusPx))
+                                },
+                                onHorizontalDrag = { change, _ ->
+                                    change.consume()
+                                    currentOnFractionChange(scrubFractionAt(change.position.x, size.width, thumbRadiusPx))
+                                },
+                                onDragEnd = {
+                                    dragging = false
+                                    currentOnScrubFinished()
+                                },
+                                onDragCancel = {
+                                    dragging = false
+                                    currentOnScrubFinished()
+                                },
+                            )
+                        }
+                },
+            ),
+    ) {
+        val trackHeight = (if (dragging) 5.dp else 3.5.dp).toPx()
+        val thumbRadius = (if (dragging) 7.dp else 5.dp).toPx()
+        val usableWidth = (size.width - thumbRadius * 2f).coerceAtLeast(1f)
+        val centerY = size.height / 2f
+        val thumbX = thumbRadius + usableWidth * clamped
+        val cornerRadius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+
+        drawRoundRect(
+            color = inactiveColor,
+            topLeft = Offset(thumbRadius, centerY - trackHeight / 2f),
+            size = Size(usableWidth, trackHeight),
+            cornerRadius = cornerRadius,
+        )
+        val activeWidth = (thumbX - thumbRadius).coerceAtLeast(0f)
+        if (activeWidth > 0f) {
+            drawRoundRect(
+                color = activeColor,
+                topLeft = Offset(thumbRadius, centerY - trackHeight / 2f),
+                size = Size(activeWidth, trackHeight),
+                cornerRadius = cornerRadius,
+            )
+        }
+        if (enabled) {
+            drawCircle(
+                color = activeColor,
+                radius = thumbRadius,
+                center = Offset(thumbX, centerY),
+            )
+        }
+    }
+}
+
+private fun scrubFractionAt(x: Float, widthPx: Int, thumbRadiusPx: Float): Float {
+    val usable = (widthPx - thumbRadiusPx * 2f).coerceAtLeast(1f)
+    return ((x - thumbRadiusPx) / usable).coerceIn(0f, 1f)
+}
+
+/** Compact single-line pill action for fullscreen video controls. */
+@Composable
+private fun FullscreenTopPillButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    primary: Boolean = false,
+    active: Boolean = false,
+    showRecordDot: Boolean = false,
+) {
+    val v = LocalEsvVisuals.current
+    val shape = RoundedCornerShape(v.buttonCorner)
+    val bg = when {
+        primary -> v.buttonNormal.background
+        !enabled -> v.colors.elevated
+        active -> v.colors.accent
+        else -> v.colors.surface
+    }
+    val fg = when {
+        primary -> v.buttonNormal.foreground
+        !enabled -> v.colors.muted
+        active -> v.colors.onAccent
+        else -> v.colors.text
+    }
+    val borderColor = when {
+        primary -> v.buttonNormal.background
+        active -> v.colors.accent
+        else -> v.colors.border.copy(alpha = if (enabled) 0.40f else 0.22f)
+    }
+    Box(
+        modifier = Modifier
+            .heightIn(min = 32.dp)
+            .clip(shape)
+            .background(bg, shape)
+            .border(v.borderWidth, borderColor, shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            if (showRecordDot) {
+                Box(
+                    Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (enabled) v.colors.error else v.colors.muted),
+                )
+            }
+            Text(
+                text = text,
+                style = esvCompactButtonStyle().let {
+                    it.copy(
+                        fontSize = it.fontSize * 0.82f,
+                        lineHeight = it.lineHeight * 0.82f,
+                        color = fg,
+                    )
+                },
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Dedicated top recording bar shown ONLY while paused (or on fallback tap during prepare),
+ * staying completely hidden during active frame capture so no button pixels enter the recorded MP4.
+ */
+@Composable
+private fun FullscreenRecordingToolbar(
+    phase: FullscreenRecordingPhase,
+    effectiveDurationUs: Long,
+    canPauseResume: Boolean,
+    resumeInFlight: Boolean,
+    fullscreenLandscape: Boolean,
+    onToggleLandscape: () -> Unit,
+    onResume: () -> Unit,
+    onStopAndSave: () -> Unit,
+    onDiscard: () -> Unit,
+) {
+    val v = LocalEsvVisuals.current
+    val pillShape = RoundedCornerShape(v.sheetCorner)
+    val actionShape = RoundedCornerShape(v.buttonCorner)
+    val barInteraction = remember { MutableInteractionSource() }
+    val pillBg = esvDurationPillBg()
+    val pillFg = esvDurationPillFg()
+    Row(
+        modifier = Modifier
+            .statusBarsPadding()
+            .padding(horizontal = 4.dp, vertical = 6.dp)
+            .horizontalScroll(rememberScrollState())
+            .clip(pillShape)
+            .background(pillBg, pillShape)
+            .border(v.borderWidth, v.colors.border.copy(alpha = 0.30f), pillShape)
+            .clickable(
+                interactionSource = barInteraction,
+                indication = null,
+            ) { /* Consume background taps so touching spacing inside the bar does not pass through to video. */ }
+            .padding(horizontal = 7.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (phase == FullscreenRecordingPhase.PAUSED) {
+            Icon(
+                imageVector = EsvGlyphs.pause,
+                contentDescription = null,
+                modifier = Modifier.size(12.dp),
+                tint = pillFg,
+            )
+        } else {
+            Box(
+                Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(v.colors.error),
+            )
+        }
+        val statusLabel = if (phase == FullscreenRecordingPhase.PREPARING) {
+            stringResource(R.string.fullscreen_record_preparing)
+        } else {
+            val formattedTime = PreviewSeekPolicy.formatTimestamp((effectiveDurationUs / 1_000L).coerceAtLeast(0L))
+            "${stringResource(R.string.fullscreen_record_paused)} $formattedTime"
+        }
+        Text(
+            text = statusLabel,
+            style = v.captionTextStyle.let {
+                it.copy(
+                    fontSize = it.fontSize * 0.82f,
+                    lineHeight = it.lineHeight * 0.82f,
+                    color = pillFg,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                )
+            },
+            maxLines = 1,
+            softWrap = false,
+        )
+        if (phase == FullscreenRecordingPhase.PAUSED && canPauseResume) {
+            FullscreenRecordingToolbarAction(
+                text = stringResource(R.string.fullscreen_record_resume),
+                background = pillFg.copy(alpha = 0.18f),
+                foreground = pillFg,
+                border = pillFg.copy(alpha = 0.40f),
+                shape = actionShape,
+                enabled = !resumeInFlight,
+                onClick = onResume,
+            )
+        }
+        if (phase != FullscreenRecordingPhase.PREPARING) {
+            FullscreenRecordingToolbarAction(
+                text = stringResource(R.string.fullscreen_record_stop_save),
+                background = v.colors.accent,
+                foreground = v.colors.onAccent,
+                border = v.colors.accent,
+                shape = actionShape,
+                enabled = !resumeInFlight,
+                onClick = onStopAndSave,
+            )
+        }
+        FullscreenRecordingToolbarAction(
+            text = stringResource(if (fullscreenLandscape) R.string.player_rotate_portrait else R.string.player_rotate_landscape),
+            background = v.colors.elevated.copy(alpha = 0.16f),
+            foreground = pillFg,
+            border = pillFg.copy(alpha = 0.28f),
+            shape = actionShape,
+            enabled = !resumeInFlight,
+            onClick = onToggleLandscape,
+        )
+        FullscreenRecordingToolbarAction(
+            text = stringResource(R.string.fullscreen_record_discard),
+            background = v.colors.elevated.copy(alpha = 0.16f),
+            foreground = pillFg.copy(alpha = 0.88f),
+            border = pillFg.copy(alpha = 0.25f),
+            shape = actionShape,
+            enabled = !resumeInFlight,
+            onClick = onDiscard,
+        )
+    }
+}
+
+@Composable
+private fun FullscreenRecordingToolbarAction(
+    text: String,
+    background: Color,
+    foreground: Color,
+    border: Color,
+    shape: RoundedCornerShape,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val v = LocalEsvVisuals.current
+    Box(
+        modifier = Modifier
+            .heightIn(min = 28.dp)
+            .clip(shape)
+            .background(background, shape)
+            .border(v.borderWidth, border, shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = esvCompactButtonStyle().let {
+                it.copy(
+                    fontSize = it.fontSize * 0.78f,
+                    lineHeight = it.lineHeight * 0.78f,
+                    color = foreground,
+                )
+            },
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
 
 /** One inline menu action: a standard text button with the existing localized label. */
 @Composable

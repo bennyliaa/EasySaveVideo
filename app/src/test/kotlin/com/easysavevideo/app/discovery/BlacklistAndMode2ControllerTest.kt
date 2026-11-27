@@ -70,7 +70,7 @@ class BlacklistAndMode2ControllerTest {
         assertFalse(visibleIds.any { "alpha" in it || "hidden" in it || "mode2" in it })
     }
 
-    @Test fun mode2ControllerCrawlsStreamsSearchesKeywordsAndReactivelyDropsBlacklistedItems() {
+    @Test fun mode2ControllerCrawlsStreamsSearchesKeywordsAndIgnoresSiteBlacklist() {
         val mainServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val friendServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val mainPort = mainServer.address.port
@@ -202,16 +202,21 @@ class BlacklistAndMode2ControllerTest {
             assertEquals(2, controller.state.items.size)
             assertTrue(controller.state.items.none { it.title == "Daily Cooking" })
 
-            // Blacklisting localhost removes friend item immediately!
+            // Blacklist applies strictly to Provider search: Mode 2 keeps items and still crawls/searches blacklisted hosts.
             blacklistStore.addDomain("localhost")
-            assertEquals(1, controller.state.items.size)
-            assertTrue(controller.state.items.all { it.host == "127.0.0.1" })
+            assertEquals(2, controller.state.items.size)
+            assertTrue(controller.state.items.any { it.host == "127.0.0.1" })
+            assertTrue(controller.state.items.any { it.host == "localhost" })
 
-            // Blacklisting 127.0.0.1 stops and blocks crawl
             blacklistStore.addDomain("127.0.0.1")
-            assertTrue(controller.state.items.isEmpty())
-            assertFalse(controller.startSiteCrawl(mainUrl))
-            assertEquals(Mode2StatusKind.SITE_BLACKLISTED, controller.state.statusMessageKey)
+            assertEquals(2, controller.state.items.size)
+            assertTrue(controller.startSiteCrawl(mainUrl, resumeFromCheckpoint = false))
+            awaitState(controller) { !it.searching && it.statusMessageKey == Mode2StatusKind.COMPLETED }
+            assertEquals(3, controller.state.items.size)
+
+            assertTrue(controller.searchKeyword("galaxy", mainUrl))
+            awaitState(controller) { !it.searching && it.statusMessageKey == Mode2StatusKind.COMPLETED }
+            assertEquals(2, controller.state.items.size)
 
             controller.clearResults()
             assertEquals(Mode2StatusKind.IDLE, controller.state.statusMessageKey)
@@ -267,7 +272,7 @@ class BlacklistAndMode2ControllerTest {
         }
     }
 
-    @Test fun mode2ThumbnailForDeduplicatesCachesRespectsBlacklistAndClears() {
+    @Test fun mode2ThumbnailForDeduplicatesCachesIgnoresBlacklistAndClears() {
         val blacklistStore = SiteBlacklistStore.inMemoryForTest()
         val crawler = BoundedSiteVideoCrawler(allowLoopbackForDebug = true)
         val executor = Executors.newSingleThreadExecutor()
@@ -288,6 +293,7 @@ class BlacklistAndMode2ControllerTest {
         } as ImageBitmap
         val fetchCount = AtomicInteger(0)
         val latch = CountDownLatch(1)
+        val latchSecond = CountDownLatch(1)
         val controller = Mode2SiteDiscoveryController(
             blacklistStore = blacklistStore,
             crawler = crawler,
@@ -296,9 +302,15 @@ class BlacklistAndMode2ControllerTest {
             ownsCrawler = true,
             thumbnailFetcher = { url, cancellation ->
                 assertFalse(cancellation.isCancelled)
-                assertEquals("https://cdn.example.org/thumb.jpg", url)
                 fetchCount.incrementAndGet()
-                fakeBitmap.also { latch.countDown() }
+                when (url) {
+                    "https://cdn.example.org/thumb.jpg" -> fakeBitmap.also { latch.countDown() }
+                    "https://cdn.badthumb.example/secret.jpg" -> fakeBitmap.also { latchSecond.countDown() }
+                    else -> {
+                        fail("Unexpected thumbnail URL: $url")
+                        null
+                    }
+                }
             },
             thumbnailExecutor = thumbExecutor,
             ownsThumbnailExecutor = true,
@@ -329,14 +341,20 @@ class BlacklistAndMode2ControllerTest {
             assertSame(fakeBitmap, controller.thumbnailFor(allowedItem))
             assertEquals(1, fetchCount.get())
 
-            // Blacklisted thumbnail URL is never fetched.
+            // Blacklisting a host does NOT block Mode 2 thumbnail fetch.
             blacklistStore.addDomain("badthumb.example")
-            val blockedThumbItem = allowedItem.copy(
+            val secondItem = allowedItem.copy(
                 id = "item-2",
                 thumbnailUrl = "https://cdn.badthumb.example/secret.jpg",
             )
-            assertNull(controller.thumbnailFor(blockedThumbItem))
-            assertEquals(1, fetchCount.get())
+            assertNull(controller.thumbnailFor(secondItem))
+            assertTrue(latchSecond.await(3, TimeUnit.SECONDS))
+            val deadlineSecond = System.currentTimeMillis() + 3_000L
+            while (controller.thumbnailFor(secondItem) == null && System.currentTimeMillis() < deadlineSecond) {
+                Thread.sleep(10)
+            }
+            assertSame(fakeBitmap, controller.thumbnailFor(secondItem))
+            assertEquals(2, fetchCount.get())
 
             // Clearing results clears cached thumbnails too.
             controller.clearResults()

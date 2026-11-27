@@ -1,0 +1,45 @@
+<resources>
+    <string name="disc_v8_history_title">浏览历史</string>
+    <string name="disc_v8_history_count">共 %1$d 条</string>
+    <string name="disc_v8_history_search_hint">搜索历史标题或网址</string>
+    <string name="disc_v8_history_clear_all">清空全部</string>
+    <string name="disc_v8_history_empty_title">暂无浏览历史</string>
+    <string name="disc_v8_history_empty_hint">普通模式下访问过的网页会显示在这里</string>
+    <string name="disc_v8_history_search_empty">没有匹配的历史记录</string>
+    <string name="disc_v8_history_close">关闭</string>
+
+    <string name="disc_v8_bookmarks_title">我的收藏</string>
+    <string name="disc_v8_bookmarks_count">共 %1$d 个</string>
+    <string name="disc_v8_bookmarks_search_hint">搜索收藏标题或网址</string>
+    <string name="disc_v8_bookmarks_add_toggle">添加收藏</string>
+    <string name="disc_v8_bookmarks_add_cancel">收起</string>
+    <string name="disc_v8_bookmarks_add_url_hint">输入网页地址</string>
+    <string name="disc_v8_bookmarks_add_title_hint">网页标题（选填）</string>
+    <string name="disc_v8_bookmarks_add_save">保存收藏</string>
+    <string name="disc_v8_bookmarks_add_invalid">请输入有效的网页地址</string>
+    <string name="disc_v8_bookmarks_empty_title">暂无收藏网页</string>
+    <string name="disc_v8_bookmarks_empty_hint">点击右上角添加收藏，或在浏览器中收藏网页</string>
+    <string name="disc_v8_bookmarks_search_empty">没有匹配的收藏记录</string>
+
+    <string name="disc_v8_incognito_chip_off">无痕</string>
+    <string name="disc_v8_incognito_chip_on">无痕中</string>
+    <string name="disc_v8_incognito_banner">无痕浏览与搜索中：搜索与打开网页不记录本地历史</string>
+    <string name="disc_v8_incognito_exit">退出无痕</string>
+
+    <string name="disc_v8_source_manage_menu">管理搜索来源…</string>
+    <string name="disc_v8_filter_button_label">筛选 · %1$s</string>
+    <string name="disc_v8_filter_chip_short">筛选</string>
+
+    <string name="disc_v8_dur_any">不限时长</string>
+    <string name="disc_v8_dur_under_1m">1分钟内</string>
+    <string name="disc_v8_dur_1_to_5m">1至5分钟</string>
+    <string name="disc_v8_dur_5_to_20m">5至20分钟</string>
+    <string name="disc_v8_dur_over_20m">20分钟以上</string>
+    <string name="disc_v8_options_filter_card_title">搜索筛选</string>
+    <string name="disc_v8_options_display_sort_title">显示与排序</string>
+    <string name="disc_v8_options_repeat_label">去重方式</string>
+    <string name="disc_v8_options_per_page_label">每页条数</string>
+    <string name="task_v8_source_url_prefix">源网址：%1$s</string>
+    <string name="task_v8_source_url_unknown">源网址：未记录</string>
+    <string name="task_v8_open_source_mode1_desc">在发现页模式1中打开源网址</string>
+</resources>

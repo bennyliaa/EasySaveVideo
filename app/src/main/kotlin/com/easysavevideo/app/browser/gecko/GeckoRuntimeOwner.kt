@@ -35,6 +35,7 @@ internal class GeckoRuntimeOwner private constructor(appContext: Context) {
                 .javaScriptEnabled(true)
                 .remoteDebuggingEnabled(false)
                 .consoleOutput(false)
+                .debugLogging(false)
                 .loginAutofillEnabled(false)
                 .aboutConfigEnabled(false)
                 .extensionsWebAPIEnabled(false)

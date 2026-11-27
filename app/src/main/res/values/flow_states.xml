@@ -36,7 +36,7 @@
     <string name="flow_status_committing">Publishing locally</string>
     <string name="flow_status_cleanup">Cleaning up</string>
     <string name="flow_status_cancelling">Cancelling</string>
-    <string name="flow_status_waiting">Waiting for you</string>
+    <string name="flow_status_waiting">Paused</string>
     <string name="flow_status_interrupted">Interrupted</string>
     <string name="flow_status_completed">Completed</string>
     <string name="flow_status_failed">Failed</string>

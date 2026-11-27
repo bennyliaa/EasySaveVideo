@@ -31,7 +31,7 @@ class DiscoveryAddressContractTest {
         assertTrue(ui.contains("if (addressLayout.stackSearch)"))
         assertTrue(ui.contains("KeyboardActions(onGo = { openAddress() })"))
         assertTrue(ui.contains("onClick = openAddress"))
-        assertTrue(ui.contains("R.string.flow_address_description")); assertTrue(ui.contains("R.string.input_clear_address"))
+        assertTrue(ui.contains("R.string.flow_address_description")); assertFalse(ui.contains("R.string.input_clear_address"))
     }
     @Test fun visitTextIsEphemeralWhileEachActionHasObservableRetiredGate() {
         val ui = source("ui/DiscoveryScreen")

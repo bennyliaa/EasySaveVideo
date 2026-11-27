@@ -6,7 +6,7 @@
     <string name="save_runtime_notice_open_loaded_page">Open a webpage and wait for it to finish loading before saving.</string>
     <string name="save_runtime_notice_candidate_expired">The candidate has expired. Detect media on the current page again.</string>
     <string name="save_runtime_notice_candidate_protected_or_unsupported">This resource is protected or its format is unsupported. Saving has not started.</string>
-    <string name="save_runtime_notice_stream_entitlement_required">② Stream saving requires a valid entitlement. This development version has no real purchase entry point.</string>
+    <string name="save_runtime_notice_stream_entitlement_required">② Stream saving requires a valid entitlement.</string>
     <string name="save_runtime_notice_media_resources_exiting">An existing save or system media verification operation is still shutting down. Please try again later.</string>
     <string name="save_runtime_notice_direct_request_session_unavailable">A short-lived request session could not be established safely. Saving has not started.</string>
     <string name="save_runtime_notice_direct_task_accepted">① The Direct download task has been accepted. View its progress in Save tasks.</string>
@@ -53,9 +53,9 @@
     <string name="save_runtime_notice_failure_network_unavailable">The network operation did not complete within bounded retries. Please try again later.</string>
     <string name="save_runtime_notice_failure_tls_rejected">The secure connection to the website could not be verified. Certificate checks were not bypassed.</string>
     <string name="save_runtime_notice_failure_policy_blocked">The resource address or connection does not meet the safety restrictions.</string>
-    <string name="save_runtime_notice_failure_byte_limit_exceeded">The file-size or cumulative transfer budget for this development version has been reached.</string>
+    <string name="save_runtime_notice_failure_byte_limit_exceeded">The per-file or cumulative transfer size limit has been reached.</string>
     <string name="save_runtime_notice_failure_protected_media">Protected content was detected. Saving is not supported.</string>
-    <string name="save_runtime_notice_failure_unsupported_media">This media or saving method is outside the compatibility scope of this development version. Network saving does not support live streams, encryption, separate tracks, format changes, or transcoding.</string>
+    <string name="save_runtime_notice_failure_unsupported_media">This media or saving method is not supported. Network saving does not support live streams, encryption, separate tracks, format changes, or transcoding.</string>
     <string name="save_runtime_notice_failure_invalid_media">The file is incomplete or did not pass actual media verification. It was not added to the library as a successfully saved video.</string>
     <string name="save_runtime_notice_failure_invalid_range">The source resource or resume identity does not match. Mismatched bytes were not joined.</string>
     <string name="save_runtime_notice_failure_expired_resource">The candidate resource has expired. Return to the webpage and detect media again.</string>

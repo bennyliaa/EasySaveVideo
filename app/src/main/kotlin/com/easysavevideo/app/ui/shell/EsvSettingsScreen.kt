@@ -2,6 +2,7 @@ package com.easysavevideo.app.ui.shell
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -17,10 +18,13 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.easysavevideo.app.BuildConfig
@@ -235,6 +239,21 @@ private fun settingsGroupIcon(group:SettingsGroup):ImageVector=when(group) {
                     RadioButton(selected=settings.appearance.themeMode==mode,onClick=null);EsvText(stringResource(label))
                 }
             } }
+            HorizontalDivider(color=v.colors.border.copy(alpha=.18f))
+            EsvText(stringResource(R.string.ui_date_format),style=v.sectionTextStyle)
+            Column(Modifier.selectableGroup()) { AppDateFormat.entries.forEach { fmt ->
+                val fmtLabel=when(fmt) {
+                    AppDateFormat.YMD_DASH -> R.string.ui_date_ymd_dash
+                    AppDateFormat.YMD_SLASH -> R.string.ui_date_ymd_slash
+                    AppDateFormat.DMY_SLASH -> R.string.ui_date_dmy_slash
+                    AppDateFormat.MDY_SLASH -> R.string.ui_date_mdy_slash
+                    AppDateFormat.SYSTEM -> R.string.ui_date_system
+                }
+                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).selectable(selected=settings.appearance.dateFormat==fmt,
+                    role=Role.RadioButton,onClick={onChange(SettingsEdit.DateFormatChoice(fmt))}),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                    RadioButton(selected=settings.appearance.dateFormat==fmt,onClick=null);EsvText(stringResource(fmtLabel))
+                }
+            } }
         }
         SettingsCategory.LANGUAGE -> Column(Modifier.selectableGroup()) { AppLanguage.entries.forEach { language ->
             val label=when(language){AppLanguage.SYSTEM->R.string.ui_system;AppLanguage.CHINESE->R.string.ui_chinese;AppLanguage.ENGLISH->R.string.ui_english}
@@ -250,18 +269,19 @@ private fun settingsGroupIcon(group:SettingsGroup):ImageVector=when(group) {
         SettingsCategory.BROWSER -> BrowserSettingsDetail(settings.browser,browserEditable,onChange)
         SettingsCategory.DISCOVERY -> DiscoverySettingsDetail(settings.discovery,discoveryEditable,onChange,extraSection=discoveryExtra)
         SettingsCategory.SAVE -> {
-            SaveMethodSettingsDetail(settings.save,saveMethodsEditable,onChange)
+            ReadOnlySaveMethodsSection()
             HorizontalDivider(color=v.colors.border.copy(alpha=.18f))
             Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(value=settings.save.wifiOnly,role=Role.Switch,
                 onValueChange={onChange(SettingsEdit.WifiOnly(it))}), verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                 EsvText(stringResource(R.string.ui_save_wifi_only),modifier=Modifier.weight(1f))
                 Switch(checked=settings.save.wifiOnly,onCheckedChange=null)
             }
-            EsvText(stringResource(R.string.ui_save_wifi_description),style=v.captionTextStyle,color=v.colors.muted)
             HorizontalDivider(color=v.colors.border.copy(alpha=.18f))
             SaveConcurrencySettingsControl(settings.save.maxConcurrentDirectTasks,saveConcurrencyEditable,onChange)
             HorizontalDivider(color=v.colors.border.copy(alpha=.18f))
             saveDestination()
+            HorizontalDivider(color=v.colors.border.copy(alpha=.18f))
+            SaveCapabilitiesAndLimitsSection()
         }
         SettingsCategory.EDITOR -> {
             EsvText(stringResource(R.string.ui_editor_default_compression))
@@ -276,6 +296,19 @@ private fun settingsGroupIcon(group:SettingsGroup):ImageVector=when(group) {
                     RadioButton(selected=settings.editor.defaultCompression==mode,onClick=null);EsvText(stringResource(label))
                 }
             } }
+            HorizontalDivider(color=v.colors.border.copy(alpha=.18f))
+            EsvText(stringResource(R.string.ui_editor_black_border_mode_title))
+            EsvText(stringResource(R.string.ui_editor_black_border_mode_description),style=v.captionTextStyle,color=v.colors.muted)
+            Column(Modifier.selectableGroup()) { BlackBorderCropSaveMode.entries.forEach { saveMode ->
+                val modeLabel=when(saveMode) {
+                    BlackBorderCropSaveMode.KEEP_BACKUP -> R.string.ui_editor_black_border_keep_backup
+                    BlackBorderCropSaveMode.OVERWRITE -> R.string.ui_editor_black_border_overwrite
+                }
+                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).selectable(selected=settings.editor.blackBorderCropSaveMode==saveMode,
+                    role=Role.RadioButton,onClick={onChange(SettingsEdit.BlackBorderCropMode(saveMode))}),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                    RadioButton(selected=settings.editor.blackBorderCropSaveMode==saveMode,onClick=null);EsvText(stringResource(modeLabel))
+                }
+            } }
         }
         SettingsCategory.PRIVACY -> privacy(PrivacySection.DATA)
         SettingsCategory.ENTITLEMENTS -> entitlements()
@@ -283,8 +316,27 @@ private fun settingsGroupIcon(group:SettingsGroup):ImageVector=when(group) {
         SettingsCategory.ABOUT -> {
             EsvText(stringResource(R.string.set6_version,BuildConfig.VERSION_NAME))
             EsvSecondaryButton(stringResource(R.string.ui_licenses),onNotices,modifier=Modifier.fillMaxWidth())
-            VaultRuntimeAvailability(onVault)
             EsvText(stringResource(R.string.ui_store_unavailable),style=v.captionTextStyle,color=v.colors.muted)
+        }
+    }
+}
+
+@Composable private fun ReadOnlySaveMethodsSection() {
+    val v=LocalEsvVisuals.current
+    EsvText(stringResource(R.string.save_methods_title),style=v.sectionTextStyle)
+    for (method in listOf(TaskMethod.DIRECT, TaskMethod.STREAM, TaskMethod.RECORD)) {
+        val label = when (method) {
+            TaskMethod.DIRECT -> R.string.save_methods_direct
+            TaskMethod.STREAM -> R.string.save_methods_stream
+            else -> R.string.save_methods_record
+        }
+        Row(
+            Modifier.fillMaxWidth().heightIn(min=44.dp),
+            verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(v.spacingSmall),
+        ) {
+            EsvText(stringResource(label),modifier=Modifier.weight(1f))
+            Switch(checked=true,onCheckedChange=null,enabled=false)
         }
     }
 }
@@ -298,16 +350,74 @@ private fun settingsGroupIcon(group:SettingsGroup):ImageVector=when(group) {
     DisposableEffect(actions) { onDispose { actions.close() } }
     EsvText(stringResource(R.string.save_concurrency_title),style=v.sectionTextStyle)
     if (!editable) EsvText(stringResource(R.string.save_concurrency_waiting),style=v.captionTextStyle)
-    Column(Modifier.selectableGroup()) {
-        for (option in 1..2) {
-            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).selectable(selected=count==option,
-                enabled=editable,role=Role.RadioButton,onClick={actions.edit(SettingsEdit.DirectConcurrency(option))}),
-                verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-                RadioButton(selected=count==option,onClick=null,enabled=editable)
-                EsvText(stringResource(if(option==1)R.string.save_concurrency_one else R.string.save_concurrency_two))
+    Row(Modifier.fillMaxWidth().selectableGroup(),horizontalArrangement=Arrangement.spacedBy(v.spacingExtraSmall)) {
+        for (option in 1..5) {
+            val selected=count==option
+            val optionLabel=stringResource(when(option) {
+                1 -> R.string.save_concurrency_one
+                2 -> R.string.save_concurrency_two
+                3 -> R.string.save_concurrency_three
+                4 -> R.string.save_concurrency_four
+                else -> R.string.save_concurrency_five
+            })
+            val shape=RoundedCornerShape(v.corner)
+            Box(Modifier.weight(1f)
+                .clip(shape)
+                .background(if(selected)v.colors.accent else v.colors.elevated,shape)
+                .border(v.borderWidth,if(selected)v.colors.accent else esvCardBorderColor(),shape)
+                .heightIn(min=48.dp).selectable(selected=count==option,
+                    enabled=editable,role=Role.RadioButton,onClick={actions.edit(SettingsEdit.DirectConcurrency(option))})
+                .semantics { contentDescription = optionLabel },
+                contentAlignment=Alignment.Center) {
+                EsvText("$option",
+                    style=esvCompactBodyStyle().copy(fontWeight=if(selected)FontWeight.Bold else FontWeight.Medium),
+                    color=if(!editable)v.colors.muted else if(selected)v.colors.onAccent else v.colors.text)
             }
         }
     }
-    EsvText(stringResource(R.string.save_concurrency_scope),style=v.captionTextStyle)
-    EsvText(stringResource(R.string.save_concurrency_lowering),style=v.captionTextStyle)
+}
+
+@Composable private fun SaveCapabilitiesAndLimitsSection() {
+    val v=LocalEsvVisuals.current
+    var showLimits by rememberSaveable { mutableStateOf(false) }
+    val shape=RoundedCornerShape(v.corner)
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(v.spacingExtraSmall)) {
+        Row(
+            Modifier.fillMaxWidth()
+                .heightIn(min=44.dp)
+                .clip(shape)
+                .background(v.colors.elevated,shape)
+                .border(v.borderWidth,esvCardBorderColor(showLimits),shape)
+                .clickable(role=Role.Button,onClick={showLimits=!showLimits})
+                .padding(horizontal=v.spacingCompact,vertical=v.spacingSmall),
+            verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(v.spacingSmall),
+        ) {
+            Icon(EsvGlyphs.info,null,Modifier.size(18.dp),tint=v.colors.accent)
+            EsvText(
+                stringResource(if(showLimits)R.string.flow_limits_hide else R.string.flow_limits_show),
+                style=esvCompactBodyStyle().copy(fontWeight=FontWeight.Medium),
+                modifier=Modifier.weight(1f),
+            )
+            Icon(
+                EsvGlyphs.chevron,
+                null,
+                Modifier.size(16.dp).rotate(if(showLimits)270f else 90f),
+                tint=v.colors.muted,
+            )
+        }
+        if (showLimits) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal=v.spacingExtraSmall,vertical=2.dp),
+                verticalArrangement=Arrangement.spacedBy(v.spacingExtraSmall),
+            ) {
+                EsvText(stringResource(R.string.flow_savetaskscreen_4),style=v.captionTextStyle,color=v.colors.muted)
+                EsvText(stringResource(R.string.flow_savetaskscreen_5),style=v.captionTextStyle,color=v.colors.muted)
+                EsvText(stringResource(R.string.flow_savetaskscreen_6),style=v.captionTextStyle,color=v.colors.muted)
+                EsvText(stringResource(R.string.flow_savetaskscreen_7),style=v.captionTextStyle,color=v.colors.muted)
+                EsvText(stringResource(R.string.flow_savetaskscreen_8),style=v.captionTextStyle,color=v.colors.muted)
+                EsvText(stringResource(R.string.flow_savetaskscreen_9),style=v.captionTextStyle,color=v.colors.muted)
+            }
+        }
+    }
 }

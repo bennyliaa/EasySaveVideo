@@ -15,6 +15,12 @@
     <string name="ui_light">浅色</string>
     <string name="ui_dark">深色</string>
     <string name="ui_language">语言</string>
+    <string name="ui_date_format">日期格式</string>
+    <string name="ui_date_ymd_dash">2026-11-26 20:30（横线年-月-日）</string>
+    <string name="ui_date_ymd_slash">2026/11/26 20:30（斜杠年/月/日）</string>
+    <string name="ui_date_dmy_slash">26/11/2026 20:30（日/月/年）</string>
+    <string name="ui_date_mdy_slash">11/26/2026 20:30（月/日/年）</string>
+    <string name="ui_date_system">2026年11月26日 20:30（跟随系统）</string>
     <string name="ui_chinese">简体中文</string>
     <string name="ui_english">English</string>
     <string name="ui_defaults_offline">默认主题离线可用。外观切换不会重新提交任务。</string>

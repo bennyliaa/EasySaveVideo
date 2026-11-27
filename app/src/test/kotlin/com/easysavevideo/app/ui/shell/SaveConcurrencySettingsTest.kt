@@ -24,7 +24,7 @@ class SaveConcurrencySettingsTest {
         assertEquals(SaveSettings(false, 2), SettingsEdit.WifiOnly(false).applyTo(current).save)
     }
     @Test fun invalidCountsAreNotUiIntents() {
-        for (count in listOf(Int.MIN_VALUE, 0, 3, Int.MAX_VALUE)) {
+        for (count in listOf(Int.MIN_VALUE, 0, 6, Int.MAX_VALUE)) {
             try { SettingsEdit.DirectConcurrency(count); fail("accepted invalid count") }
             catch (_: IllegalArgumentException) { }
         }
@@ -53,12 +53,12 @@ class SaveConcurrencySettingsTest {
         var enabled = false
         var current = AppSettings()
         val actions = SaveConcurrencySettingsActions({ enabled }) { current = it.applyTo(current) }
-        actions.edit(SettingsEdit.DirectConcurrency(2)); assertEquals(1, current.save.maxConcurrentDirectTasks)
+        actions.edit(SettingsEdit.DirectConcurrency(2)); assertEquals(3, current.save.maxConcurrentDirectTasks)
         current = current.copy(save = SaveSettings(true, 1)); enabled = true
-        actions.edit(SettingsEdit.DirectConcurrency(2)); assertEquals(SaveSettings(true, 2), current.save)
+        actions.edit(SettingsEdit.DirectConcurrency(5)); assertEquals(SaveSettings(true, 5), current.save)
         enabled = false
-        actions.edit(SettingsEdit.DirectConcurrency(1)); assertEquals(SaveSettings(true, 2), current.save)
+        actions.edit(SettingsEdit.DirectConcurrency(1)); assertEquals(SaveSettings(true, 5), current.save)
         actions.close(); actions.close(); enabled = true
-        actions.edit(SettingsEdit.DirectConcurrency(1)); assertEquals(SaveSettings(true, 2), current.save)
+        actions.edit(SettingsEdit.DirectConcurrency(1)); assertEquals(SaveSettings(true, 5), current.save)
     }
 }

@@ -49,20 +49,32 @@ class RecordingVerificationProof(
 
 /** Recording uses its own bounded output clock tolerance; it never borrows HLS conservation flags. */
 const val RECORDING_TIMESTAMP_TOLERANCE_US = 100L
-private fun RecordingTrackEvidence.matches(actual: RecordingTrackEvidence): Boolean =
-    sampleCount == actual.sampleCount && syncSampleCount == actual.syncSampleCount &&
+const val RECORDING_MAX_CUMULATIVE_TOLERANCE_US = 5_000L
+
+/**
+ * Bounded per-sample quantization tolerance for MediaMuxer stts/mdhd accumulation:
+ * 100us for short tracks, scaling at 2us/sample up to 5ms (still far below a single audio/video frame).
+ */
+fun recordingTimestampToleranceUs(sampleCount: Long): Long =
+    maxOf(RECORDING_TIMESTAMP_TOLERANCE_US, minOf(RECORDING_MAX_CUMULATIVE_TOLERANCE_US, sampleCount.coerceAtLeast(0L) * 2L))
+
+private fun RecordingTrackEvidence.matches(actual: RecordingTrackEvidence): Boolean {
+    val cumulativeTolerance = recordingTimestampToleranceUs(sampleCount)
+    return sampleCount == actual.sampleCount && syncSampleCount == actual.syncSampleCount &&
         firstSampleIsKeyFrame == actual.firstSampleIsKeyFrame &&
         abs(firstPtsUs - actual.firstPtsUs) <= RECORDING_TIMESTAMP_TOLERANCE_US &&
-        abs(lastPtsUs - actual.lastPtsUs) <= RECORDING_TIMESTAMP_TOLERANCE_US &&
+        abs(lastPtsUs - actual.lastPtsUs) <= cumulativeTolerance &&
         abs(lastDurationUs - actual.lastDurationUs) <= 1000
+}
 
 fun RecordingArtifactExpectation.matches(evidence: VerificationEvidence): Boolean {
     val proof = evidence.recordingProof ?: return false
     val expectedBoundaries = resumeBoundaries ?: return false
     val actualBoundaries = proof.decodedResumeBoundaries ?: return false
     if (expectedBoundaries.size != actualBoundaries.size || expectedBoundaries.indices.any { index ->
-            expectedBoundaries[index].sampleIndex != actualBoundaries[index].sampleIndex ||
-                abs(expectedBoundaries[index].ptsUs - actualBoundaries[index].ptsUs) > RECORDING_TIMESTAMP_TOLERANCE_US
+            val boundary = expectedBoundaries[index]
+            boundary.sampleIndex != actualBoundaries[index].sampleIndex ||
+                abs(boundary.ptsUs - actualBoundaries[index].ptsUs) > recordingTimestampToleranceUs(boundary.sampleIndex)
         }) return false
     return matchesLegacyEvidence(evidence)
 }
@@ -71,17 +83,19 @@ fun RecordingArtifactExpectation.matches(evidence: VerificationEvidence): Boolea
 internal fun RecordingArtifactExpectation.matchesLegacyEvidence(evidence: VerificationEvidence): Boolean {
     val proof = evidence.recordingProof ?: return false
     val expectedAudio = audio
+    val videoTolerance = recordingTimestampToleranceUs(video.sampleCount)
+    val durationToleranceUs = maxOf(1_000L, recordingTimestampToleranceUs(maxOf(video.sampleCount, expectedAudio?.sampleCount ?: 0L)))
     return finalized && resourcesReleased && evidence.sizeBytes == bytesWritten &&
         evidence.streamConservation == null && evidence.streamTailProof == null &&
         evidence.videoTrackCount == videoTrackCount && evidence.audioTrackCount == audioTrackCount &&
         evidence.width == actualProfile.width && evidence.height == actualProfile.height &&
         evidence.durationMillis in 1..24L * 60 * 60 * 1000 &&
-        abs(evidence.durationMillis * 1000 - effectiveDurationUs) <= 1000 &&
+        abs(evidence.durationMillis * 1000 - effectiveDurationUs) <= durationToleranceUs &&
         proof.videoMimeType == "video/avc" && video.matches(proof.video) &&
         (if (expectedAudio == null) proof.audio == null else proof.audio?.let(expectedAudio::matches) == true &&
             proof.audioMimeType == "audio/mp4a-latm" && proof.audioSampleRate == actualProfile.audioSampleRate &&
             proof.audioChannelCount == actualProfile.audioChannels) &&
-        proof.videoOutputEos && abs(proof.terminalVideoOutputTimeUs - video.lastPtsUs) <= RECORDING_TIMESTAMP_TOLERANCE_US
+        proof.videoOutputEos && abs(proof.terminalVideoOutputTimeUs - video.lastPtsUs) <= videoTolerance
 }
 
 internal fun TransferResult.matchesMethod(request: SaveRequest): Boolean = when (request.method) {

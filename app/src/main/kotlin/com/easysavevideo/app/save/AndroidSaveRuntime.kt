@@ -38,6 +38,9 @@ import com.easysavevideo.app.entitlements.BuildEntitlements
 import com.easysavevideo.core.model.*
 import com.easysavevideo.save.*
 import com.easysavevideo.app.library.thumbnail.OrdinaryMediaNativeResources
+import com.easysavevideo.app.library.crop.AndroidBlackBorderCropRuntime
+import com.easysavevideo.app.library.crop.AndroidVideoCropTrimRuntime
+import com.easysavevideo.app.safebox.AndroidSafeBoxRuntime
 import com.easysavevideo.app.library.export.AndroidExportRuntime
 import com.easysavevideo.app.library.destination.AndroidOrdinaryDestinationRuntime
 import com.easysavevideo.app.library.destination.OrdinaryDestinationSelectionResult
@@ -67,8 +70,8 @@ class AndroidSaveRuntime private constructor(context: Context) {
     private val controls = executor("esv-save-control", 16)
     private val probeExecutor = executor("esv-cue-probe", 4)
     private val mediaCueVerifier = MediaCueVerifier()
-    private val worker = ThreadPoolExecutor(2, 2, 0, TimeUnit.MILLISECONDS,
-        ArrayBlockingQueue<Runnable>(1), { job -> Thread(job, "esv-save-transfer").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
+    private val worker = ThreadPoolExecutor(5, 5, 0, TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue<Runnable>(5), { job -> Thread(job, "esv-save-transfer").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
     private val clock = EpochClock(System::currentTimeMillis)
     val limits = SaveLimits(maxArtifactBytes = 2L * 1024 * 1024 * 1024, maxTotalTransferBytes = 4L * 1024 * 1024 * 1024)
     private val gate = FeatureGate()
@@ -93,6 +96,8 @@ class AndroidSaveRuntime private constructor(context: Context) {
     private lateinit var recorder: AndroidRecordSavePort
     @Volatile private var pendingRecording: CaptureDescriptor? = null
         set(value) { field = value; publishMediaTaskActivity() }
+    @Volatile private var pendingRecordingTitle: Pair<String, String>? = null
+    @Volatile private var pendingRecordingSourceUrl: Pair<String, String>? = null
     private var privateRecordingBinding: PrivateRecordingNativeBinding? = null
     private var privateRecordingReady: ((PrivateRecordingNativeBinding, Any) -> Unit)? = null
     private var privateRecordingSubmitted = false
@@ -271,7 +276,8 @@ class AndroidSaveRuntime private constructor(context: Context) {
     @Volatile private var controlledDirectStorage: ControlledDirectStorage? = null
     private val exclusiveOwner = java.util.concurrent.atomic.AtomicReference<SaveExecutionAdmission.Claim?>(null)
     private val exclusiveExecution: SaveExecutionAdmission.Claim? get() = exclusiveOwner.get()
-    private val executionAdmission = SaveExecutionAdmission(maxArtifactBytes = limits.maxArtifactBytes,
+    private val executionAdmission = SaveExecutionAdmission(maxDirectTasks = SaveSettings().maxConcurrentDirectTasks,
+        maxArtifactBytes = limits.maxArtifactBytes,
         movCapable = movAdmissionEnabled,
         availableBytes = { if (::storage.isInitialized) storage.availableBytesForSaveAdmission() else null },
         resourcesUnreleased = ::executionReleaseUnconfirmed,
@@ -299,6 +305,9 @@ class AndroidSaveRuntime private constructor(context: Context) {
     @Volatile private var executionForegroundGeneration = 0L
     var ready by mutableStateOf(false); private set
     var libraryExports by mutableStateOf<AndroidExportRuntime?>(null); private set
+    var libraryBlackBorderCrop by mutableStateOf<AndroidBlackBorderCropRuntime?>(null); private set
+    var libraryVideoCropTrim by mutableStateOf<AndroidVideoCropTrimRuntime?>(null); private set
+    var safeBox by mutableStateOf<AndroidSafeBoxRuntime?>(null); private set
     var destinations by mutableStateOf<AndroidOrdinaryDestinationRuntime?>(null); private set
     var editor by mutableStateOf<AndroidEditRuntime?>(null); private set
     var editorInitializationDiagnostic by mutableStateOf<InitializationDiagnostic?>(null); private set
@@ -324,8 +333,17 @@ class AndroidSaveRuntime private constructor(context: Context) {
     var activeTaskCount by mutableStateOf(0); private set
     var mediaDispositions by mutableStateOf<Map<String, MediaLifecycle>>(emptyMap()); private set
     var taskDisplayNames by mutableStateOf<Map<String, String>>(emptyMap()); private set
+    var taskTimestamps by mutableStateOf<Map<String, Long>>(emptyMap()); private set
+    var taskSourceUrls by mutableStateOf<Map<String, String>>(emptyMap()); private set
     var downloadedPageUrls by mutableStateOf<Set<String>>(emptySet()); private set
     internal var notice by mutableStateOf<SaveRuntimeNotice?>(null); private set
+    internal var fullscreenSaveToast by mutableStateOf<FullscreenSaveToast?>(null); private set
+    internal var completionToast by mutableStateOf<SaveCompletionToast?>(null); private set
+    private val completionToastQueue = ArrayDeque<SaveCompletionToast>()
+    private var fullscreenToastSeq = 0L
+    private var completionToastSeq = 0L
+    private var observedTaskStatesInitialized = false
+    private val observedTaskStates = mutableMapOf<String, TaskState>()
     var draining by activityStateOf(false); private set
     var networkDraining by activityStateOf(false); private set
     private val taskCommands = SaveTaskCommandGate()
@@ -374,9 +392,12 @@ class AndroidSaveRuntime private constructor(context: Context) {
                     override fun sync(artifact: StagingArtifact) = storage.syncStaging(artifact)
                 }
                 failureDiagnostics.stage = SaveRuntimeFailureDiagnostics.Stage.DIRECT_TRANSPORT
-                transport = FixedDirectTransferPool(
+                transport = FixedDirectTransferPool(listOf(
                     SystemHttpsDirectTransfer(staging, leases, networkPolicy = networkPolicy, movAdmissionEnabled = movAdmissionEnabled),
-                    SystemHttpsDirectTransfer(staging, leases, networkPolicy = networkPolicy, movAdmissionEnabled = movAdmissionEnabled))
+                    SystemHttpsDirectTransfer(staging, leases, networkPolicy = networkPolicy, movAdmissionEnabled = movAdmissionEnabled),
+                    SystemHttpsDirectTransfer(staging, leases, networkPolicy = networkPolicy, movAdmissionEnabled = movAdmissionEnabled),
+                    SystemHttpsDirectTransfer(staging, leases, networkPolicy = networkPolicy, movAdmissionEnabled = movAdmissionEnabled),
+                    SystemHttpsDirectTransfer(staging, leases, networkPolicy = networkPolicy, movAdmissionEnabled = movAdmissionEnabled)))
                 failureDiagnostics.stage = SaveRuntimeFailureDiagnostics.Stage.HLS_TRANSPORT
                 stream = AndroidHlsStreamPort(application, storage, leases, limits, clock, networkPolicy)
                 failureDiagnostics.stage = SaveRuntimeFailureDiagnostics.Stage.RECORD_PORT
@@ -418,6 +439,9 @@ class AndroidSaveRuntime private constructor(context: Context) {
                 // Display-only adapter reads the existing main-thread language mirror on each notice.
                 val runtimeText = androidRuntimeMessageText(application) { notificationLanguage.current }
                 val exports = try { AndroidExportRuntime(application, storage, runtimeText) } catch (_: Exception) { null }
+                val blackBorderCrop = try { AndroidBlackBorderCropRuntime(application, storage) } catch (_: Exception) { null }
+                val videoCropTrim = try { AndroidVideoCropTrimRuntime(application, storage) } catch (_: Exception) { null }
+                val safeBoxRuntime = try { AndroidSafeBoxRuntime(application, storage) } catch (_: Exception) { null }
                 failureDiagnostics.stage = SaveRuntimeFailureDiagnostics.Stage.DESTINATIONS
                 val destinationRuntime = AndroidOrdinaryDestinationRuntime(application, storage, exports)
                 val segmentRuntime = try { AndroidSegmentRecordingRuntime(application, storage, ::recordingFeatureAllowed,
@@ -435,10 +459,11 @@ class AndroidSaveRuntime private constructor(context: Context) {
                 }
                 failureDiagnostics.stage = SaveRuntimeFailureDiagnostics.Stage.INSTALL
                 initializationActivity.enqueue({ install -> main.post(install) }) {
-                    failureDiagnostics.install({ ready }, { android.util.Log.e("ESVSave", it) }) {
+                    failureDiagnostics.install({ ready }, { android.util.Log.e("ESVSave", com.easysavevideo.app.diagnostics.SensitiveLogSanitizer.redact(it)) }) {
                     editor = editInitialization.value; editorInitializationStatus = editInitialization.status; editorInitializationDiagnostic = editInitialization.diagnostic; segmentRecording = segmentRuntime; segmentRuntime?.setForeground(foreground)
+                    seedObservedTaskStates(initial)
                     records = initial; activeTaskCount = initialActiveCount; mediaDispositions = dispositions
-                    libraryExports = exports; destinations = destinationRuntime; ready = true
+                    libraryExports = exports; libraryBlackBorderCrop = blackBorderCrop; libraryVideoCropTrim = videoCropTrim; safeBox = safeBoxRuntime; destinations = destinationRuntime; ready = true
                     failureDiagnostics.stage = SaveRuntimeFailureDiagnostics.Stage.READY
                     }
                 }
@@ -603,7 +628,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
                             // A carried but stale intent cannot silently become an ordinary save.
                             // Leave any newer selection/owner untouched by this late delivery.
                             alternativeFeedback = SaveAlternativeFeedback.UNAVAILABLE
-                            backgroundSaveInFlight = false; backgroundSaveBrowser = null
+                            failBackgroundSaveIfActive()
                         }
                         SaveAlternativeInspectionDelivery.ALTERNATIVE -> {
                             selectionAlternativeExpected = true; selection = result.selection
@@ -616,8 +641,11 @@ class AndroidSaveRuntime private constructor(context: Context) {
                     }
                 }
                 is PageSaveDetection.Unavailable -> {
-                    backgroundSaveInFlight = false; backgroundSaveBrowser = null
-                    notice = SaveRuntimeNotice.DetectionUnavailable(delivered.reason)
+                    val fromFullscreen = backgroundSaveInFlight
+                    failBackgroundSaveIfActive(SaveCompletionToastPolicy.fullscreenUnavailableStatus(delivered.reason))
+                    if (!fromFullscreen) {
+                        notice = SaveRuntimeNotice.DetectionUnavailable(delivered.reason)
+                    }
                 }
             }
         }
@@ -643,7 +671,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
                         activeProbeCancellation = null
                         inspectionGeneration++
                         scanning = false
-                        backgroundSaveInFlight = false; backgroundSaveBrowser = null
+                        failBackgroundSaveIfActive()
                     }
                 }
             }
@@ -670,7 +698,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
                         if (activeProbeCancellation === probeCancel) activeProbeCancellation = null
                         if (!foreground || !isCurrent() || probeCancel.isCancelled || !liveAfterProbe || !probeHandle.isLive()) {
                             scanning = false
-                            backgroundSaveInFlight = false; backgroundSaveBrowser = null
+                            failBackgroundSaveIfActive()
                             return@post
                         }
                         val merged = if (verified.isEmpty()) {
@@ -716,26 +744,88 @@ class AndroidSaveRuntime private constructor(context: Context) {
         }
     }
     fun dismissNotice() { notice = null }
+    fun dismissFullscreenSaveToast(id: Long) {
+        requireMain()
+        if (fullscreenSaveToast?.id == id) fullscreenSaveToast = null
+    }
+    fun dismissCompletionToast(id: Long) {
+        requireMain()
+        if (completionToast?.id == id) {
+            completionToast = completionToastQueue.removeFirstOrNull()
+        }
+    }
+    private fun emitFullscreenSaveToast(status: FullscreenSaveStatus) {
+        fullscreenSaveToast = FullscreenSaveToast(++fullscreenToastSeq, status)
+    }
+    fun emitFullscreenRecordingFailedToast() {
+        requireMain()
+        emitFullscreenSaveToast(FullscreenSaveStatus.FAILED)
+    }
+    private fun failBackgroundSaveIfActive(status: FullscreenSaveStatus = FullscreenSaveStatus.FAILED) {
+        if (backgroundSaveInFlight) {
+            backgroundSaveInFlight = false
+            backgroundSaveBrowser = null
+            emitFullscreenSaveToast(status)
+        }
+    }
+    private fun seedObservedTaskStates(initial: List<SaveRecord>) {
+        observedTaskStates.clear()
+        initial.forEach { observedTaskStates[it.task.taskId] = it.task.state }
+        observedTaskStatesInitialized = true
+    }
+    private fun observeCompletedToasts(next: List<SaveRecord>, displayNames: Map<String, String>) {
+        if (!observedTaskStatesInitialized) {
+            seedObservedTaskStates(next)
+            return
+        }
+        val fallbackName = application.getString(com.easysavevideo.app.R.string.player_default_title)
+        for (record in next) {
+            val id = record.task.taskId
+            val curr = record.task.state
+            val prev = observedTaskStates[id]
+            if ((curr == TaskState.SUCCEEDED || curr == TaskState.FAILED) &&
+                curr != prev &&
+                (prev == null || !prev.isTerminal)
+            ) {
+                val (name, format) = SaveCompletionToastPolicy.resolveNameAndFormat(
+                    displayName = displayNames[id],
+                    mediaUrl = record.request.networkResource?.url?.value,
+                    mimeType = record.transfer?.responseMimeType,
+                    method = record.request.method,
+                    fallbackName = fallbackName,
+                )
+                val toast = SaveCompletionToast(++completionToastSeq, name, format, curr == TaskState.SUCCEEDED)
+                if (completionToast == null) {
+                    completionToast = toast
+                } else {
+                    completionToastQueue.addLast(toast)
+                }
+            }
+            observedTaskStates[id] = curr
+        }
+        val activeIds = next.mapTo(HashSet()) { it.task.taskId }
+        observedTaskStates.keys.retainAll(activeIds)
+    }
     fun saveInBackgroundFromFullscreen(browser: SystemBrowserHost) {
         requireMain()
         if (scanning || backgroundSaveInFlight || selection != null || preparingStream || hlsPreparation != null) return
         backgroundSaveInFlight = true
         backgroundSaveBrowser = browser
+        emitFullscreenSaveToast(FullscreenSaveStatus.SAVING)
         inspectFromUserClick(browser)
-        if (!scanning && selection == null && !preparingStream && hlsPreparation == null) {
-            backgroundSaveInFlight = false
-            backgroundSaveBrowser = null
+        if (!scanning && selection == null && !preparingStream && hlsPreparation == null && backgroundSaveInFlight) {
+            failBackgroundSaveIfActive()
         }
     }
     private fun advanceBackgroundFullscreenSave(browser: SystemBrowserHost) {
         val captured = selection ?: run {
-            backgroundSaveInFlight = false
-            backgroundSaveBrowser = null
+            failBackgroundSaveIfActive()
             return
         }
         val candidate = FullscreenBackgroundSavePolicy.pickBestCandidate(captured.candidates, ::canStartSave)
             ?: captured.candidates.firstOrNull()
         if (candidate == null) {
+            emitFullscreenSaveToast(FullscreenSaveStatus.FAILED)
             dismissSelection()
             return
         }
@@ -743,15 +833,15 @@ class AndroidSaveRuntime private constructor(context: Context) {
     }
     private fun advanceBackgroundFullscreenStream() {
         val prepared = hlsPreparation ?: run {
-            backgroundSaveInFlight = false
-            backgroundSaveBrowser = null
+            failBackgroundSaveIfActive()
             return
         }
         val identity = FullscreenBackgroundSavePolicy.pickBestHlsVariantIdentity(prepared.directMedia, prepared.variants)
         chooseHlsVariant(identity)
     }
-    fun initializeSaveSettings(settings: SaveSettings): SaveSettings {
+    fun initializeSaveSettings(rawSettings: SaveSettings): SaveSettings {
         requireMain()
+        val settings = rawSettings.copy(directEnabled = true, streamEnabled = true, recordEnabled = true)
         val merged = saveSettingsOwner.initialize(settings)
         networkPolicy.update(merged)
         executionAdmission.updateMaxDirectTasks(merged.maxConcurrentDirectTasks)
@@ -786,28 +876,32 @@ class AndroidSaveRuntime private constructor(context: Context) {
     fun choose(candidate: PageSaveCandidate, browser: SystemBrowserHost) {
         requireMain()
         val captured = selection ?: run {
-            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null }
+            failBackgroundSaveIfActive()
             return
         }
         if (!captured.isCurrent() || captured.candidates.none { it === candidate }) {
             selection = null
-            backgroundSaveInFlight = false; backgroundSaveBrowser = null
+            failBackgroundSaveIfActive()
             notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.CANDIDATE_EXPIRED); return
         }
         if (candidate.protected || !candidate.supported) {
-            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
+            if (backgroundSaveInFlight) {
+                failBackgroundSaveIfActive(FullscreenSaveStatus.UNSUPPORTED_USE_RECORD)
+                selection = null
+                return
+            }
             notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.CANDIDATE_PROTECTED_OR_UNSUPPORTED); return
         }
         if (isSaveMethodDisabled(candidate.method)) {
-            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
+            if (backgroundSaveInFlight) { failBackgroundSaveIfActive(); selection = null }
             notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.METHOD_DISABLED); return
         }
         if (!canSave(candidate.method)) {
-            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
+            if (backgroundSaveInFlight) { failBackgroundSaveIfActive(); selection = null }
             notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.STREAM_ENTITLEMENT_REQUIRED); return
         }
         if (!canStartSave(candidate.method)) {
-            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
+            if (backgroundSaveInFlight) { failBackgroundSaveIfActive(); selection = null }
             notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.SAVE_UNAVAILABLE); return
         }
         if (candidate.method == TaskMethod.STREAM) { prepareStream(candidate, captured, browser); return }
@@ -815,14 +909,13 @@ class AndroidSaveRuntime private constructor(context: Context) {
         if (backgroundSaveInFlight) {
             val dest = destinations
             if (dest == null) {
-                backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null
+                failBackgroundSaveIfActive(); selection = null
             } else {
                 dest.selectNonInteractive(
                     isCurrent = { foreground && selection === captured && captured.isCurrent() },
                     onTerminal = { result ->
                         if (result !is OrdinaryDestinationSelectionResult.Accepted) {
-                            backgroundSaveInFlight = false
-                            backgroundSaveBrowser = null
+                            failBackgroundSaveIfActive()
                             if (selection === captured) selection = null
                         }
                     },
@@ -843,21 +936,22 @@ class AndroidSaveRuntime private constructor(context: Context) {
         admission: OrdinaryDestinationAdmission) {
         requireMain()
         if (selection !== captured || !captured.isCurrent()) {
-            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null }
+            failBackgroundSaveIfActive()
             return
         }
-        if (!networkSaveAllowed()) {
-            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
+        if (!networkSaveAllowed(showNotice = !backgroundSaveInFlight)) {
+            if (backgroundSaveInFlight) { failBackgroundSaveIfActive(FullscreenSaveStatus.WIFI_REQUIRED); selection = null }
             return
         }
         if (!directAdmissionAvailable()) {
-            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
+            if (backgroundSaveInFlight) { failBackgroundSaveIfActive(); selection = null }
             notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.MEDIA_RESOURCES_EXITING); return
         }
         if (!SaveTaskCapacity.hasRoom(activeTaskCount, limits.maxJournalEntries)) {
-            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
+            if (backgroundSaveInFlight) { failBackgroundSaveIfActive(); selection = null }
             notice = SaveRuntimeNotice.TaskCapacityReached(limits.maxJournalEntries); return
         }
+        val fromFullscreen = backgroundSaveInFlight
         val generation = executionForegroundGeneration
         // Disk admission is worker-only. No credential lease or durable task exists before it passes.
         selection = null
@@ -874,22 +968,27 @@ class AndroidSaveRuntime private constructor(context: Context) {
                     publishRecords(); return@command
                 }
                 DirectCreationNetworkDecision.RECOVERY -> {
+                    if (fromFullscreen) main.post { emitFullscreenSaveToast(FullscreenSaveStatus.FAILED) }
                     main.post { notice = saveRuntimeFailureNotice(SaveError.RECOVERY_REQUIRED) }; return@command
                 }
                 DirectCreationNetworkDecision.FRESH -> Unit
             }
             val claim = executionAdmission.tryAcquireDirect()
-            if (claim == null) { main.post { notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.SAVE_OPERATION_BUSY) }; return@command }
+            if (claim == null) {
+                if (fromFullscreen) main.post { emitFullscreenSaveToast(FullscreenSaveStatus.FAILED) }
+                main.post { notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.SAVE_OPERATION_BUSY) }; return@command
+            }
             publishMediaTaskActivity()
             if (!main.post {
                 if (!foreground || executionForegroundGeneration != generation || !captured.isCurrent() || !canStartSave(TaskMethod.DIRECT) || !networkSaveAllowed()) {
+                    if (fromFullscreen) emitFullscreenSaveToast(FullscreenSaveStatus.FAILED)
                     releaseExecution(claim)
-                } else continueDirectAdmission(candidate, captured, browser, admission, claim, generation)
+                } else continueDirectAdmission(candidate, captured, browser, admission, claim, generation, fromFullscreen)
             }) releaseExecution(claim)
         }
     }
     private fun continueDirectAdmission(candidate: PageSaveCandidate, captured: PageSaveSelection, browser: SystemBrowserHost,
-        admission: OrdinaryDestinationAdmission, claim: SaveExecutionAdmission.Claim, generation: Long) {
+        admission: OrdinaryDestinationAdmission, claim: SaveExecutionAdmission.Claim, generation: Long, fromFullscreen: Boolean = false) {
         requireMain()
         val id = admission.creationId
         val context = operation()
@@ -898,6 +997,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
                 it.privateSource?.bindTask(id, context.operationId)
             }
         } catch (_: Exception) {
+            if (fromFullscreen) emitFullscreenSaveToast(FullscreenSaveStatus.FAILED)
             releaseExecution(claim); notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.DIRECT_REQUEST_SESSION_UNAVAILABLE); return
         }
         val lease = capturedSource.lease
@@ -942,7 +1042,10 @@ class AndroidSaveRuntime private constructor(context: Context) {
                         }
                         if (launched || result.existing) main.post { notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.DIRECT_TASK_ACCEPTED) }
                     }
-                    is SaveSubmission.Rejected -> main.post { notice = saveRuntimeFailureNotice(result.error) }
+                    is SaveSubmission.Rejected -> {
+                        if (fromFullscreen) main.post { emitFullscreenSaveToast(FullscreenSaveStatus.FAILED) }
+                        main.post { notice = saveRuntimeFailureNotice(result.error) }
+                    }
                 }
                 publishRecords()
             } finally {
@@ -959,16 +1062,17 @@ class AndroidSaveRuntime private constructor(context: Context) {
         }
     }
     private fun prepareStream(candidate: PageSaveCandidate, captured: PageSaveSelection, browser: SystemBrowserHost) {
-        if (!networkSaveAllowed()) {
-            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
+        if (!networkSaveAllowed(showNotice = !backgroundSaveInFlight)) {
+            if (backgroundSaveInFlight) { failBackgroundSaveIfActive(FullscreenSaveStatus.WIFI_REQUIRED); selection = null }
             return
         }
         val alternative = alternativeSelection.association(captured, clock.nowMillis(), captured.isCurrent())
         if (selectionAlternativeExpected && alternative == null) {
+            if (backgroundSaveInFlight) emitFullscreenSaveToast(FullscreenSaveStatus.FAILED)
             dismissSelection(); alternativeFeedback = SaveAlternativeFeedback.UNAVAILABLE; return
         }
         if (!foreground || !ready || !canStartSave(TaskMethod.STREAM) || resourcesDraining() || !reserveExecution()) {
-            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
+            if (backgroundSaveInFlight) { failBackgroundSaveIfActive(); selection = null }
             notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.STREAM_UNAVAILABLE); return
         }
         val execution = requireNotNull(exclusiveExecution)
@@ -978,7 +1082,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
         val operation = operation().copy(cancelToken = cancellation)
         val capturedSource = try { captureNetworkSource(candidate.url, captured, browser, execution, cancellation::cancel) }
         catch (_: Exception) {
-            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null; selection = null }
+            if (backgroundSaveInFlight) { failBackgroundSaveIfActive(); selection = null }
             preparationExecution = null; releaseExecution(execution); notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.STREAM_REQUEST_SESSION_UNAVAILABLE); return
         }
         val lease = capturedSource.lease
@@ -1028,7 +1132,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
                         if (streamAuthenticationOrigin === authenticationOrigin) streamAuthenticationOrigin = null
                         if (streamDiscoveryOrigin === saveOrigin) { streamDiscoveryOrigin = null; streamCandidateTitle = null }
                         if (token == preparationGeneration && backgroundSaveInFlight) {
-                            backgroundSaveInFlight = false; backgroundSaveBrowser = null
+                            failBackgroundSaveIfActive()
                         }
                     }
                 }
@@ -1040,7 +1144,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
                     if (streamAuthenticationOrigin === authenticationOrigin) streamAuthenticationOrigin = null
                     if (streamDiscoveryOrigin === saveOrigin) { streamDiscoveryOrigin = null; streamCandidateTitle = null }
                     if (token == preparationGeneration) {
-                        backgroundSaveInFlight = false; backgroundSaveBrowser = null
+                        failBackgroundSaveIfActive()
                         if (alternative != null) alternativeFeedback = SaveAlternativeFeedback.UNAVAILABLE
                         notice = saveRuntimeFailureNotice(SaveErrors.classify(failure))
                     }
@@ -1055,15 +1159,18 @@ class AndroidSaveRuntime private constructor(context: Context) {
                     if (preparationExecution !== execution || hlsPreparation == null) {
                         if (preparationExecution === execution) preparationExecution = null
                         releaseExecution(execution)
-                        if (token == preparationGeneration && hlsPreparation == null && backgroundSaveInFlight) {
-                            backgroundSaveInFlight = false; backgroundSaveBrowser = null
+                        if (token == preparationGeneration && hlsPreparation == null) {
+                            failBackgroundSaveIfActive()
                         }
                     }
                 }
             }
         } } catch (_: java.util.concurrent.RejectedExecutionException) {
             cancellation.cancel(); leases.revoke(lease)
-            if (token == preparationGeneration) dismissSelection()
+            if (token == preparationGeneration) {
+                if (backgroundSaveInFlight) emitFullscreenSaveToast(FullscreenSaveStatus.FAILED)
+                dismissSelection()
+            }
             if (preparationWorker === execution) preparationWorker = null
             if (preparationExecution === execution) preparationExecution = null
             releaseExecution(execution)
@@ -1073,29 +1180,37 @@ class AndroidSaveRuntime private constructor(context: Context) {
     fun chooseHlsVariant(identity: String?) {
         requireMain()
         val prepared = hlsPreparation ?: run {
-            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null }
+            failBackgroundSaveIfActive()
             return
         }
         val captured = streamSelectionContext ?: run {
-            if (backgroundSaveInFlight) { backgroundSaveInFlight = false; backgroundSaveBrowser = null }
+            failBackgroundSaveIfActive()
             return
         }
         if (!foreground || !captured.isCurrent() || !canStartSave(TaskMethod.STREAM) || preparingStream || preparationExecution?.let(executionAdmission::owns) != true || resourcesDraining()) {
+            if (backgroundSaveInFlight) emitFullscreenSaveToast(FullscreenSaveStatus.FAILED)
             dismissSelection(); notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.STREAM_CONTEXT_CHANGED); return
         }
         if (!SaveTaskCapacity.hasRoom(activeTaskCount, limits.maxJournalEntries)) {
-            if (backgroundSaveInFlight) dismissSelection()
+            if (backgroundSaveInFlight) {
+                emitFullscreenSaveToast(FullscreenSaveStatus.FAILED)
+                dismissSelection()
+            }
             notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.TASK_CAPACITY_FULL); return
         }
         if (backgroundSaveInFlight) {
             val dest = destinations
             if (dest == null) {
+                emitFullscreenSaveToast(FullscreenSaveStatus.FAILED)
                 dismissSelection()
             } else {
                 dest.selectNonInteractive(
                     isCurrent = { foreground && hlsPreparation === prepared && streamSelectionContext === captured && captured.isCurrent() },
                     onTerminal = { result ->
-                        if (result !is OrdinaryDestinationSelectionResult.Accepted) dismissSelection()
+                        if (result !is OrdinaryDestinationSelectionResult.Accepted) {
+                            emitFullscreenSaveToast(FullscreenSaveStatus.FAILED)
+                            dismissSelection()
+                        }
                     },
                     accepted = { admission -> chooseHlsVariantSelected(identity, prepared, captured, admission) },
                 )
@@ -1109,17 +1224,27 @@ class AndroidSaveRuntime private constructor(context: Context) {
         admission: OrdinaryDestinationAdmission) {
         requireMain()
         if (!foreground || hlsPreparation !== prepared || streamSelectionContext !== captured || !captured.isCurrent() ||
-            !canStartSave(TaskMethod.STREAM) || resourcesDraining()) { dismissSelection(); return }
-        if (!networkSaveAllowed()) {
-            if (backgroundSaveInFlight) dismissSelection()
+            !canStartSave(TaskMethod.STREAM) || resourcesDraining()) {
+            if (backgroundSaveInFlight) emitFullscreenSaveToast(FullscreenSaveStatus.FAILED)
+            dismissSelection(); return
+        }
+        if (!networkSaveAllowed(showNotice = !backgroundSaveInFlight)) {
+            if (backgroundSaveInFlight) {
+                emitFullscreenSaveToast(FullscreenSaveStatus.WIFI_REQUIRED)
+                dismissSelection()
+            }
             return
         }
         if (streamAlternativeRequired && streamAlternative == null) {
+            if (backgroundSaveInFlight) emitFullscreenSaveToast(FullscreenSaveStatus.FAILED)
             dismissSelection(); alternativeFeedback = SaveAlternativeFeedback.UNAVAILABLE; return
         }
         val execution = preparationExecution?.takeIf(executionAdmission::owns)
         if (execution == null || preparingStream) {
-            if (backgroundSaveInFlight) dismissSelection()
+            if (backgroundSaveInFlight) {
+                emitFullscreenSaveToast(FullscreenSaveStatus.FAILED)
+                dismissSelection()
+            }
             notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.SAVE_OPERATION_BUSY); return
         }
         val operation = stream.operation(prepared)
@@ -1131,6 +1256,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
             val binding = sourceOwner?.bindTask(id, operation.operationId)
             stream.select(prepared, identity, binding)
         } catch (failure: Exception) {
+            if (backgroundSaveInFlight) emitFullscreenSaveToast(FullscreenSaveStatus.FAILED)
             dismissSelection(); releaseExecution(execution); notice = saveRuntimeFailureNotice(SaveErrors.classify(failure)); return
         }
         val generation = executionForegroundGeneration
@@ -1154,6 +1280,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
         val authenticationOrigin = streamAuthenticationOrigin
         streamAuthenticationOrigin = null
         // Fixed variant is now an independent task; later tab changes do not change that selection.
+        val fromFullscreen = backgroundSaveInFlight
         preparationExecution = null
         hlsPreparation = null; streamSelectionContext = null; preparationCancellation = null
         preparingStream = false; preparationGeneration++
@@ -1208,6 +1335,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
                     }
                     is SaveSubmission.Rejected -> {
                         stream.discard(prepared); resource.requestContextRef?.let(leases::revoke)
+                        if (fromFullscreen) main.post { emitFullscreenSaveToast(FullscreenSaveStatus.FAILED) }
                         main.post { notice = saveRuntimeFailureNotice(result.error) }
                     }
                 }
@@ -1233,6 +1361,8 @@ class AndroidSaveRuntime private constructor(context: Context) {
 
     fun cancel(taskId: String) {
         requireMain()
+        if (pendingRecordingTitle?.first == taskId) pendingRecordingTitle = null
+        if (pendingRecordingSourceUrl?.first == taskId) pendingRecordingSourceUrl = null
         val continuous = continuousRecordingOwner?.takeIf { it.descriptor.sessionId == taskId }
         // Cached final publication decision wins; late Discard never reaches storage/media deletion.
         if (continuous != null && ::coordinator.isInitialized && coordinator.snapshot(taskId)?.state?.isTerminal == true) {
@@ -1513,8 +1643,9 @@ class AndroidSaveRuntime private constructor(context: Context) {
     }
 
     /** Reserves the single application media owner only after a visible explicit start command. */
-    fun prepareRecording(choice: RecordingAudioChoice, width: Int, height: Int, density: Int, admission: OrdinaryDestinationAdmission): String? =
-        prepareRecordingOwned(choice, width, height, density, admission, null, null)
+    fun prepareRecording(choice: RecordingAudioChoice, width: Int, height: Int, density: Int,
+        admission: OrdinaryDestinationAdmission, displayTitle: String? = null, sourcePageUrl: String? = null): String? =
+        prepareRecordingOwned(choice, width, height, density, admission, null, null, displayTitle, sourcePageUrl)
 
     internal fun preparePrivateRecording(choice: RecordingAudioChoice, width: Int, height: Int, density: Int,
         admission: OrdinaryDestinationAdmission, createBinding: (CaptureDescriptor) -> PrivateRecordingNativeBinding?,
@@ -1523,7 +1654,9 @@ class AndroidSaveRuntime private constructor(context: Context) {
 
     private fun prepareRecordingOwned(choice: RecordingAudioChoice, width: Int, height: Int, density: Int,
         admission: OrdinaryDestinationAdmission, createBinding: ((CaptureDescriptor) -> PrivateRecordingNativeBinding?)?,
-        serviceReady: ((PrivateRecordingNativeBinding, Any) -> Unit)?): String? {
+        serviceReady: ((PrivateRecordingNativeBinding, Any) -> Unit)?,
+        displayTitle: String? = null,
+        sourcePageUrl: String? = null): String? {
         requireMain()
         if (!ready || !foreground || !canStartSave(TaskMethod.RECORD) || resourcesDraining() ||
             VerifiedMediaPreviewResources.isOccupied || pendingRecording != null || currentRecordingId != null || recordingService != null || !reserveExecution()) {
@@ -1561,6 +1694,16 @@ class AndroidSaveRuntime private constructor(context: Context) {
                 setExecuting(false); notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.RECORDING_SESSION_EXITING); return null
             }
             pendingRecording = descriptor; currentRecordingId = id; notice = null
+            pendingRecordingTitle = if (binding == null) {
+                SaveTitleSanitizer.sanitizeDisplayTitle(displayTitle)?.let { id to it }
+            } else {
+                null
+            }
+            pendingRecordingSourceUrl = if (binding == null) {
+                sourcePageUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { id to it }
+            } else {
+                null
+            }
             main.postDelayed({ if (pendingRecording?.sessionId == id && recordingService == null) abandonRecordingRequest(id) }, 120_000)
             return id
         } catch (_: RuntimeException) {
@@ -1628,6 +1771,8 @@ class AndroidSaveRuntime private constructor(context: Context) {
     }
     fun abandonRecordingRequest(id: String) {
         requireMain()
+        if (pendingRecordingTitle?.first == id) pendingRecordingTitle = null
+        if (pendingRecordingSourceUrl?.first == id) pendingRecordingSourceUrl = null
         privateRecordingBinding?.takeIf { it.descriptor.sessionId == id }?.let {
             stopPrivateRecording(id, it, PrivateCaptureDisposition.KEEP_VALID_OUTPUT); return
         }
@@ -1639,6 +1784,8 @@ class AndroidSaveRuntime private constructor(context: Context) {
     }
     fun recordingStartRejected(id: String) {
         requireMain()
+        if (pendingRecordingTitle?.first == id) pendingRecordingTitle = null
+        if (pendingRecordingSourceUrl?.first == id) pendingRecordingSourceUrl = null
         privateRecordingBinding?.takeIf { it.descriptor.sessionId == id }?.let {
             stopPrivateRecording(id, it, PrivateCaptureDisposition.KEEP_VALID_OUTPUT)
             notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.RECORDING_FOREGROUND_START_REJECTED); return
@@ -1772,6 +1919,16 @@ class AndroidSaveRuntime private constructor(context: Context) {
                 if (result !is SaveSubmission.Accepted) throw SaveFailure((result as SaveSubmission.Rejected).error)
                 acceptedEvaluation = evaluation?.let { recordingEvaluationLinks.accepted(it, descriptor, result.record, result.existing) }
                 if (result.existing) return@command
+                val pendingTitle = pendingRecordingTitle?.takeIf { it.first == id }?.second
+                if (pendingRecordingTitle?.first == id) pendingRecordingTitle = null
+                val pendingSourceUrl = pendingRecordingSourceUrl?.takeIf { it.first == id }?.second
+                if (pendingRecordingSourceUrl?.first == id) pendingRecordingSourceUrl = null
+                if (privateBinding == null && pendingTitle != null) {
+                    try { storage.saveTaskTitle(result.record.task.taskId, pendingTitle) } catch (_: Exception) { }
+                }
+                if (privateBinding == null && pendingSourceUrl != null) {
+                    try { storage.saveTaskSourcePage(result.record.task.taskId, pendingSourceUrl) } catch (_: Exception) { }
+                }
                 // A Discard arriving before submit registered its runtime must survive that gap.
                 if (continuous.discardRequested) {
                     coordinator.signalUserCancel(id)
@@ -2012,8 +2169,10 @@ class AndroidSaveRuntime private constructor(context: Context) {
         authenticationOrigins.retainNonterminal(next.filterNot { it.task.state.isTerminal }.map { it.task.taskId }.toSet())
         val dispositions = readMediaDispositions(next)
         val displayNames = try { storage.readTaskDisplayNames(next) } catch (_: Exception) { emptyMap() }
+        val timestamps = try { storage.readTaskTimestamps(next) } catch (_: Exception) { emptyMap() }
+        val sourceUrls = try { storage.readTaskSourceUrls(next) } catch (_: Exception) { emptyMap() }
         val downloadedUrls = try { storage.loadDownloadedPageUrls() } catch (_: Exception) { emptySet() }
-        main.post { records = next; recoveryCancelTaskIds = resumeHandoff.pendingCancellations(); activeTaskCount = count; mediaDispositions = dispositions; taskDisplayNames = displayNames; downloadedPageUrls = downloadedUrls; draining = resourcesDraining(); networkDraining = AndroidLocalMp4Verifier.requiresRestart || Media3LocalHlsEngine.requiresRestart || (::transport.isInitialized && transport.requiresProcessRecovery()) || (::stream.isInitialized && stream.isDraining) }
+        main.post { observeCompletedToasts(next, displayNames); records = next; recoveryCancelTaskIds = resumeHandoff.pendingCancellations(); activeTaskCount = count; mediaDispositions = dispositions; taskDisplayNames = displayNames; taskTimestamps = timestamps; taskSourceUrls = sourceUrls; downloadedPageUrls = downloadedUrls; draining = resourcesDraining(); networkDraining = AndroidLocalMp4Verifier.requiresRestart || Media3LocalHlsEngine.requiresRestart || (::transport.isInitialized && transport.requiresProcessRecovery()) || (::stream.isInitialized && stream.isDraining) }
     }
     private fun resourcesDraining() = (::storage.isInitialized && storage.normalizationReleaseUnconfirmed()) || previewUnconfirmed || VerifiedMediaPreviewResources.requiresRestart || VerifiedMediaPreviewResources.isOccupied ||
         OrdinaryMediaNativeResources.requiresRestart || (OrdinaryMediaNativeResources.isOccupied && directBatchOwner == null) ||
@@ -2110,7 +2269,7 @@ class AndroidSaveRuntime private constructor(context: Context) {
                 catch (failure: Exception) {
                     // Diagnostics cannot alter command/notice semantics, even if the log sink fails.
                     try {
-                        failureDiagnostics.failure(failure, ready)?.let { android.util.Log.e("ESVSave", it) }
+                        failureDiagnostics.failure(failure, ready)?.let { android.util.Log.e("ESVSave", com.easysavevideo.app.diagnostics.SensitiveLogSanitizer.redact(it)) }
                     } catch (_: Exception) { /* No exception payload or fallback log. */ }
                     main.post { notice = SaveRuntimeNotice.Fixed(SaveRuntimeFixedNotice.SAVE_STORAGE_UNAVAILABLE) }
                 }

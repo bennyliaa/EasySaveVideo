@@ -128,7 +128,9 @@ class PrivateMainPresentationSourceContractTest {
         assertTrue(consent.contains("requiresDefaultDisplay = saves::requiresDefaultDisplayRecording"))
     }
     @Test fun privateRecordingControlsAreGlobalWhileOrdinaryRecordingRemainsTheExistingRoute() {
-        assertTrue(activity.contains("if (browser.isPrivateMode) privateRecording.configure() else navigate(EsvDestination.RECORD)"))
+        val startFn = activity.substringAfter("private fun startFullscreenRecording(")
+        assertTrue(startFn.contains("if (browser.isPrivateMode) {"))
+        assertTrue(startFn.contains("privateRecording.configure()"))
         assertFalse(activity.contains("privateRecording = recordingUi"))
         assertTrue(activity.contains("if (recordingUi != null) RecordingSessionControls(recordingUi)"))
         assertTrue(activity.contains("consent = recordingConsent, canStart = !privateMode && saves.ready"))

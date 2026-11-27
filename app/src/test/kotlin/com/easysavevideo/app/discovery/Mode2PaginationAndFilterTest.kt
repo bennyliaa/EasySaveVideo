@@ -265,10 +265,13 @@ class Mode2PaginationAndFilterTest {
             checkpointStore = store,
         )
         try {
-            assertEquals("https://example.org/", controller.state.restoredEntryUrl)
-            controller.clearRestoredEntryUrl()
             assertNull(controller.state.restoredEntryUrl)
-            assertEquals(1, controller.state.items.size)
+            assertTrue(controller.state.items.isEmpty())
+            assertEquals(1, controller.state.savedCheckpointCount)
+            assertTrue(controller.hasSavedCheckpointFor("https://example.org/"))
+            assertTrue(controller.clearCurrentScanRecord("https://example.org/"))
+            assertFalse(controller.hasSavedCheckpointFor("https://example.org/"))
+            assertEquals(0, controller.state.savedCheckpointCount)
         } finally {
             controller.close()
         }

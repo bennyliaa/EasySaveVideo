@@ -45,7 +45,8 @@ import okhttp3.Request
  */
 internal object GenericThumbnailPolicy {
     const val MAX_URL_LENGTH = 4096
-    val mimeTypes = CommonsThumbnailPolicy.mimeTypes + "image/jpg"
+    const val MAX_IDENTITY_ENCODED = 4_194_304
+    val mimeTypes = CommonsThumbnailPolicy.mimeTypes + setOf("image/jpg", "image/gif")
     private val FORBIDDEN_PATH_ENCODING = Regex("(?i)%(?:0[0-9a-f]|1[0-9a-f]|7f|2f|5c)")
 
     fun isWellFormedUnicode(value: String): Boolean {
@@ -116,8 +117,25 @@ internal object GenericThumbnailPolicy {
         return if (isGzip) {
             readGzipBody(stream, declared, cancelled)
         } else {
-            CommonsThumbnailPolicy.readBody(stream, declared, cancelled)
+            readIdentityBody(stream, declared, cancelled)
         }
+    }
+
+    private fun readIdentityBody(input: InputStream, declaredLength: Long?, cancelled: () -> Boolean): ByteArray {
+        val cap = MAX_IDENTITY_ENCODED
+        require(declaredLength == null || declaredLength in 0..cap.toLong())
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            check(!cancelled())
+            val count = input.read(buffer, 0, minOf(buffer.size, cap - out.size() + 1))
+            check(!cancelled())
+            if (count < 0) break
+            check(count > 0 && count <= cap - out.size())
+            out.write(buffer, 0, count)
+        }
+        check(declaredLength == null || declaredLength == out.size().toLong())
+        return out.toByteArray()
     }
 
     private fun readGzipBody(rawStream: InputStream, declaredLength: Long?, cancelled: () -> Boolean): ByteArray {
@@ -215,6 +233,25 @@ internal class OriginRetryCooldown(private val maxOrigins: Int = 64) {
     }
 }
 
+private object ValidatedPublicDnsCache {
+    private const val TTL_MS = 5 * 60_000L
+    private data class Entry(val addresses: List<InetAddress>, val expiresAtMs: Long)
+    private val map = java.util.concurrent.ConcurrentHashMap<String, Entry>()
+
+    fun lookup(hostname: String, delegate: Dns): List<InetAddress> {
+        val now = System.currentTimeMillis()
+        map[hostname]?.takeIf { now < it.expiresAtMs }?.let { return it.addresses }
+        val answers = delegate.lookup(hostname)
+        if (answers.isEmpty() || answers.any { !CommonsUrlPolicy.isPublicAddress(it) }) {
+            throw UnknownHostException("Non-public address rejected")
+        }
+        val sorted = answers.sortedBy { if (it.address.size == 4) 0 else 1 }
+        if (map.size > 256) map.clear()
+        map[hostname] = Entry(sorted, now + TTL_MS)
+        return sorted
+    }
+}
+
 internal fun anonymousPublicImageClient(dnsDelegate: Dns = Dns.SYSTEM): OkHttpClient = OkHttpClient.Builder()
     .cookieJar(CookieJar.NO_COOKIES)
     .authenticator(Authenticator.NONE)
@@ -229,11 +266,14 @@ internal fun anonymousPublicImageClient(dnsDelegate: Dns = Dns.SYSTEM): OkHttpCl
             if (VerificationOriginPolicy.origin("https://$hostname") == null) {
                 throw UnknownHostException("Non-public hostname rejected")
             }
+            if (dnsDelegate === Dns.SYSTEM) {
+                return ValidatedPublicDnsCache.lookup(hostname, dnsDelegate)
+            }
             val answers = dnsDelegate.lookup(hostname)
             if (answers.isEmpty() || answers.any { !CommonsUrlPolicy.isPublicAddress(it) }) {
                 throw UnknownHostException("Non-public address rejected")
             }
-            return answers
+            return answers.sortedBy { if (it.address.size == 4) 0 else 1 }
         }
     })
     .addNetworkInterceptor { chain ->

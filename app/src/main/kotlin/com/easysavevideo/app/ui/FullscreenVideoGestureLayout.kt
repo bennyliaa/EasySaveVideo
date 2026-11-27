@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -14,7 +16,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-internal enum class WebVideoGestureKind { BRIGHTNESS, VOLUME, ZOOM }
+internal enum class WebVideoGestureKind { BRIGHTNESS, VOLUME, ZOOM, PLAY, PAUSE }
 
 internal data class WebVideoGestureFeedback(
     val kind: WebVideoGestureKind,
@@ -47,6 +49,10 @@ internal class FullscreenVideoGestureLayout(context: Context) : FrameLayout(cont
     private enum class GestureMode { IDLE, BRIGHTNESS, VOLUME, PAN, PINCH }
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val tapSlop = maxOf(touchSlop * 1.75f, 16f * context.resources.displayMetrics.density)
+    private val doubleTapSlop = ViewConfiguration.get(context).scaledDoubleTapSlop.toFloat()
+    private val doubleTapTimeoutMs = ViewConfiguration.getDoubleTapTimeout().toLong().coerceIn(180L, 230L)
+    private val gestureHandler = Handler(Looper.getMainLooper())
     private val audioManager = context.applicationContext.getSystemService(AudioManager::class.java)
     private val hostActivity = context.findActivity()
 
@@ -70,11 +76,21 @@ internal class FullscreenVideoGestureLayout(context: Context) : FrameLayout(cont
     private var tapDownX = 0f
     private var tapDownY = 0f
     private var tapDownTime = 0L
-    private val tapTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong()
+    private var lastTapUpTime = 0L
+    private var lastTapUpX = 0f
+    private var lastTapUpY = 0f
+    private var pendingSingleTap: Runnable? = null
+    private val tapTimeoutMs = maxOf(ViewConfiguration.getLongPressTimeout().toLong(), 650L)
 
     var onFeedback: ((WebVideoGestureFeedback?) -> Unit)? = null
     var onZoomChanged: ((Float) -> Unit)? = null
     var onFullscreenTap: ((Float) -> Unit)? = null
+    var onFullscreenDoubleTap: (() -> Unit)? = null
+
+    private fun cancelPendingSingleTap() {
+        pendingSingleTap?.let(gestureHandler::removeCallbacks)
+        pendingSingleTap = null
+    }
 
     fun setTargetView(child: View) {
         if (targetView === child && child.parent === this) return
@@ -93,9 +109,12 @@ internal class FullscreenVideoGestureLayout(context: Context) : FrameLayout(cont
     fun setFullscreenActive(active: Boolean) {
         if (fullscreenActive == active) return
         fullscreenActive = active
+        cancelPendingSingleTap()
+        lastTapUpTime = 0L
+        gestureMode = GestureMode.IDLE
+        tapCandidate = false
+        activePointerId = MotionEvent.INVALID_POINTER_ID
         if (!active) {
-            gestureMode = GestureMode.IDLE
-            tapCandidate = false
             resetZoom()
             restoreWindowBrightness()
             onFeedback?.invoke(null)
@@ -114,6 +133,8 @@ internal class FullscreenVideoGestureLayout(context: Context) : FrameLayout(cont
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        cancelPendingSingleTap()
+        lastTapUpTime = 0L
         gestureMode = GestureMode.IDLE
         tapCandidate = false
         restoreWindowBrightness()
@@ -123,29 +144,34 @@ internal class FullscreenVideoGestureLayout(context: Context) : FrameLayout(cont
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (!fullscreenActive || targetView == null) {
+            cancelPendingSingleTap()
             tapCandidate = false
             return super.dispatchTouchEvent(ev)
         }
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (ev.pointerCount == 1) {
+                    gestureMode = GestureMode.IDLE
                     tapCandidate = true
                     tapDownX = ev.x
                     tapDownY = ev.y
                     tapDownTime = ev.eventTime
                 } else {
+                    cancelPendingSingleTap()
                     tapCandidate = false
                 }
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
+                cancelPendingSingleTap()
                 tapCandidate = false
             }
             MotionEvent.ACTION_MOVE -> {
                 if (tapCandidate && (
                     gestureMode != GestureMode.IDLE ||
-                        hypot((ev.x - tapDownX).toDouble(), (ev.y - tapDownY).toDouble()) > touchSlop
+                        hypot((ev.x - tapDownX).toDouble(), (ev.y - tapDownY).toDouble()) > tapSlop
                     )
                 ) {
+                    cancelPendingSingleTap()
                     tapCandidate = false
                 }
             }
@@ -157,7 +183,33 @@ internal class FullscreenVideoGestureLayout(context: Context) : FrameLayout(cont
                 tapCandidate = false
                 val handled = super.dispatchTouchEvent(ev)
                 if (fireTap) {
-                    onFullscreenTap?.invoke(yFrac)
+                    val doubleTapHandler = onFullscreenDoubleTap
+                    if (doubleTapHandler == null) {
+                        onFullscreenTap?.invoke(yFrac)
+                    } else {
+                        val now = ev.eventTime
+                        val isSecondTap = pendingSingleTap != null &&
+                            (now - lastTapUpTime) <= doubleTapTimeoutMs &&
+                            hypot((ev.x - lastTapUpX).toDouble(), (ev.y - lastTapUpY).toDouble()) <= doubleTapSlop
+                        if (isSecondTap) {
+                            cancelPendingSingleTap()
+                            lastTapUpTime = 0L
+                            doubleTapHandler()
+                        } else {
+                            cancelPendingSingleTap()
+                            lastTapUpTime = now
+                            lastTapUpX = ev.x
+                            lastTapUpY = ev.y
+                            val task = Runnable {
+                                pendingSingleTap = null
+                                if (fullscreenActive) {
+                                    onFullscreenTap?.invoke(yFrac)
+                                }
+                            }
+                            pendingSingleTap = task
+                            gestureHandler.postDelayed(task, doubleTapTimeoutMs)
+                        }
+                    }
                 }
                 return handled
             }
@@ -166,67 +218,25 @@ internal class FullscreenVideoGestureLayout(context: Context) : FrameLayout(cont
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        if (!fullscreenActive || targetView == null) return false
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                gestureMode = GestureMode.IDLE
-                activePointerId = ev.getPointerId(0)
-                downX = ev.x
-                downY = ev.y
-                lastX = ev.x
-                lastY = ev.y
-                startBrightness = currentWindowBrightness()
-                startVolume = currentVolumeFraction()
-                return false
-            }
-            MotionEvent.ACTION_POINTER_DOWN -> {
-                if (ev.pointerCount >= 2) {
-                    beginPinch(ev)
-                    return true
-                }
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (ev.pointerCount >= 2) {
-                    beginPinch(ev)
-                    return true
-                }
-                val index = ev.findPointerIndex(activePointerId)
-                if (index < 0) return false
-                val x = ev.getX(index)
-                val y = ev.getY(index)
-                val dx = x - downX
-                val dy = y - downY
-                val zone = VideoZoomTransform.verticalGestureZone(downX, width.toFloat(), zoomState.isZoomed)
-                if (zone != FullscreenVerticalZone.NONE && VideoZoomTransform.isVerticalSwipe(dx, dy, touchSlop)) {
-                    gestureMode = if (zone == FullscreenVerticalZone.LEFT_BRIGHTNESS) {
-                        GestureMode.BRIGHTNESS
-                    } else {
-                        GestureMode.VOLUME
-                    }
-                    lastX = x
-                    lastY = y
-                    return true
-                }
-                if (zoomState.isZoomed && hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
-                    gestureMode = GestureMode.PAN
-                    lastX = x
-                    lastY = y
-                    return true
-                }
-                return false
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                gestureMode = GestureMode.IDLE
-                activePointerId = MotionEvent.INVALID_POINTER_ID
-            }
-        }
-        return false
+        // Consume all touches over GeckoView during fullscreen so single-tap never toggles native/site play-pause.
+        return fullscreenActive && targetView != null
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!fullscreenActive) return false
         val child = targetView ?: return false
         when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                gestureMode = GestureMode.IDLE
+                activePointerId = event.getPointerId(0)
+                downX = event.x
+                downY = event.y
+                lastX = event.x
+                lastY = event.y
+                startBrightness = currentWindowBrightness()
+                startVolume = currentVolumeFraction()
+                return true
+            }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 if (event.pointerCount >= 2) {
                     beginPinch(event)
@@ -249,6 +259,26 @@ internal class FullscreenVideoGestureLayout(context: Context) : FrameLayout(cont
                 val index = event.findPointerIndex(activePointerId).takeIf { it >= 0 } ?: 0
                 val x = event.getX(index)
                 val y = event.getY(index)
+                if (gestureMode == GestureMode.IDLE) {
+                    val dx = x - downX
+                    val dy = y - downY
+                    val zone = VideoZoomTransform.verticalGestureZone(downX, width.toFloat(), zoomState.isZoomed)
+                    if (zone != FullscreenVerticalZone.NONE && VideoZoomTransform.isVerticalSwipe(dx, dy, touchSlop)) {
+                        gestureMode = if (zone == FullscreenVerticalZone.LEFT_BRIGHTNESS) {
+                            GestureMode.BRIGHTNESS
+                        } else {
+                            GestureMode.VOLUME
+                        }
+                        lastX = x
+                        lastY = y
+                    } else if (zoomState.isZoomed && hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
+                        gestureMode = GestureMode.PAN
+                        lastX = x
+                        lastY = y
+                    } else {
+                        return true
+                    }
+                }
                 when (gestureMode) {
                     GestureMode.BRIGHTNESS -> {
                         val level = computeVerticalFraction(startBrightness, y - downY)
@@ -282,13 +312,23 @@ internal class FullscreenVideoGestureLayout(context: Context) : FrameLayout(cont
                 lastY = y
                 return true
             }
+            MotionEvent.ACTION_POINTER_UP -> {
+                val upId = event.getPointerId(event.actionIndex)
+                if (upId == activePointerId && event.pointerCount > 1) {
+                    val nextIndex = if (event.actionIndex == 0) 1 else 0
+                    activePointerId = event.getPointerId(nextIndex)
+                    lastX = event.getX(nextIndex)
+                    lastY = event.getY(nextIndex)
+                }
+                return true
+            }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 gestureMode = GestureMode.IDLE
                 activePointerId = MotionEvent.INVALID_POINTER_ID
                 return true
             }
         }
-        return gestureMode != GestureMode.IDLE
+        return true
     }
 
     private fun beginPinch(ev: MotionEvent) {

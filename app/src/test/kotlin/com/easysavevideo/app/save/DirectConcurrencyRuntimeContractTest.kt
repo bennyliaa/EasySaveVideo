@@ -7,15 +7,15 @@ import java.io.File
 /** Wiring inspection only; real admission, overlap and retirement are separately production-model tested. */
 class DirectConcurrencyRuntimeContractTest {
     private val runtime get()=File("src/main/kotlin/com/easysavevideo/app/save/AndroidSaveRuntime.kt").readText()
-    @Test fun fixedTwoTransportsAndOneSerialNativeVerifierShareTheCoreAdmission() {
+    @Test fun fixedFiveTransportsAndOneSerialNativeVerifierShareTheCoreAdmission() {
         val s=runtime
         assertTrue(s.contains("transport = FixedDirectTransferPool("))
-        assertEquals(2,Regex("SystemHttpsDirectTransfer\\(staging, leases, networkPolicy = networkPolicy, movAdmissionEnabled = movAdmissionEnabled\\)").findAll(s).count())
+        assertEquals(5,Regex("SystemHttpsDirectTransfer\\(staging, leases, networkPolicy = networkPolicy, movAdmissionEnabled = movAdmissionEnabled\\)").findAll(s).count())
         assertTrue(s.contains("SerialArtifactVerifier(actualVerifier, clock)"))
         assertTrue(s.contains("admission = executionAdmission,"))
         assertTrue(s.contains("private val movAdmissionEnabled = false"))
         assertTrue(s.contains("controlledDirect = ControlledDirectPipeline(directLocalGate, direct.storage, movAdmissionEnabled, conversionExecutionEnabled = false)"))
-        assertTrue(s.contains("ThreadPoolExecutor(2, 2"))
+        assertTrue(s.contains("ThreadPoolExecutor(5, 5"))
         assertFalse(s.contains("private val executing = AtomicBoolean"))
     }
     @Test fun directDiskProbePrecedesLeaseAndDurableTaskCreationOffMain() {

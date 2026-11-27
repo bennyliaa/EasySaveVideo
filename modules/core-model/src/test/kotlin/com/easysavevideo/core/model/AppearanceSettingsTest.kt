@@ -21,5 +21,8 @@ class AppearanceSettingsTest {
     @Test fun persistedStableValuesRoundTripWithoutOrdinal() {
         ThemeMode.entries.forEach { assertEquals(it, ThemeMode.fromKey(it.key)) }
         AppLanguage.entries.forEach { assertEquals(it, AppLanguage.fromTag(it.tag)) }
+        AppDateFormat.entries.forEach { assertEquals(it, AppDateFormat.fromKey(it.key)) }
+        assertEquals(AppDateFormat.YMD_DASH, AppDateFormat.fromKey(null))
+        assertEquals(AppDateFormat.YMD_DASH, AppDateFormat.fromKey("invalid"))
     }
 }

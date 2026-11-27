@@ -39,7 +39,8 @@ class BasicCaptureGeometryWiringTest {
         for (gate in listOf("!ended", "!finalizing", "!cancelled.get()", "stopReason.get() == null",
             "!Thread.currentThread().isInterrupted", "lease.occupied", "!lease.releaseUnconfirmed",
             "privateCapture?.isStopRequested != true")) assertTrue(gate, apply.contains(gate))
-        assertTrue(apply.contains("requireNotNull(virtualDisplay).resize(next.width, next.height, next.densityDpi)"))
+        assertTrue(apply.contains("Build.VERSION.SDK_INT < 32"))
+        assertTrue(apply.contains("requireNotNull(virtualDisplay).resize(target.width, target.height, target.densityDpi)"))
         for (forbidden in listOf("createVirtualDisplay", "createInputSurface", ".configure(", "setOrientationHint", "addTrack"))
             assertFalse(forbidden, apply.contains(forbidden))
         assertTrue(apply.contains("catch (_: OutOfMemoryError)"))

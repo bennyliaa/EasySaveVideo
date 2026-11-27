@@ -127,7 +127,9 @@ class RecordingForegroundService : Service() {
         val discard = Intent(this, RecordingForegroundService::class.java).setAction(ACTION_DISCARD)
             .putExtra(REQUEST_ID, id).apply { identifier = id }
         val discardIntent = PendingIntent.getService(this, 0, discard, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val openIntent = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val open = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.esv_launcher)
             .setContentTitle(localized.getString(R.string.recording_notification_title))
             .setContentText(localized.getString(recordingNotificationStatusResource(status))).setContentIntent(open)

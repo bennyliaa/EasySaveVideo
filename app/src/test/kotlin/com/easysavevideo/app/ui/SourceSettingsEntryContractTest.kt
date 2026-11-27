@@ -15,7 +15,7 @@ class SourceSettingsEntryContractTest {
         val entry = sources()
         assertTrue(entry.contains("sourceSettings = discovery.sourceSettings, canAct = sourcePresentationCurrent"))
         assertTrue(source("ui/ProviderManagementScreen.kt").contains("SearxngSourceSettings(sourceSettings, canAct = canAct,"))
-        assertTrue(source("ui/DiscoveryScreen.kt").contains("SearxngSourceSettings(controller.sourceSettings)"))
+        assertFalse(source("ui/DiscoveryScreen.kt").contains("SearxngSourceSettings(controller.sourceSettings)"))
         for (forbidden in listOf("SearxngConfigurationController(", "AndroidSearxngConfigurationOwner.get(",
             "SearxngConfigurationStore(", "submitFilterDraft(", "search(", "enableDemo(", "reload()"))
             assertFalse(forbidden, entry.contains(forbidden))
@@ -68,10 +68,8 @@ class SourceSettingsEntryContractTest {
         assertTrue(ui.contains("if (idle()) controller.beginAdd()?.let"))
         assertTrue(ui.contains("if (idle()) controller.beginDelete(slot.id)?.let"))
         assertTrue(ui.contains("if (idle()) controller.beginReset()?.let"))
-        assertTrue(ui.contains("if (idle()) controller.reload()"))
         assertTrue(ui.contains("if (isCurrent() && text.length <= SearxngConfigurationPolicy.MAX_URL_BYTES"))
-        assertTrue(ui.contains("if (isCurrent()) { enabled = it; acknowledged = false }"))
-        assertTrue(ui.contains("if (isCurrent()) acknowledged = it"))
+        assertTrue(ui.contains("if (isCurrent()) enabled = it"))
     }
     @Test fun recoveryDialogUsesAnOccurrenceIdentityAndChecksLatestPublishedState() {
         val ui = source("ui/ProviderManagementScreen.kt")

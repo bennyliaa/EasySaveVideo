@@ -10,8 +10,8 @@ class SaveConcurrencyWiringContractTest {
     private fun source(path: String) = File("src/main/$path").readText()
     @Test fun additiveStoreKeyUsesLocalWrongTypeFallbackAndIndependentWriteFlags() {
         val store = source("kotlin/com/easysavevideo/app/storage/AndroidStores.kt")
-        assertTrue(store.contains("readDirectConcurrencyPreference { prefs.getInt(\"save_direct_concurrency\", 1) }"))
-        assertTrue(store.contains("catch (_: ClassCastException) { 1 }"))
+        assertTrue(store.contains("readDirectConcurrencyPreference { prefs.getInt(\"save_direct_concurrency\", 3) }"))
+        assertTrue(store.contains("catch (_: ClassCastException) { 3 }"))
         assertTrue(store.contains("if (includeSaveConcurrencyPreference) putInt(\"save_direct_concurrency\", settings.save.maxConcurrentDirectTasks)"))
         assertTrue(store.contains("if (includeSaveNetworkPreference) putBoolean(\"save_wifi_only\", settings.save.wifiOnly)"))
         val persistence = source("kotlin/com/easysavevideo/app/storage/BrowserPersistence.kt")
@@ -65,7 +65,7 @@ class SaveConcurrencyWiringContractTest {
         assertTrue(control.contains("DisposableEffect(actions) { onDispose { actions.close() } }"))
         assertTrue(control.contains("heightIn(min=48.dp).selectable"))
         assertTrue(control.contains("enabled=editable,role=Role.RadioButton"))
-        assertTrue(control.contains("for (option in 1..2)"))
+        assertTrue(control.contains("for (option in 1..5)"))
     }
     @Test fun failedWritesKeepVisibleWarningAndNeverClaimSuccessfulPersistence() {
         val store = source("kotlin/com/easysavevideo/app/storage/AndroidStores.kt")
@@ -90,7 +90,8 @@ class SaveConcurrencyWiringContractTest {
     }
     @Test fun matchingLocalesExplainDirectScopeExclusiveWorkSerialVerificationAndNonPreemption() {
         val required = setOf("save_concurrency_title", "save_concurrency_waiting", "save_concurrency_one",
-            "save_concurrency_two", "save_concurrency_scope", "save_concurrency_lowering")
+            "save_concurrency_two", "save_concurrency_three", "save_concurrency_four", "save_concurrency_five",
+            "save_concurrency_scope", "save_concurrency_lowering")
         val localized = mutableMapOf<String, Map<String, String>>()
         for (locale in listOf("values", "values-zh-rCN")) {
             val nodes = DocumentBuilderFactory.newInstance().newDocumentBuilder()

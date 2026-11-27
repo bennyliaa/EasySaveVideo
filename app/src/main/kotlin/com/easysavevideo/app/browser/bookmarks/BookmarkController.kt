@@ -43,6 +43,19 @@ class BookmarkController(
         val next = listOf(candidate) + state.items
         submit(BookmarkNotice.ADDED) { storage.save(next); next }
     }
+    fun addManual(rawAddress: String, rawTitle: String?): Boolean {
+        if (!canMutate()) return false
+        val accepted = com.easysavevideo.app.browser.BrowserInputPolicy.address(rawAddress.trim(), allowBareHost = true) ?: return false
+        val address = BookmarkPolicy.canonicalAddress(accepted.value) ?: return false
+        val title = BookmarkPolicy.safeTitle(rawTitle, address)
+        if (state.items.any { it.address == address }) { set(state.copy(notice = BookmarkNotice.DUPLICATE)); return false }
+        if (state.items.size >= BookmarkPolicy.MAX_ITEMS) { set(state.copy(notice = BookmarkNotice.FULL)); return false }
+        val candidate = try { BrowserBookmark(newId(), address, title) } catch (_: Exception) { unavailable(); return false }
+        if (!BookmarkPolicy.valid(candidate) || state.items.any { it.id == candidate.id }) { unavailable(); return false }
+        val next = listOf(candidate) + state.items
+        submit(BookmarkNotice.ADDED) { storage.save(next); next }
+        return true
+    }
     fun remove(item: BrowserBookmark) {
         if (!canMutate() || item !in state.items) return
         val next = state.items.filterNot { it.id == item.id }

@@ -26,7 +26,7 @@
     <string name="discovery_copy_24">Off</string>
     <string name="discovery_copy_25">Applied safe search: %1$s</string>
     <string name="discovery_copy_26">Query and filters apply together only after Search or Apply draft search. Closing Options or changing pages retains the draft; recreation/restart restores the applied profile.</string>
-    <string name="discovery_copy_27">All currently enabled sources</string>
+    <string name="discovery_copy_27">All sources</string>
     <string name="discovery_copy_28">Add filter:</string>
     <string name="discovery_copy_29">Remove restriction; use all sources</string>
     <string name="discovery_copy_30">Remove %1$s restriction</string>

@@ -35,11 +35,11 @@ class FakeEntitlementSource : EntitlementSource, StoreAdapter {
 object BuildEntitlements {
     val distribution = BuildDistribution.configuration
     val store: StorePurchaseBoundary = distribution.store
-    val source = FakeEntitlementSource()
+    val source = FakeEntitlementSource().apply { select("all") }
 }
 @Composable fun DevelopmentEntitlementPanel(canAct: () -> Boolean = { true }) {
     val visuals = LocalEsvVisuals.current
-    var selected by remember { mutableStateOf("unknown") }
+    var selected by remember { mutableStateOf("all") }
     val snapshot = remember(selected) { BuildEntitlements.source.snapshot() }
     Column(verticalArrangement = Arrangement.spacedBy(visuals.spacingSmall)) {
         EsvText(stringResource(R.string.developer_tools_ent_title), style = visuals.titleTextStyle)

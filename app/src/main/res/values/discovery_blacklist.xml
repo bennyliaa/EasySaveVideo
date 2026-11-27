@@ -2,11 +2,11 @@
 <resources>
     <string name="discovery_blacklist_long_press_label">Block this website</string>
     <string name="discovery_blacklist_confirm_title">Block website?</string>
-    <string name="discovery_blacklist_confirm_message">Add %1$s to the website blacklist? Pages and videos from this domain and its subdomains will be hidden from discovery and site search results immediately.</string>
+    <string name="discovery_blacklist_confirm_message">Add %1$s to the website blacklist? Pages and videos from this domain and its subdomains will be hidden from provider search results immediately (manual website URLs in Mode 1 and Mode 2 are unaffected).</string>
     <string name="discovery_blacklist_confirm_action">Add to blacklist</string>
     <string name="discovery_blacklist_cancel">Cancel</string>
     <string name="discovery_blacklist_section_title">Website blacklist</string>
-    <string name="discovery_blacklist_section_subtitle">Long-press any video or candidate card to block its site. Blocked domains are excluded from discovery results and site crawls.</string>
+    <string name="discovery_blacklist_section_subtitle">Long-press any provider video or candidate card to block its site. Blocked domains are excluded only from provider search results (does not affect Mode 1 or Mode 2 URLs).</string>
     <string name="discovery_blacklist_count_badge">%1$d blocked</string>
     <string name="discovery_blacklist_empty">No websites are blocked yet.</string>
     <string name="discovery_blacklist_remove">Remove</string>

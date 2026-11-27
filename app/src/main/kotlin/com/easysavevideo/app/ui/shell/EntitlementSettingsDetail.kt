@@ -82,7 +82,7 @@ internal fun plannedModuleIcon(module: PlannedEntitlementModule): ImageVector = 
         }
     }
     EsvText(stringResource(R.string.set6_ent_sub), style = v.captionTextStyle, color = v.colors.muted)
-    if (simulated) EsvText(stringResource(R.string.entitlements_debug_notice), style = v.captionTextStyle, color = v.colors.error)
+    if (simulated) Unit
     // PPT 24: free foundation first.
     val freeItems = listOf(
         Triple(EsvGlyphs.discover, R.string.set6_free_browser, R.string.set6_free_browser_sub),
@@ -146,7 +146,7 @@ internal fun plannedModuleIcon(module: PlannedEntitlementModule): ImageVector = 
             module.features.forEachIndexed { index, feature ->
                 if (index > 0) HorizontalDivider(color = v.colors.border.copy(alpha = 0.15f))
                 val status = observation?.features?.firstOrNull { it.feature == feature }?.entitlement ?: FeatureEntitlementExplanation.UNKNOWN
-                val statusText = stringResource(entitlementCardStatus(status, simulated, observation?.sourceState))
+                val statusText = stringResource(if (simulated) explainedEntitlementStatus(status) else entitlementCardStatus(status, false, observation?.sourceState))
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(vertical = v.spacingExtraSmall),
                     verticalAlignment = Alignment.CenterVertically,
@@ -158,7 +158,7 @@ internal fun plannedModuleIcon(module: PlannedEntitlementModule): ImageVector = 
                             .background(v.colors.elevated, RoundedCornerShape(v.sheetCorner))
                             .border(
                                 v.borderWidth,
-                                if (simulated) v.colors.error.copy(alpha = 0.35f) else esvCardBorderColor(),
+                                esvCardBorderColor(),
                                 RoundedCornerShape(v.sheetCorner)
                             )
                             .padding(horizontal = v.spacingSmall, vertical = v.spacingExtraSmall)
@@ -166,7 +166,7 @@ internal fun plannedModuleIcon(module: PlannedEntitlementModule): ImageVector = 
                         EsvText(
                             statusText,
                             style = esvChipStyle(),
-                            color = if (simulated) v.colors.error else v.colors.muted,
+                            color = v.colors.muted,
                             maxLines = 2
                         )
                     }

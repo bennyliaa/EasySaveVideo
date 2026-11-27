@@ -364,4 +364,102 @@ class SystemBrowserChallengeNavigationTest {
             assertNotEquals(en.getValue(key), zh.getValue(key))
         }
     }
+
+    @Test
+    fun mode1AbortedRedirectRecoveryLiveDeadlineProtectionAndBackHistoryIsolationContracts() {
+        val host = source("browser/SystemBrowserHost.kt")
+        assertTrue(host.contains("private fun recoverAbortedNavigationToCommittedDocument(entry: Entry): Boolean"))
+
+        val onLoadRequest = host.substringAfter("override fun onLoadRequest(").substringBefore("override fun onSubframeLoadRequest(")
+        assertTrue(onLoadRequest.contains("recoverAbortedNavigationToCommittedDocument(entry)"))
+        assertTrue(onLoadRequest.contains("address.value.substringBefore('#') == existingUrl.substringBefore('#')"))
+        assertTrue(onLoadRequest.contains("entry.pendingNavFromCommittedUrl = priorCommittedUrl"))
+
+        val onExternal = host.substringAfter("override fun onExternalResponse(").substringBefore("override fun onCrash(")
+        assertTrue(onExternal.contains("recoverAbortedNavigationToCommittedDocument(entry)"))
+
+        val onPageStart = host.substringAfter("override fun onPageStart(").substringBefore("override fun onProgressChange(")
+        assertTrue(onPageStart.contains("entry.admission?.allowRedirect(address.value)"))
+
+        val onFullScreen = host.substringAfter("override fun onFullScreen(").substringBefore("override fun onExternalResponse(")
+        assertTrue(onFullScreen.contains("setFullscreenControlsHidden(session, true)"))
+        assertTrue(onFullScreen.contains("recoverAbortedNavigationToCommittedDocument(entry)"))
+
+        val mediaSession = host.substringAfter("gs.mediaSessionDelegate = object : MediaSession.Delegate")
+        assertTrue(mediaSession.contains("recoverAbortedNavigationToCommittedDocument(entry)"))
+
+        val openOrdinary = host.substringAfter("internal fun openOrdinaryAddress(").substringBefore("/** A history row")
+        assertTrue(openOrdinary.contains("history.remove(expectedContext.tabId)"))
+        assertTrue(openOrdinary.contains("fresh.backFloorMinIndex = 0"))
+
+        val openDiscovery = host.substringAfter("fun openDiscoveryResult(").substringBefore("fun captureSaveOrigin(")
+        assertTrue(openDiscovery.contains("prepareListFloorForNextNavigation()"))
+        assertTrue(openDiscovery.contains("navigate(result.canonicalPageUrl)"))
+
+        assertTrue(host.contains("private fun handleLoadingLocationChange(entry: Entry, url: String)"))
+        assertTrue(host.contains("private fun handleDocumentDomReady(entry: Entry, href: String)"))
+
+        val onLocationLoading = host.substringAfter("override fun onLocationChange(").substringBefore("override fun onLoadError(")
+        assertTrue(onLocationLoading.contains("if (tab?.loadState == BrowserLoadState.LOADING)"))
+        assertTrue(onLocationLoading.contains("handleLoadingLocationChange(entry, url)"))
+
+        val registerSession = host.substringAfter("geckoOwner.bridge.registerSession(").substringBefore("geckoSession.open(runtime)")
+        assertTrue(registerSession.contains("override fun onDocumentDomReady(href: String)"))
+        assertTrue(registerSession.contains("handleDocumentDomReady(entry, href)"))
+
+        val timeoutBlock = host.substringAfter("private val timeout = object : Runnable").substringBefore("val expired = ordinaryController.expireOperations")
+        assertTrue(timeoutBlock.contains("now < req.operation.deadlineEpochMillis"))
+        assertTrue(timeoutBlock.contains("req.operation.deadlineEpochMillis - now <= 5_000L"))
+        assertFalse(timeoutBlock.contains("req.operation.stopReason(now) != null"))
+
+        val contentJs = File(appMain, "assets/esv-gecko-bridge/content.js").readText()
+        assertTrue(contentJs.contains("type: 'domReady'"))
+
+        val bridge = source("browser/gecko/GeckoPageBridge.kt")
+        assertTrue(bridge.contains("\"domReady\" ->"))
+        assertTrue(bridge.contains("onDocumentDomReady(href)"))
+    }
+
+    @Test
+    fun inTabBackStackAndEarlyLoadingBackContractsPresent() {
+        val host = source("browser/SystemBrowserHost.kt")
+        val entryClass = host.substringAfter("private class Entry(").substringBefore("private val entries =")
+        assertTrue(entryClass.contains("inTabBackStack.isNotEmpty()"))
+
+        val moveHistory = host.substringAfter("private fun moveHistory(").substringBefore("fun reload()")
+        assertTrue(moveHistory.contains("!nativeGeckoCanGoBack(old)"))
+        assertTrue(moveHistory.contains("navigateBackToUncommittedOrigin("))
+
+        val onLoadRequest = host.substringAfter("override fun onLoadRequest(").substringBefore("override fun onSubframeLoadRequest(")
+        assertTrue(onLoadRequest.contains("captureOriginUrlForInTabNavigation("))
+        assertTrue(onLoadRequest.contains("pushInTabBackOrigin("))
+
+        val onNewSession = host.substringAfter("override fun onNewSession(").substringBefore("override fun onLocationChange(")
+        assertTrue(onNewSession.contains("captureOriginUrlForInTabNavigation("))
+        assertTrue(onNewSession.contains("pushInTabBackOrigin("))
+
+        val onPageStart = host.substringAfter("override fun onPageStart(").substringBefore("override fun onProgressChange(")
+        assertTrue(onPageStart.contains("pushInTabBackOrigin("))
+
+        val openOrdinary = host.substringAfter("internal fun openOrdinaryAddress(").substringBefore("fun openOrdinaryHistory(")
+        assertTrue(openOrdinary.contains("inTabBackStack.clear()"))
+
+        val reload = host.substringAfter("fun reload()").substringBefore("fun stopSelected()")
+        assertTrue(reload.contains("preservedBackStack"))
+        assertTrue(reload.contains("fresh.inTabBackStack.addAll(preservedBackStack)"))
+
+        val captureOrigin = host.substringAfter("private fun captureOriginUrlForInTabNavigation(")
+            .substringBefore("private fun pushInTabBackOrigin(")
+        assertTrue(captureOrigin.contains("targetUrl: String"))
+        assertTrue(captureOrigin.contains("it != targetUrl"))
+        assertFalse(captureOrigin.contains("it != entry.currentUrl"))
+
+        val onLocation = host.substringAfter("override fun onLocationChange(").substringBefore("override fun onLoadError(")
+        assertTrue(onLocation.contains("pushInTabBackOrigin(entry, previousUrl, url)"))
+        assertTrue(onLocation.contains("entry.awaitingListLanding = false"))
+
+        val entryCanGoBack = entryClass.substringAfter("val canGoBack: Boolean")
+        assertTrue(entryCanGoBack.contains("if (floor <= 0) return true"))
+        assertTrue(host.substringAfter("private fun nativeGeckoCanGoBack(").substringBefore("private fun captureOriginUrlForInTabNavigation(").contains("if (floor <= 0) return true"))
+    }
 }

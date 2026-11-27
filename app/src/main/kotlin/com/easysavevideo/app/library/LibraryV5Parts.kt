@@ -211,6 +211,7 @@ internal fun LibraryMediaListRow(
     thumbnail: @Composable (Modifier) -> Unit,
     modifier: Modifier = Modifier,
     incomplete: Boolean = false,
+    onMore: (() -> Unit)? = null,
 ) {
     val v = LocalEsvVisuals.current
     val selectLabel = stringResource(R.string.library_multi_item, name)
@@ -276,6 +277,14 @@ internal fun LibraryMediaListRow(
             ) {
                 if (checked) Icon(EsvGlyphs.check, null, Modifier.size(14.dp), tint = v.colors.onAccent)
             }
+        } else if (onMore != null) {
+            IconButton(
+                onClick = onMore,
+                enabled = enabled,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(EsvGlyphs.more, stringResource(R.string.lib5_more), Modifier.size(16.dp), tint = v.colors.muted)
+            }
         } else {
             Icon(EsvGlyphs.more, null, Modifier.size(16.dp), tint = v.colors.muted)
         }
@@ -320,8 +329,10 @@ internal fun LibraryThumbnailPlaceholder(modifier: Modifier = Modifier, compact:
 /** PPT 18 selection bar; replaces normal navigation actions while selection is active. */
 @Composable
 internal fun LibrarySelectionBar(count: Int, interactive: Boolean, transferAvailable: Boolean,
-    onMove: () -> Unit, onShare: () -> Unit, onExport: () -> Unit, onDelete: () -> Unit, onCancel: () -> Unit,
-    menu: @Composable (dismiss: () -> Unit) -> Unit, modifier: Modifier = Modifier) {
+    onMove: () -> Unit, onExport: () -> Unit, onDelete: () -> Unit, onCancel: () -> Unit,
+    menu: @Composable (dismiss: () -> Unit) -> Unit, modifier: Modifier = Modifier,
+    onTrimBlackBorders: (() -> Unit)? = null, trimBlackBordersEnabled: Boolean = false,
+    onCropVideo: (() -> Unit)? = null, cropVideoEnabled: Boolean = false) {
     val v = LocalEsvVisuals.current
     var menuOpen by remember { mutableStateOf(false) }
     Column(modifier.fillMaxWidth()
@@ -335,8 +346,23 @@ internal fun LibrarySelectionBar(count: Int, interactive: Boolean, transferAvail
             LibraryIconAction(EsvGlyphs.close, stringResource(R.string.library_multi_cancel), onCancel)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            if (onTrimBlackBorders != null) {
+                LibraryBarAction(
+                    EsvGlyphs.aspectFit,
+                    stringResource(R.string.lib_action_trim_black_borders),
+                    onTrimBlackBorders,
+                    interactive && count > 0 && trimBlackBordersEnabled,
+                )
+            }
+            if (onCropVideo != null) {
+                LibraryBarAction(
+                    EsvGlyphs.crop,
+                    stringResource(R.string.lib_action_crop_video),
+                    onCropVideo,
+                    interactive && count == 1 && cropVideoEnabled,
+                )
+            }
             LibraryBarAction(EsvGlyphs.moveTo, stringResource(R.string.lib5_action_move), onMove, interactive && count > 0)
-            LibraryBarAction(EsvGlyphs.share, stringResource(R.string.lib5_action_share), onShare, interactive && count > 0 && transferAvailable)
             LibraryBarAction(EsvGlyphs.download, stringResource(R.string.lib5_action_export), onExport, interactive && count > 0 && transferAvailable)
             LibraryBarAction(EsvGlyphs.trash, stringResource(R.string.lib5_action_delete), onDelete, interactive && count > 0)
             Box {
@@ -352,7 +378,7 @@ internal fun LibrarySelectionBar(count: Int, interactive: Boolean, transferAvail
 private fun LibraryBarAction(icon: ImageVector, label: String, onClick: () -> Unit, enabled: Boolean) {
     val v = LocalEsvVisuals.current
     val tint = if (enabled) v.colors.text else v.colors.muted
-    Column(Modifier.widthIn(min = 56.dp).heightIn(min = 56.dp).clip(RoundedCornerShape(v.corner))
+    Column(Modifier.widthIn(min = 48.dp).heightIn(min = 52.dp).clip(RoundedCornerShape(v.corner))
         .combinedClickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(v.spacingExtraSmall),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Icon(icon, null, Modifier.size(v.iconSize), tint = tint)

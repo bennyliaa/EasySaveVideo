@@ -521,7 +521,20 @@ class AndroidExportRuntime internal constructor(context: Context, private val st
             main.post { if (!closed) state = state.copy(notice = if (removed) text.get(RuntimeMessageCopy.EXPORT_REVOKED) else text.get(RuntimeMessageCopy.EXPORT_REVOKE_PENDING)) }
         }
     }
-    fun clearNotice() { requireMain(); state = state.copy(notice = null, initializationDiagnostic = null) }
+    fun clearNotice() {
+        requireMain()
+        state = if (!state.busy && directorySelection == null) {
+            state.copy(
+                notice = null,
+                initializationDiagnostic = null,
+                directoryNotice = null,
+                batchResults = emptyList(),
+                batchNames = emptyList(),
+            )
+        } else {
+            state.copy(notice = null, initializationDiagnostic = null)
+        }
+    }
     override fun close() {
         requireMain(); if (closed) return
         if (state.busy && !recoveryChecks.checking()) cancel()

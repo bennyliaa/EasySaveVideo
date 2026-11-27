@@ -4,7 +4,7 @@ package com.easysavevideo.app.ui.shell.navigation
  * This same source is compiled into the isolated diagnostic carrier; models are not device proof.
  */
 object RootNavigation {
-    val roots: Set<String> = setOf("discover", "tasks", "record", "library")
+    val roots: Set<String> = setOf("discover", "tasks", "record", "library", "safebox")
     private val auxiliaries = setOf("settings", "sources", "browser", "editor", "vault")
     private const val MAX_AUXILIARY_POPS = 32
 

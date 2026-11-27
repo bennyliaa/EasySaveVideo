@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fullscreen_record_button">Record</string>
+    <string name="fullscreen_record_paused">Paused</string>
+    <string name="fullscreen_record_preparing">Preparing…</string>
+    <string name="fullscreen_record_resume">Resume</string>
+    <string name="fullscreen_record_stop_save">Save Recording</string>
+    <string name="fullscreen_record_discard">Discard</string>
+    <string name="fullscreen_record_default_title">Screen recording</string>
+    <string name="fullscreen_record_start_failed">Unable to start recording</string>
+</resources>

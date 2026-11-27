@@ -68,9 +68,9 @@
     <string name="flow_discoveryscreen_31">Applied filters</string>
     <string name="flow_discoveryscreen_34">Applied query and filters cannot currently be checked. Saved values have not been replaced with defaults.</string>
     <string name="flow_discoveryscreen_35">Filter draft</string>
-    <string name="flow_discoveryscreen_37">No selectable sources in the registry. Saved source filters are preserved.</string>
+    <string name="flow_discoveryscreen_37">No search sources available.</string>
     <string name="flow_discoveryscreen_39">Source filters limit result namespaces. They do not enable sources or change the query. An empty selection means all currently enabled sources.</string>
-    <string name="flow_discoveryscreen_43">Apply draft and search</string>
+    <string name="flow_discoveryscreen_43">Apply filters</string>
     <string name="flow_discoveryscreen_44">Discard draft and restore applied query and filters</string>
     <string name="flow_discoveryscreen_45">Source capabilities and unknown information</string>
     <string name="flow_discoveryscreen_47">Sources and recovery</string>
@@ -88,7 +88,7 @@
     <string name="flow_savetaskscreen_9">HLS limits: 10,000 fragments, 128 MiB each; 2 MiB per manifest, 8 MiB total; reserve 2 GiB for output before downloading.</string>
     <string name="flow_savetaskscreen_10">Dismiss</string>
     <string name="flow_savetaskscreen_11">Save storage is not ready. Browsing remains available.</string>
-    <string name="flow_savetaskscreen_12">No save tasks yet. Return to a page to select media, or explicitly open recording.</string>
+    <string name="flow_savetaskscreen_12">No save tasks yet. Open a video page from Discover to download or record.</string>
     <string name="flow_savetaskscreen_16">Preview verified output</string>
     <string name="flow_savetaskscreen_17">Task history remains here. Rename, move or delete output in Library. Deleted output cannot be regenerated from this record.</string>
     <string name="flow_savetaskscreen_19">Open recording controls</string>

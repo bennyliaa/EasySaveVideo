@@ -52,7 +52,9 @@ internal fun settingsBackAction(notices:Boolean,presentation:SettingsPresentatio
 }
 internal fun settingsWithTheme(settings:AppSettings,mode:ThemeMode)=settings.copy(appearance=settings.appearance.copy(themeMode=mode))
 internal fun settingsWithLanguage(settings:AppSettings,language:AppLanguage)=settings.copy(appearance=settings.appearance.copy(language=language))
+internal fun settingsWithDateFormat(settings:AppSettings,dateFormat:AppDateFormat)=settings.copy(appearance=settings.appearance.copy(dateFormat=dateFormat))
 internal fun settingsWithEditorCompression(settings:AppSettings,mode:EditorCompressionMode)=settings.copy(editor=settings.editor.copy(defaultCompression=mode))
+internal fun settingsWithBlackBorderCropSaveMode(settings:AppSettings,mode:BlackBorderCropSaveMode)=settings.copy(editor=settings.editor.copy(blackBorderCropSaveMode=mode))
 
 internal fun settingsWithWifiOnly(settings:AppSettings,wifiOnly:Boolean)=settings.copy(save=settings.save.copy(wifiOnly=wifiOnly))
 
@@ -142,11 +144,17 @@ sealed interface SettingsEdit {
     data class Language(val language: AppLanguage) : SettingsEdit {
         override fun applyTo(current: AppSettings) = settingsWithLanguage(current, language)
     }
+    data class DateFormatChoice(val dateFormat: AppDateFormat) : SettingsEdit {
+        override fun applyTo(current: AppSettings) = settingsWithDateFormat(current, dateFormat)
+    }
     data class EditorCompression(val mode: EditorCompressionMode) : SettingsEdit {
         override fun applyTo(current: AppSettings) = settingsWithEditorCompression(current, mode)
     }
+    data class BlackBorderCropMode(val mode: BlackBorderCropSaveMode) : SettingsEdit {
+        override fun applyTo(current: AppSettings) = settingsWithBlackBorderCropSaveMode(current, mode)
+    }
     data class DirectConcurrency(val count: Int) : SettingsEdit {
-        init { require(count in 1..2) }
+        init { require(count in 1..5) }
         override fun applyTo(current: AppSettings) = current.copy(save = current.save.copy(maxConcurrentDirectTasks = count))
     }
     data class SaveMethodEnabled(val method: TaskMethod, val enabled: Boolean) : SettingsEdit {
@@ -155,6 +163,16 @@ sealed interface SettingsEdit {
     }
     data class WifiOnly(val enabled: Boolean) : SettingsEdit {
         override fun applyTo(current: AppSettings) = settingsWithWifiOnly(current, enabled)
+    }
+    data class SafeBoxAutoLockHours(val hours: Int) : SettingsEdit {
+        override fun applyTo(current: AppSettings) = current.copy(
+            safeBox = current.safeBox.copy(autoLockHours = hours.coerceIn(1, 720)),
+        )
+    }
+    data class SafeBoxLockOnBackground(val enabled: Boolean) : SettingsEdit {
+        override fun applyTo(current: AppSettings) = current.copy(
+            safeBox = current.safeBox.copy(lockOnBackground = enabled),
+        )
     }
 }
 

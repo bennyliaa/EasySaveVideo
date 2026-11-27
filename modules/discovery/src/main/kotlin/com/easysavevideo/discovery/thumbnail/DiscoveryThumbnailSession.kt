@@ -34,7 +34,9 @@ class DiscoveryThumbnailSession(
     private val dispatcher: DiscoveryThumbnailDispatcher,
     private val onStalled: () -> Unit,
     onFrame: (DiscoveryThumbnailBinding, DiscoveryThumbnailFrame) -> Unit,
+    private val maxConcurrent: Int = 1,
 ) : AutoCloseable {
+    init { require(maxConcurrent in 1..16) }
     private class Job(val capability: DiscoveryThumbnailCapability) {
         val cancellation = DiscoveryCancellation()
         val started = AtomicBoolean()
@@ -52,10 +54,10 @@ class DiscoveryThumbnailSession(
     private var foreground = false
     private var closed = false
     private var fenced = false
-    private var active: Job? = null
+    private val activeJobs = LinkedHashSet<Job>()
     val queuedCount: Int get() = queue.size
     /** Read/callback ownership outstanding; false does NOT certify release if status is FENCED. */
-    val hasActiveRead: Boolean get() = active != null
+    val hasActiveRead: Boolean get() = activeJobs.isNotEmpty()
 
     fun updatePage(session: SessionStamp, pageRevision: Long, results: List<VideoSearchResult>, foreground: Boolean) {
         dispatcher.requireCurrentThread()
@@ -72,6 +74,37 @@ class DiscoveryThumbnailSession(
         notifyChanged()
     }
 
+    /**
+     * Incrementally updates the result set of the same (session, pageRevision) while preserving
+     * already-delivered/in-flight thumbnail states for surviving bindings.
+     */
+    fun syncSamePageResults(
+        session: SessionStamp,
+        pageRevision: Long,
+        results: List<VideoSearchResult>,
+        foreground: Boolean,
+    ) {
+        dispatcher.requireCurrentThread()
+        if (closed) return
+        require(results.size <= 100 && results.map { it.resultId }.distinct().size == results.size)
+        require(pageRevision >= 0)
+        if (!foreground || !this.foreground) {
+            updatePage(session, pageRevision, results, foreground)
+            return
+        }
+        val next = results.associate { it.resultId to DiscoveryThumbnailBinding.of(session, pageRevision, it) }
+        if (page == next) return
+        val removed = page.keys.filter { id -> next[id] != page[id] }.toSet()
+        if (removed.isNotEmpty()) {
+            queue.removeAll { it.capability.binding.resultId in removed }
+            activeJobs.filter { it.capability.binding.resultId in removed }.forEach { it.cancellation.cancel() }
+            removed.forEach(states::remove)
+            visible = visible - removed
+        }
+        page = next
+        notifyChanged()
+    }
+
     fun setVisible(resultIds: Set<String>) {
         dispatcher.requireCurrentThread()
         if (closed) return
@@ -79,7 +112,7 @@ class DiscoveryThumbnailSession(
         val next = if (foreground) resultIds.toSet() else emptySet()
         val removed = visible - next
         queue.removeAll { it.capability.binding.resultId in removed }
-        active?.takeIf { it.capability.binding.resultId in removed }?.cancellation?.cancel()
+        activeJobs.filter { it.capability.binding.resultId in removed }.forEach { it.cancellation.cancel() }
         removed.forEach(states::remove)
         visible = next
         notifyChanged()
@@ -121,44 +154,44 @@ class DiscoveryThumbnailSession(
         !closed && foreground && !fenced && page[binding.resultId] == binding && binding.resultId in visible
 
     private fun pump() {
-        if (closed || !foreground || fenced || active != null) return
-        val job = queue.removeFirstOrNull() ?: return
-        active = job
-        val timer = Runnable {
-            dispatcher.requireCurrentThread()
-            if (active === job && !job.completed) fence()
-        }
-        job.timer = timer
-        dispatcher.later(timer, budget.timeoutMillis)
-        val accepted = try { lane.submit(Runnable {
-            // Defensive against a broken executor executing the same task twice.
-            if (!job.started.compareAndSet(false, true)) return@Runnable
-            val result = try { job.capability.read(job.cancellation) }
-            catch (_: Exception) { DiscoveryThumbnailRead.ReleaseUnconfirmed }
-            val deliveryClaimed = AtomicBoolean()
-            try { dispatcher.post(Runnable {
-                if (deliveryClaimed.compareAndSet(false, true)) complete(job, result)
-            }) }
-            catch (_: Exception) {
-                // UI dispatch is unavailable. Release the frame here; retain active ownership and
-                // its watchdog rather than asserting that UI/native lifecycle has completed.
-                if (deliveryClaimed.compareAndSet(false, true)) {
-                    job.cancellation.cancel()
-                    try { (result as? DiscoveryThumbnailRead.Released)?.frame?.close() } catch (_: Exception) { }
-                }
+        while (!closed && foreground && !fenced && activeJobs.size < maxConcurrent) {
+            val job = queue.removeFirstOrNull() ?: return
+            activeJobs += job
+            val timer = Runnable {
+                dispatcher.requireCurrentThread()
+                if (job in activeJobs && !job.completed) fence()
             }
-        }) } catch (_: Exception) {
-            // Submission may have happened before throwing. Never invent a replacement worker.
-            fence()
-            return
-        }
-        if (!accepted) {
-            dispatcher.remove(timer)
-            active = null
-            job.completed = true
-            states[job.capability.binding.resultId] = DiscoveryThumbnailStatus.BUSY
-            notifyChanged()
-            pump()
+            job.timer = timer
+            dispatcher.later(timer, budget.timeoutMillis)
+            val accepted = try { lane.submit(Runnable {
+                // Defensive against a broken executor executing the same task twice.
+                if (!job.started.compareAndSet(false, true)) return@Runnable
+                val result = try { job.capability.read(job.cancellation) }
+                catch (_: Exception) { DiscoveryThumbnailRead.ReleaseUnconfirmed }
+                val deliveryClaimed = AtomicBoolean()
+                try { dispatcher.post(Runnable {
+                    if (deliveryClaimed.compareAndSet(false, true)) complete(job, result)
+                }) }
+                catch (_: Exception) {
+                    // UI dispatch is unavailable. Release the frame here; retain active ownership and
+                    // its watchdog rather than asserting that UI/native lifecycle has completed.
+                    if (deliveryClaimed.compareAndSet(false, true)) {
+                        job.cancellation.cancel()
+                        try { (result as? DiscoveryThumbnailRead.Released)?.frame?.close() } catch (_: Exception) { }
+                    }
+                }
+            }) } catch (_: Exception) {
+                // Submission may have happened before throwing. Never invent a replacement worker.
+                fence()
+                return
+            }
+            if (!accepted) {
+                dispatcher.remove(timer)
+                activeJobs.remove(job)
+                job.completed = true
+                states[job.capability.binding.resultId] = DiscoveryThumbnailStatus.BUSY
+                notifyChanged()
+            }
         }
     }
 
@@ -171,7 +204,7 @@ class DiscoveryThumbnailSession(
         val frame = (result as? DiscoveryThumbnailRead.Released)?.frame
         val binding = job.capability.binding
         try {
-            if (active === job && current(binding) && !job.cancellation.isCancelled && !job.capability.isRevoked) {
+            if (job in activeJobs && current(binding) && !job.cancellation.isCancelled && !job.capability.isRevoked) {
                 if (frame != null && valid(frame)) {
                     states[binding.resultId] = DiscoveryThumbnailStatus.DELIVERED
                     try { consumer?.invoke(binding, frame) }
@@ -184,7 +217,7 @@ class DiscoveryThumbnailSession(
             fence()
         } finally {
             try { frame?.close() } catch (_: Exception) { fence() }
-            if (active === job) active = null
+            activeJobs.remove(job)
             notifyChanged()
             pump()
         }
@@ -196,14 +229,14 @@ class DiscoveryThumbnailSession(
     private fun fence() {
         if (fenced) return
         fenced = true
-        active?.cancellation?.cancel()
+        activeJobs.forEach { it.cancellation.cancel() }
         queue.clear(); states.clear()
         try { onStalled() } catch (_: Exception) { /* Notification cannot undo the fence. */ }
         notifyChanged()
     }
 
     private fun cancelAll() {
-        active?.cancellation?.cancel()
+        activeJobs.forEach { it.cancellation.cancel() }
         queue.clear(); states.clear()
     }
 

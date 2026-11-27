@@ -57,7 +57,7 @@ class InputClearWiringTest {
         assertFalse(body.contains("editFilterText("));assertFalse(body.contains("submitFilterDraft("));assertFalse(body.contains("c.start("))
     }
     @Test fun threeActionsUseVisiblePairedCopyAndMinimumTargets() {
-        assertTrue(browser.contains("InputClearButton(R.string.input_clear_address"))
+        assertFalse(browser.contains("InputClearButton(R.string.input_clear_address"))
         assertTrue(browser.contains("InputClearButton(R.string.input_clear_new_tab"))
         assertTrue(discovery.contains("InputClearButton(R.string.input_clear_discovery"))
         val button = source("kotlin/com/easysavevideo/app/ui/InputClearButton.kt")

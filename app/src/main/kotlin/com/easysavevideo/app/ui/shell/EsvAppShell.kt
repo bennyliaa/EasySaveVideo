@@ -36,10 +36,10 @@ fun EsvAppShell(controller: NavHostController, initial: EsvDestination,
     val destination = EsvDestination.fromRoute(entry?.destination?.route)
     val labels = mapOf(EsvDestination.DISCOVER to R.string.ui_discover,
         EsvDestination.TASKS to R.string.ui_tasks, EsvDestination.RECORD to R.string.ui_record,
-        EsvDestination.LIBRARY to R.string.ui_library)
+        EsvDestination.LIBRARY to R.string.ui_library, EsvDestination.SAFEBOX to R.string.ui_safebox_nav)
     val icons = mapOf(EsvDestination.DISCOVER to EsvGlyphs.discover,
         EsvDestination.TASKS to EsvGlyphs.tasks, EsvDestination.RECORD to EsvGlyphs.record,
-        EsvDestination.LIBRARY to EsvGlyphs.library)
+        EsvDestination.LIBRARY to EsvGlyphs.library, EsvDestination.SAFEBOX to EsvGlyphs.lock)
     val visuals = LocalEsvVisuals.current
     val headerScroll = rememberScrollState()
     val railScroll = rememberScrollState()
@@ -182,6 +182,7 @@ internal val PAGE_HOSTED_SETTINGS = setOf(
     EsvDestination.TASKS,
     EsvDestination.RECORD,
     EsvDestination.LIBRARY,
+    EsvDestination.SAFEBOX,
     EsvDestination.SETTINGS,
     EsvDestination.SOURCES,
 )

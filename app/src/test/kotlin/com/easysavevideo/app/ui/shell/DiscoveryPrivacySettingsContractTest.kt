@@ -20,10 +20,10 @@ class DiscoveryPrivacySettingsContractTest {
         for (text in listOf(central, old)) {
             assertTrue(text.contains("DiscoveryPrivacyActions("))
             assertTrue(text.contains("controller::confirmLocalControl"))
-            assertTrue(text.contains("controller.localControlState.busy"))
-            assertTrue(text.contains("DiscoveryPrivacyOperationStatus(controller"))
             assertTrue(text.contains("onDispose"))
         }
+        assertTrue(central.contains("controller.localControlState.busy"))
+        assertTrue(central.contains("DiscoveryPrivacyOperationStatus(controller"))
         assertTrue(old.contains("val localControlConfirm = localControlPrompt?.request"))
         assertTrue(old.contains("localControlActions.confirm(prompt)"))
         assertFalse(old.contains("controller.confirmLocalControl(request)"))

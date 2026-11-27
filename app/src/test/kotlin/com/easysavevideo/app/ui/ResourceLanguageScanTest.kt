@@ -23,7 +23,7 @@ class ResourceLanguageScanTest {
         "WebView", "HTML", "JSON", "HTTP", "http", "https", "UTF-8", "Unicode",
         "AAC-LC", "AVC", "Baseline", "TS", "SDR", "DASH", "fMP4", "AUD", "EOS", "kbps",
         "DRM", "API", "IP", "VPN", "GPU", "NFC", "PIN", "UTC", "L", // L: Android 12L
-        "robots.txt", "example.com", "search", "v1", "verify", "ESV-", "ID.mp4", "blob", "English",
+        "robots.txt", "example.com", "search", "v1", "verify", "ESV-", "ID.mp4", "blob", "English", "bak",
     )
     /** Allowed only on diagnostics or debug pages, never in ordinary UI copy. */
     private val diagnosticOnly = setOf("SSRF", "ns")

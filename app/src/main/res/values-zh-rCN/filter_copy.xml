@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="filter_copy_0">SearXNG 候选来源 %1$s</string>
+    <string name="filter_copy_0">SearXNG 搜索源 %1$s</string>
     <string name="filter_copy_1">本地合成来源（隔离演示）</string>
     <string name="filter_copy_2">最短时长须为非负秒数，最多三位小数；留空表示不限。</string>
     <string name="filter_copy_3">最长时长须为非负秒数，最多三位小数；留空表示不限。</string>
