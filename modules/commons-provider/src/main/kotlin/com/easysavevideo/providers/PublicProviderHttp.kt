@@ -23,8 +23,10 @@ import okhttp3.Authenticator
 import okhttp3.ConnectionPool
 import okhttp3.CookieJar
 import okhttp3.Dns
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -65,6 +67,8 @@ data class ProviderHttpRequest(
     val deadlineEpochMillis: Long,
     val connectTimeoutMillis: Int,
     val maxBodyBytes: Long,
+    val method: String = "GET",
+    val requestBody: ByteArray? = null,
 ) {
     override fun toString(): String = "ProviderHttpRequest([redacted])"
 }
@@ -171,10 +175,39 @@ internal class PublicProviderHttpClient(
         validateContentType = { parts ->
             val mediaType = parts?.firstOrNull()
             mediaType == "application/json" || mediaType == "text/html" ||
-                mediaType == "text/plain" || mediaType == "text/javascript"
+                mediaType == "text/plain" || mediaType == "text/javascript" ||
+                mediaType == "application/javascript" || mediaType == "application/x-javascript"
         },
     ) { rawBytes, _, check ->
         parse(rawBytes, check)
+    }
+
+    fun executeJsonPost(
+        uri: URI,
+        jsonBodyBytes: ByteArray,
+        headers: Map<String, String>,
+        operation: DiscoveryOperation,
+        parse: (ByteArray, () -> Unit) -> ProviderPage,
+    ): ProviderPage {
+        require(jsonBodyBytes.size <= MAX_REQUEST_BODY_BYTES) { "POST body exceeds limit" }
+        val mergedHeaders = headers.toMutableMap().apply {
+            put("Content-Type", "application/json; charset=utf-8")
+        }
+        return executeGet(
+            initialUri = uri,
+            requestHeaders = mergedHeaders,
+            allowedRedirectHosts = emptySet(),
+            operation = operation,
+            method = "POST",
+            requestBody = jsonBodyBytes,
+            validateContentType = { parts ->
+                val mediaType = parts?.firstOrNull()
+                mediaType == "application/json" || mediaType == "text/html" ||
+                    mediaType == "text/plain" || mediaType == "text/javascript"
+            },
+        ) { rawBytes, _, check ->
+            parse(rawBytes, check)
+        }
     }
 
     private fun executeGet(
@@ -182,6 +215,8 @@ internal class PublicProviderHttpClient(
         requestHeaders: Map<String, String>,
         allowedRedirectHosts: Set<String>,
         operation: DiscoveryOperation,
+        method: String = "GET",
+        requestBody: ByteArray? = null,
         validateContentType: (List<String>?) -> Boolean,
         parse: (ByteArray, URI, () -> Unit) -> ProviderPage,
     ): ProviderPage {
@@ -210,7 +245,15 @@ internal class PublicProviderHttpClient(
                 check()
                 val remaining = (deadline - clock.nowMillis()).coerceAtLeast(1L)
                 val connectTimeout = minOf(MAX_CONNECT_MILLIS, remaining).coerceAtLeast(1L).toInt()
-                val httpRequest = ProviderHttpRequest(currentUri, requestHeaders, deadline, connectTimeout, maximumBytes)
+                val httpRequest = ProviderHttpRequest(
+                    url = currentUri,
+                    headers = requestHeaders,
+                    deadlineEpochMillis = deadline,
+                    connectTimeoutMillis = connectTimeout,
+                    maxBodyBytes = maximumBytes,
+                    method = method,
+                    requestBody = requestBody,
+                )
                 val call = try {
                     transport.create(httpRequest)
                 } catch (_: Exception) {
@@ -421,8 +464,22 @@ internal class PublicProviderHttpClient(
                 .writeTimeout(remaining.coerceAtMost(MAX_DEADLINE_MILLIS), TimeUnit.MILLISECONDS)
                 .callTimeout(remaining.coerceAtMost(MAX_DEADLINE_MILLIS), TimeUnit.MILLISECONDS)
                 .build()
-            val builder = Request.Builder().url(request.url.toASCIIString()).get()
-            request.headers.forEach { (name, value) -> builder.header(name, value) }
+            val isPost = request.method.equals("POST", ignoreCase = true)
+            val builder = Request.Builder().url(request.url.toASCIIString())
+            if (isPost) {
+                val contentType = request.headers.entries
+                    .firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+                    ?.value
+                    ?.toMediaTypeOrNull()
+                builder.post((request.requestBody ?: ByteArray(0)).toRequestBody(contentType))
+            } else {
+                builder.get()
+            }
+            request.headers.forEach { (name, value) ->
+                if (!isPost || !name.equals("Content-Type", ignoreCase = true)) {
+                    builder.header(name, value)
+                }
+            }
             val okRequest = builder.build()
             val call = perCallClient.newCall(okRequest)
             return object : ProviderHttpCall {
@@ -456,6 +513,7 @@ internal class PublicProviderHttpClient(
 
     companion object {
         const val MAX_BODY_BYTES = 2L * 1024 * 1024
+        const val MAX_REQUEST_BODY_BYTES = 16 * 1024
         const val MAX_CONNECT_MILLIS = 5_000L
         const val MAX_DEADLINE_MILLIS = 15_000L
         private const val MAX_REDIRECTS = 3
@@ -473,6 +531,44 @@ internal class PublicProviderHttpClient(
             require(uri.normalize().rawPath == uri.rawPath)
             require(VerificationOriginPolicy.origin(trimmed) != null) { "Base URL must be public HTTPS origin" }
             return trimmed
+        }
+
+        fun createSharedBaseOkHttpClient(): OkHttpClient = OkHttpClient.Builder().apply {
+            installSystemTlsWithoutClientCredentials(this)
+            proxy(Proxy.NO_PROXY)
+            dispatcher(okhttp3.Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 16
+            })
+            connectionPool(ConnectionPool(12, 45, TimeUnit.SECONDS))
+        }.build()
+
+        private object ValidatedProviderDnsCache {
+            private const val TTL_MS = 5 * 60_000L
+            private data class Entry(val addresses: List<InetAddress>, val expiresAtMs: Long)
+            private val map = java.util.concurrent.ConcurrentHashMap<String, Entry>()
+
+            fun lookup(hostname: String, delegate: Dns): List<InetAddress> {
+                val now = System.currentTimeMillis()
+                map[hostname]?.takeIf { now < it.expiresAtMs }?.let { return it.addresses }
+                val answers = delegate.lookup(hostname)
+                if (answers.isEmpty() || answers.any { addr ->
+                        addr.isAnyLocalAddress || addr.isLoopbackAddress ||
+                            addr.isLinkLocalAddress || addr.isSiteLocalAddress ||
+                            (addr.address.size == 4 && !CommonsUrlPolicy.isPublicAddress(addr))
+                    }
+                ) {
+                    throw UnknownHostException("Non-public address rejected")
+                }
+                val publicAnswers = answers.filter(CommonsUrlPolicy::isPublicAddress)
+                    .sortedBy { if (it.address.size == 4) 0 else 1 }
+                if (publicAnswers.isEmpty()) {
+                    throw UnknownHostException("Non-public address rejected")
+                }
+                if (map.size > 256) map.clear()
+                map[hostname] = Entry(publicAnswers, now + TTL_MS)
+                return publicAnswers
+            }
         }
 
         private fun buildClient(base: OkHttpClient?): OkHttpClient {
@@ -495,6 +591,9 @@ internal class PublicProviderHttpClient(
                 .callTimeout(MAX_DEADLINE_MILLIS, TimeUnit.MILLISECONDS)
                 .dns(object : Dns {
                     override fun lookup(hostname: String): List<InetAddress> {
+                        if (delegateDns === Dns.SYSTEM) {
+                            return ValidatedProviderDnsCache.lookup(hostname, delegateDns)
+                        }
                         val answers = delegateDns.lookup(hostname)
                         if (answers.isEmpty() || answers.any { addr ->
                                 addr.isAnyLocalAddress || addr.isLoopbackAddress ||

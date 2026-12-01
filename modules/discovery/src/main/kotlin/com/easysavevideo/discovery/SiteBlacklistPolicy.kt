@@ -9,9 +9,20 @@ object SiteBlacklistPolicy {
     const val MAX_DOMAINS: Int = 500
 
     private val HOST_LABEL_REGEX = Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+    private val IPV4_HOST_REGEX = Regex("\\d{1,3}(?:\\.\\d{1,3}){3}")
     private val IPV6_BRACKETED_REGEX = Regex("\\[[0-9a-f:.]{2,64}\\]")
     private val NON_HTTP_SCHEME_PREFIXES = listOf(
         "javascript:", "data:", "file:", "blob:", "about:", "mailto:", "vbscript:", "content:", "tel:", "intent:",
+    )
+    private val MULTI_TENANT_TWO_LABEL_SUFFIXES = setOf(
+        "sslip.io", "nip.io", "github.io", "gitlab.io", "pages.dev", "workers.dev", "vercel.app", "netlify.app",
+    )
+    private val GENERICIZED_CCTLDS = setOf(
+        "tv", "fm", "am", "io", "ai", "cc", "me", "la", "to", "ws", "pw", "im", "so", "gg", "sh", "vc",
+    )
+    private val CC_SECOND_LEVEL_REGISTRIES = setOf(
+        "com", "net", "org", "gov", "edu", "ac", "co", "ne", "or", "go", "ed", "me", "idv", "mil", "pc",
+        "bj", "sh", "gd", "zj", "js", "sc",
     )
 
     /**
@@ -70,6 +81,30 @@ object SiteBlacklistPolicy {
             ascii
         }
         return normalized.takeIf { '.' in it || it == "localhost" }
+    }
+
+    /**
+     * Extracts the registrable root domain from a URL or bare host so blacklisting any subdomain webpage
+     * (e.g. `https://m.youku.com/v/1`, `https://video.sina.com.cn/p/1`, `https://m.iyf.tv/play/1`)
+     * blocks the root domain (`youku.com`, `sina.com.cn`, `iyf.tv`) and all its subdomains.
+     */
+    fun extractRootDomain(rawUrlOrHost: String): String? {
+        val host = normalizeHost(rawUrlOrHost) ?: return null
+        if (host == "localhost" || host.startsWith("[") || IPV4_HOST_REGEX.matches(host)) {
+            return host
+        }
+        val labels = host.split('.')
+        if (labels.size <= 2) return host
+        val ccTld = labels.last()
+        val sld = labels[labels.size - 2]
+        val tail2 = "$sld.$ccTld"
+        val useThreeLabels = tail2 in MULTI_TENANT_TWO_LABEL_SUFFIXES ||
+            (ccTld.length == 2 && ccTld !in GENERICIZED_CCTLDS && sld in CC_SECOND_LEVEL_REGISTRIES)
+        return if (useThreeLabels) {
+            "${labels[labels.size - 3]}.$tail2"
+        } else {
+            tail2
+        }
     }
 
     /** Returns true if [rawUrlOrHost]'s normalized host matches or is a subdomain of any entry in [blockedDomains]. */

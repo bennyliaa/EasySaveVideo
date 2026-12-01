@@ -28,8 +28,8 @@
     <string name="ui_verification_unconfigured">Optional verification is off. Local verification has no admitted source configured.</string>
     <string name="ui_vault">Private vault</string>
     <string name="ui_vault_disabled">Unavailable: independent security review is unfinished. No private content is loaded.</string>
-    <string name="ui_entitlements">Feature access</string>
-    <string name="ui_store_unavailable">Purchases are not available. Prices and store policy are undecided. Existing feature checks still apply.</string>
+    <string name="ui_entitlements">Subscription</string>
+    <string name="ui_store_unavailable">Store billing is not yet connected. Use the Subscription page during development to test the 7-day free trial and subscription switch.</string>
     <string name="ui_free_direct">Direct download is free when the source and media are supported.</string>
     <string name="ui_paid_modules">Save Pro: stream saving and recording. Video Tools Pro: editing. Provider Plus: additional sources when admitted.</string>
     <string name="ui_open_address">Open address</string>

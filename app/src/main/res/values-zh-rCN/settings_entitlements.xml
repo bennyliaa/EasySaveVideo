@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="entitlements_title">功能与权益</string>
-    <string name="entitlements_readonly_scope">只读展示本机授权快照。下列状态不代表购买凭证，也不保证设备能够执行相应操作。</string>
-    <string name="entitlements_debug_notice">Debug模拟：本构建的授权状态仅供开发测试，不代表已购买或正式授权。</string>
-    <string name="entitlements_store_unconfigured">此构建尚未配置真实商店。这里不提供购买或恢复购买；价格与最终商店商品标识尚未确定。</string>
+    <string name="entitlements_title">订阅</string>
+    <string name="entitlements_readonly_scope">只读展示本机订阅与授权快照。下列状态不代表真实扣款凭证，也不保证设备能够执行相应操作。</string>
+    <string name="entitlements_debug_notice">Debug模拟：本构建的订阅状态仅供开发测试，不代表已购买或正式授权。</string>
+    <string name="entitlements_store_unconfigured">此构建尚未配置真实商店。这里不提供扣款或恢复购买；价格与最终商店商品标识尚未确定。</string>
     <string name="entitlements_free_title">免费基础</string>
-    <string name="entitlements_free_available">浏览器、直链保存和普通媒体库管理无需付费权益。商店状态未知不会阻断这些免费能力。</string>
+    <string name="entitlements_free_available">内置浏览器浏览与本地媒体库播放管理永久免费，无需订阅。商店状态未知不会阻断这些免费能力。</string>
     <string name="entitlements_free_vault">私密保险箱永久免费，不计入付费 Pro 功能。首次使用需在私密空间设置本地密码与加密保护；本页面不执行解锁或加密操作。</string>
-    <string name="entitlements_planned_scope">以下为产品规格中的规划模块。每行仅展示该功能的授权要求当前是否满足，不代表最终商店商品。</string>
+    <string name="entitlements_planned_scope">以下为统一订阅与规划模块状态。每行仅展示该功能的订阅要求当前是否满足。</string>
     <string name="entitlements_provider_plus">Provider Plus（规划模块）</string>
-    <string name="entitlements_save_pro">Save Pro（规划模块）</string>
+    <string name="entitlements_save_pro">视频保存订阅（统一 3 种保存模式）</string>
     <string name="entitlements_video_tools_pro">Video Tools Pro（规划模块）</string>
     <string name="entitlements_feature_sources">扩展搜索来源</string>
     <string name="entitlements_feature_stream">流媒体保存</string>

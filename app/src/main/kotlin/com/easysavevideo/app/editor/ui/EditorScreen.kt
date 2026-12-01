@@ -455,7 +455,7 @@ private fun EditorCropDialog(
                 }
                 EsvText(stringResource(R.string.final_copy_43), style = v.captionTextStyle, color = v.colors.muted)
                 EsvButton(stringResource(R.string.final_copy_44), { onConfirm(crop) }, enabled = adjustable && cropError == null, modifier = Modifier.fillMaxWidth())
-                EsvButton(stringResource(R.string.final_copy_45), onCancel, modifier = Modifier.fillMaxWidth())
+                com.easysavevideo.app.theme.EsvSecondaryButton(stringResource(R.string.final_copy_45), onCancel, modifier = Modifier.fillMaxWidth())
             }
         }
     }

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="entitlements_feature_direct">① 直接下载</string>
+    <string name="sub_unified_card_title">视频保存订阅（统一解锁 3 种保存模式）</string>
+    <string name="sub_unified_card_modes">包含：① 直接下载 · ② 流媒体下载 · ③ 录屏保存</string>
+    <string name="sub_trial_badge_active">免费试用 7 天 · 剩余 %1$d 天</string>
+    <string name="sub_trial_badge_inactive">未开通订阅 · 保存功能不可用</string>
+    <string name="sub_trial_desc">新用户享 7 天免费试用，试用期内全部 3 种保存模式均可完整使用。</string>
+    <string name="sub_dev_toggle_title">开发测试：订阅开关</string>
+    <string name="sub_dev_toggle_on_desc">当前：已开启订阅（可正常测试全部保存与录屏功能）</string>
+    <string name="sub_dev_toggle_off_desc">当前：已关闭订阅（保存按钮置灰显示，点击弹出购买订阅弹窗）</string>
+    <string name="sub_dev_btn_turn_on">打开订阅</string>
+    <string name="sub_dev_btn_turn_off">关闭订阅</string>
+    <string name="sub_dialog_title">开通视频保存订阅</string>
+    <string name="sub_dialog_subtitle">统一解锁全部 3 种网页视频保存模式：</string>
+    <string name="sub_dialog_mode_1">① 直接下载 — 高速保存常见 MP4 / WebM 网页视频</string>
+    <string name="sub_dialog_mode_2">② 流媒体下载 — 自动合并 HLS 分片流媒体视频</string>
+    <string name="sub_dialog_mode_3">③ 录屏保存 — 支持受限页面全屏与区域录制保存</string>
+    <string name="sub_dialog_trial_banner">新用户专享：免费试用 7 天</string>
+    <string name="sub_dialog_trial_note">试用期内免费体验全部 3 种保存方式；正式商店接入后支持随时取消订阅。</string>
+    <string name="sub_dialog_open_settings">前往订阅页</string>
+    <string name="sub_dialog_dev_enable_now">开发测试：立即打开订阅（7天试用）</string>
+    <string name="sub_dialog_close">暂不开通</string>
+    <string name="save_v2_subscription_badge">订阅</string>
+    <string name="disc_mode1_search_more_btn">继续搜索更多结果</string>
+    <string name="disc_mode1_searching_more">正在继续搜索更多结果…</string>
+    <string name="disc_mode1_search_more_added">本轮已新增 %1$d 条匹配结果</string>
+    <string name="disc_mode1_search_more_no_new">本轮未发现更多匹配结果，可再次点击深挖后续页或更换关键词。</string>
+</resources>

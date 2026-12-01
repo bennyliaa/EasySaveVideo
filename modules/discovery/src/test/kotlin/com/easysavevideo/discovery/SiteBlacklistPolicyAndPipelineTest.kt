@@ -28,6 +28,25 @@ class SiteBlacklistPolicyAndPipelineTest {
         assertNull(SiteBlacklistPolicy.normalizeHost("bad host.com"))
     }
 
+    @Test fun extractRootDomainCollapsesSubdomainsToRegistrableRootWhilePreservingCountryAndMultiTenantSuffixes() {
+        assertEquals("youku.com", SiteBlacklistPolicy.extractRootDomain("https://m.youku.com/alipay_video/id_X123.html"))
+        assertEquals("youku.com", SiteBlacklistPolicy.extractRootDomain("https://v.youku.com/v_show/id_X123.html"))
+        assertEquals("699pic.com", SiteBlacklistPolicy.extractRootDomain("https://xsj.699pic.com/shipin/123"))
+        assertEquals("iyf.tv", SiteBlacklistPolicy.extractRootDomain("https://m.iyf.tv/play/abc"))
+        assertEquals("me.tv", SiteBlacklistPolicy.extractRootDomain("https://play.me.tv/watch/1"))
+        assertEquals("sina.com.cn", SiteBlacklistPolicy.extractRootDomain("https://video.sina.com.cn/p/news/1.html"))
+        assertEquals("ebc.net.tw", SiteBlacklistPolicy.extractRootDomain("https://news.ebc.net.tw/news/world/1"))
+        assertEquals("nhk.or.jp", SiteBlacklistPolicy.extractRootDomain("https://www3.nhk.or.jp/news/html/1.html"))
+        assertNull(SiteBlacklistPolicy.extractRootDomain("https://ichef.bbci.co.uk/ clips/1"))
+        assertEquals("bbci.co.uk", SiteBlacklistPolicy.extractRootDomain("https://ichef.bbci.co.uk/clips/1"))
+        assertEquals("stary.pc.pl", SiteBlacklistPolicy.extractRootDomain("https://vids.stary.pc.pl/watch?v=1"))
+        assertEquals("demo.github.io", SiteBlacklistPolicy.extractRootDomain("https://sub.demo.github.io/video"))
+        assertEquals("127.0.0.1", SiteBlacklistPolicy.extractRootDomain("http://127.0.0.1:18081/watch"))
+        assertEquals("[::1]", SiteBlacklistPolicy.extractRootDomain("http://[::1]:8080/watch"))
+        assertEquals("localhost", SiteBlacklistPolicy.extractRootDomain("http://localhost:8080/"))
+        assertNull(SiteBlacklistPolicy.extractRootDomain("javascript:alert(1)"))
+    }
+
     @Test fun isBlockedMatchesExactAndSubdomainsWithoutCollateralPublicSuffixDamage() {
         val blocked = setOf("vids.stary.pc.pl", "a.com")
         assertTrue(SiteBlacklistPolicy.isBlocked("https://vids.stary.pc.pl/v/1", blocked))

@@ -54,6 +54,11 @@ object OpenVideoProvidersRegistration {
 
     private val lock = Any()
     private var cachedBing: Triple<String, Boolean, BingVideoSearchProvider>? = null
+    @Volatile private var excludedUrlsProvider: () -> Set<String> = { emptySet() }
+
+    internal fun bindExcludedPageUrls(excludedPageUrls: () -> Set<String>) {
+        excludedUrlsProvider = excludedPageUrls
+    }
 
     fun isBingVideoEnabled(context: Context): Boolean = readBoolean(context, KEY_BING_VIDEO_ENABLED, true)
 
@@ -137,7 +142,11 @@ object OpenVideoProvidersRegistration {
         if (existing != null && existing.first == baseUrl && existing.second == cacheWithBlacklist) {
             existing.third
         } else {
-            BingVideoSearchProvider(baseUrl, blacklistedDomains = blacklistedDomains).also { created ->
+            BingVideoSearchProvider(
+                baseUrl = baseUrl,
+                blacklistedDomains = blacklistedDomains,
+                excludedPageUrls = { excludedUrlsProvider() },
+            ).also { created ->
                 cachedBing = Triple(baseUrl, cacheWithBlacklist, created)
             }
         }

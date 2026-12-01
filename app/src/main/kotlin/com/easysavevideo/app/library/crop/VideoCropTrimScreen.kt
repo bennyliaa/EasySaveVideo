@@ -245,21 +245,15 @@ fun VideoCropTrimScreen(
                         EsvText(stringResource(R.string.lib_vcrop_title), style = esvSubheadingStyle(), maxLines = 1)
                         EsvText(state.displayName, style = v.captionTextStyle, color = v.colors.muted, maxLines = 1)
                     }
-                    TextButton(
+                    com.easysavevideo.app.theme.EsvChipButton(
+                        text = stringResource(R.string.lib_vcrop_reset),
                         onClick = {
                             stitchedPreviewPlaying = false
                             runtime.resetAll()
                             seekSingleFrame(0L, throttledDrag = false)
                         },
                         enabled = !state.loading && !state.loadFailed && !state.exporting,
-                        modifier = Modifier.heightIn(min = 44.dp),
-                    ) {
-                        EsvText(
-                            stringResource(R.string.lib_vcrop_reset),
-                            style = esvChipStyle(),
-                            color = if (!state.loading && !state.loadFailed && !state.exporting) v.colors.accent else v.colors.muted,
-                        )
-                    }
+                    )
                 }
 
                 when {
@@ -1199,25 +1193,12 @@ private fun CropChipButton(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    val v = LocalEsvVisuals.current
-    val bg = if (selected) v.colors.accent else v.colors.elevated
-    val fg = when {
-        !enabled -> v.colors.muted
-        selected -> v.colors.onAccent
-        else -> v.colors.text
-    }
-    Box(
-        Modifier
-            .heightIn(min = 36.dp)
-            .clip(CircleShape)
-            .background(bg, CircleShape)
-            .border(v.borderWidth, if (selected) v.colors.accent else esvCardBorderColor(), CircleShape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        EsvText(label, style = esvChipStyle(), color = fg, maxLines = 1)
-    }
+    com.easysavevideo.app.theme.EsvChipButton(
+        text = label,
+        onClick = onClick,
+        enabled = enabled,
+        accent = selected,
+    )
 }
 
 @Composable

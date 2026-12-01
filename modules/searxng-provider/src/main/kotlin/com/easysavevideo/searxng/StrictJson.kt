@@ -30,7 +30,7 @@ internal class StrictJson private constructor(private val input: String, private
     }
     private fun value(depth: Int): Json {
         check()
-        if (depth > 16 || ++nodes > 20_000) invalidResponse()
+        if (depth > 16 || ++nodes > 60_000) invalidResponse()
         whitespace()
         if (offset == input.length) invalidResponse()
         return when (input[offset]) {

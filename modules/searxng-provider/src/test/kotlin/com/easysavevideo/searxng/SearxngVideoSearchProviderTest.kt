@@ -253,6 +253,119 @@ class SearxngVideoSearchProviderTest {
         }
     }
 
+    @Test fun directVideoResultsModePaginatesFiltersBlacklistUpgradesUrlsAndFillsDesiredCount() {
+        val page1Json = """
+            {"results":[
+              {"url":"http://www.bilibili.com/video/av1","title":"罗智 blocked","thumbnail":"//i0.hdslb.com/t1.jpg","length":120.0},
+              {"url":"http://www.chinatimes.com/video/v1","title":"罗智专访第一集","thumbnail":"//img.chinatimes.com/t1.jpg","length":44.4},
+              {"url":"https://xbeibeix.com/video/v2","title":"无关标题被过滤","thumbnail":"https://xbeibeix.com/t2.jpg","length":"01:15"},
+              {"url":"https://xbeibeix.com/video/v3","title":"罗智演讲现场","img_src":"https://xbeibeix.com/t3.jpg","length":"02:00"},
+              {"url":"https://www.youtube.com/watch?v=blk2","title":"罗智 youtube","length":30},
+              {"url":"https://www.dailymotion.com/video/blk3","title":"罗智 dm","length":30}
+            ]}
+        """.trimIndent()
+        val page2Json = """
+            {"results":[
+              {"url":"https://news.ebc.net.tw/video/v4","title":"羅智新聞片段","thumbnail":"https://img.ebc.net.tw/t4.jpg","length":95.6},
+              {"url":"https://tw.news.yahoo.com/video/v5","title":"羅智記者會完整版","thumbnail":"https://s.yimg.com/t5.jpg","length":180}
+            ]}
+        """.trimIndent()
+        val transport = TestTransport(Reply(page1Json), Reply(page2Json))
+        val directProvider = SearxngVideoSearchProvider(
+            endpoint = endpoint(),
+            transport = transport,
+            clock = TestClock(),
+            timer = TestTimer(),
+            emitConfirmedVideoResults = true,
+            blacklistedDomains = { setOf("bilibili.com", "youtube.com", "dailymotion.com") },
+        )
+        assertNull(directProvider.searchBudget)
+
+        val req = request(query = "罗智", locale = "zh-CN").copy(desiredResultCount = 3, maxResultCount = 20)
+        val page = directProvider.search(req, operation())
+
+        // Page 1 yielded 2 surviving items (< desiredResultCount=3), so it automatically fetched Page 2 and stopped at 4 (>= 3)!
+        assertEquals(2, transport.requests.size)
+        assertEquals("1", params(transport.requests[0].url)["pageno"])
+        assertEquals("2", params(transport.requests[1].url)["pageno"])
+        assertTrue(page.candidates.isEmpty())
+        assertEquals(4, page.results.size)
+        assertFalse(page.exhausted)
+        assertNotNull(page.nextCursor)
+
+        val first = page.results[0]
+        assertEquals("https://www.chinatimes.com/video/v1", first.pageUrl)
+        assertEquals("chinatimes.com", first.sourceName)
+        assertEquals("searxng-1", first.sourceNamespace)
+        assertEquals("https://img.chinatimes.com/t1.jpg", first.thumbnailUrl)
+        assertEquals(44_400L, first.durationMs)
+        assertTrue(first.videoConfirmed)
+        assertEquals(ValidationLevel.STATIC_METADATA, first.validationLevel)
+    }
+
+    @Test fun latinQueryOnChineseLocaleUsesGlobalLanguageWithoutBrokenSiteOperators() {
+        val page1Json = """
+            {"results":[
+              {"url":"https://www.youtube.com/watch?v=blk1","title":"Tiger documentary","length":300},
+              {"url":"https://makertube.net/w/t1","title":"Wild Tiger in Forest","thumbnail":"https://makertube.net/t1.jpg","length":"03:10"},
+              {"url":"https://www.pony.tube/videos/watch/t2","title":"Year of the Tiger Clip","thumbnail":"https://www.pony.tube/t2.jpg","length":16},
+              {"url":"https://www.tiktok.com/@u/video/1","title":"Tiger short","length":15},
+              {"url":"https://www.bilibili.com/video/BV1","title":"Tiger bilibili","length":60}
+            ]}
+        """.trimIndent()
+        val page2Json = """
+            {"results":[
+              {"url":"https://peertube.wtf/w/t3","title":"Siberian Tiger Footage","thumbnail":"https://peertube.wtf/t3.jpg","length":125}
+            ]}
+        """.trimIndent()
+        val clock = TestClock()
+        val transport = SearxngTransport { http ->
+            clock.now += 4_200L // Simulate realistic ~4.2s mobile RTT; must still chain page 2 instead of breaking at <11s!
+            val pno = params(http.url)["pageno"]
+            val payload = if (pno == "1") page1Json else page2Json
+            object : SearxngHttpCall {
+                override fun execute() = SearxngHttpResponse(
+                    200,
+                    http.url,
+                    mapOf("Content-Type" to listOf("application/json")),
+                    ByteArrayInputStream(payload.toByteArray(Charsets.UTF_8)),
+                )
+                override fun cancel() {}
+            }
+        }
+        val directProvider = SearxngVideoSearchProvider(
+            endpoint = endpoint(),
+            transport = transport,
+            clock = clock,
+            timer = TestTimer(),
+            emitConfirmedVideoResults = true,
+            blacklistedDomains = { setOf("youtube.com", "tiktok.com", "bilibili.com") },
+        )
+        val capturedUrls = mutableListOf<URI>()
+        val recordingTransport = SearxngTransport { http ->
+            capturedUrls += http.url
+            transport.create(http)
+        }
+        val wrappedProvider = SearxngVideoSearchProvider(
+            endpoint = endpoint(),
+            transport = recordingTransport,
+            clock = clock,
+            timer = TestTimer(),
+            emitConfirmedVideoResults = true,
+            blacklistedDomains = { setOf("youtube.com", "tiktok.com", "bilibili.com") },
+        )
+        val req = request(query = "tiger", locale = "zh-CN").copy(desiredResultCount = 3, maxResultCount = 20)
+        val page = wrappedProvider.search(req, operation())
+
+        assertEquals(2, capturedUrls.size)
+        assertEquals("all", params(capturedUrls[0])["language"])
+        assertEquals("tiger", params(capturedUrls[0])["q"])
+        assertFalse(params(capturedUrls[0])["q"]!!.contains("-site:"))
+        assertEquals("youtube__videos,tiktok__videos,bilibili__videos", params(capturedUrls[0])["disabled_engines"])
+        assertEquals("2", params(capturedUrls[1])["pageno"])
+        assertEquals(3, page.results.size)
+    }
+
     private fun gzip(bytes: ByteArray): ByteArray {
         val out = java.io.ByteArrayOutputStream()
         java.util.zip.GZIPOutputStream(out).use { it.write(bytes) }

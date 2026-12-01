@@ -1441,37 +1441,13 @@ private fun SmallChipButton(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    val v = LocalEsvVisuals.current
-    val shape = RoundedCornerShape(v.corner)
-    val bgColor = when {
-        !enabled -> v.colors.surface.copy(alpha = 0.5f)
-        danger -> v.colors.error.copy(alpha = 0.14f)
-        accent -> v.colors.accent
-        else -> v.colors.surface
-    }
-    val fgColor = when {
-        !enabled -> v.colors.muted
-        danger -> v.colors.error
-        accent -> v.colors.onAccent
-        else -> v.colors.text
-    }
-    Box(
-        modifier = Modifier
-            .heightIn(min = 32.dp)
-            .clip(shape)
-            .background(bgColor, shape)
-            .border(v.borderWidth, esvCardBorderColor(accent), shape)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        EsvText(
-            text = label,
-            style = v.captionTextStyle.copy(fontWeight = FontWeight.SemiBold),
-            color = fgColor,
-            maxLines = 1,
-        )
-    }
+    com.easysavevideo.app.theme.EsvChipButton(
+        text = label,
+        onClick = onClick,
+        enabled = enabled,
+        accent = accent,
+        destructive = danger,
+    )
 }
 
 @Composable
@@ -1481,29 +1457,12 @@ private fun TinyActionPill(
     danger: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val v = LocalEsvVisuals.current
-    val shape = RoundedCornerShape(6.dp)
-    Box(
-        modifier = Modifier
-            .heightIn(min = 26.dp)
-            .clip(shape)
-            .background(if (danger) v.colors.error.copy(alpha = 0.12f) else v.colors.surface, shape)
-            .border(v.borderWidth, esvCardBorderColor(), shape)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        EsvText(
-            text = label,
-            style = v.captionTextStyle.copy(fontWeight = FontWeight.SemiBold),
-            color = when {
-                !enabled -> v.colors.muted.copy(alpha = 0.5f)
-                danger -> v.colors.error
-                else -> v.colors.text
-            },
-            maxLines = 1,
-        )
-    }
+    com.easysavevideo.app.theme.EsvMiniActionPill(
+        text = label,
+        onClick = onClick,
+        enabled = enabled,
+        destructive = danger,
+    )
 }
 
 @Composable
@@ -1848,9 +1807,11 @@ private fun SingleNameInputDialog(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onDismiss) {
-                    EsvText(text = stringResource(R.string.sbox_cancel), color = v.colors.muted)
-                }
+                SmallChipButton(
+                    label = stringResource(R.string.sbox_cancel),
+                    accent = false,
+                    onClick = onDismiss,
+                )
                 Spacer(Modifier.width(8.dp))
                 SmallChipButton(
                     label = stringResource(R.string.sbox_confirm),
@@ -1932,9 +1893,11 @@ private fun SafeBoxNewTextFileDialog(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onDismiss) {
-                    EsvText(text = stringResource(R.string.sbox_cancel), color = v.colors.muted)
-                }
+                SmallChipButton(
+                    label = stringResource(R.string.sbox_cancel),
+                    accent = false,
+                    onClick = onDismiss,
+                )
                 Spacer(Modifier.width(8.dp))
                 SmallChipButton(
                     label = stringResource(R.string.sbox_save),
@@ -1970,9 +1933,11 @@ private fun ConfirmMessageDialog(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onDismiss) {
-                    EsvText(text = stringResource(R.string.sbox_cancel), color = v.colors.muted)
-                }
+                SmallChipButton(
+                    label = stringResource(R.string.sbox_cancel),
+                    accent = false,
+                    onClick = onDismiss,
+                )
                 Spacer(Modifier.width(8.dp))
                 SmallChipButton(
                     label = stringResource(R.string.sbox_delete),
@@ -2057,9 +2022,11 @@ private fun SafeBoxImportDialog(
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onDismiss) {
-                        EsvText(text = stringResource(R.string.sbox_cancel), color = v.colors.muted)
-                    }
+                    SmallChipButton(
+                        label = stringResource(R.string.sbox_cancel),
+                        accent = false,
+                        onClick = onDismiss,
+                    )
                 }
             } else {
                 if (libraryItems.isEmpty()) {
@@ -2127,9 +2094,11 @@ private fun SafeBoxImportDialog(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onDismiss) {
-                        EsvText(text = stringResource(R.string.sbox_cancel), color = v.colors.muted)
-                    }
+                    SmallChipButton(
+                        label = stringResource(R.string.sbox_cancel),
+                        accent = false,
+                        onClick = onDismiss,
+                    )
                     Spacer(Modifier.width(8.dp))
                     if (selectedIds.isNotEmpty()) {
                         SmallChipButton(
@@ -2225,9 +2194,11 @@ private fun SafeBoxFileActionsDialog(
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) {
-                    EsvText(text = stringResource(R.string.sbox_close), color = v.colors.muted)
-                }
+                SmallChipButton(
+                    label = stringResource(R.string.sbox_close),
+                    accent = false,
+                    onClick = onDismiss,
+                )
             }
         }
     }
@@ -2343,9 +2314,11 @@ private fun SafeBoxMoveToFolderDialog(
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) {
-                    EsvText(text = stringResource(R.string.sbox_cancel), color = v.colors.muted)
-                }
+                SmallChipButton(
+                    label = stringResource(R.string.sbox_cancel),
+                    accent = false,
+                    onClick = onDismiss,
+                )
             }
         }
     }
@@ -2439,9 +2412,11 @@ private fun SafeBoxExportDialog(
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) {
-                    EsvText(text = stringResource(R.string.sbox_cancel), color = v.colors.muted)
-                }
+                SmallChipButton(
+                    label = stringResource(R.string.sbox_cancel),
+                    accent = false,
+                    onClick = onDismiss,
+                )
             }
         }
     }

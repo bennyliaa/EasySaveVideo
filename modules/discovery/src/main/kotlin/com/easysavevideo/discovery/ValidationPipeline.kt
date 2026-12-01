@@ -59,8 +59,12 @@ class ValidationPipeline(
     private val maxValidationsPerPage: Int = 100,
     private val sessionAdmission: SessionCandidateAdmission? = null,
     private val blacklistedDomains: () -> Set<String> = { emptySet() },
+    private val excludedPageUrls: () -> Set<String> = { emptySet() },
 ) {
     init { require(maxValidationsPerPage in 0..100) }
+    private fun isUrlExcluded(url: String, blocked: Set<String>, excluded: Set<String>): Boolean =
+        (blocked.isNotEmpty() && SiteBlacklistPolicy.isBlocked(url, blocked)) ||
+            (excluded.isNotEmpty() && DownloadedPageUrlNormalizer.matches(url, excluded))
     private data class TrustedSource(val provider: VideoSearchProvider, val request: SearchRequest, val authority: ProviderAuthorityView?)
     fun validate(providerId: String, page: ProviderPage, filters: SearchFilters, operation: DiscoveryOperation): ValidatedProviderPage =
         validatePage(providerId, page, filters, operation, null, "")
@@ -90,18 +94,19 @@ class ValidationPipeline(
         if (page.candidates.isNotEmpty() && validator == null && !retainUnvalidatedCandidates) throw DiscoveryFailure(DiscoveryError.VALIDATOR_UNAVAILABLE)
         val effectiveQuery = trusted?.request?.profile?.query ?: query
         val initialBlocked = blacklistedDomains()
+        val initialExcluded = excludedPageUrls()
         val pool = CandidateUrlPool(limits.poolCapacity)
         page.candidates.forEach {
             operation.check(clock.nowMillis())
-            if (!SiteBlacklistPolicy.isBlocked(it.pageUrl, initialBlocked)) pool.add(it)
+            if (!isUrlExcluded(it.pageUrl, initialBlocked, initialExcluded)) pool.add(it)
         }
         pool.prioritize(effectiveQuery)
         val results = mutableListOf<VideoSearchResult>()
         val pending = mutableListOf<PendingVideoCandidate>()
         for (raw in page.results) {
             operation.check(clock.nowMillis())
-            if (SiteBlacklistPolicy.isBlocked(raw.pageUrl, initialBlocked) ||
-                (raw.resolvedPageUrl != null && SiteBlacklistPolicy.isBlocked(raw.resolvedPageUrl, initialBlocked))) {
+            if (isUrlExcluded(raw.pageUrl, initialBlocked, initialExcluded) ||
+                (raw.resolvedPageUrl != null && isUrlExcluded(raw.resolvedPageUrl, initialBlocked, initialExcluded))) {
                 continue
             }
             ResultNormalizer.normalize(raw, providerId, filters)?.let(results::add)
@@ -112,7 +117,7 @@ class ValidationPipeline(
             while (true) {
                 operation.check(clock.nowMillis())
                 val candidate = pool.take() ?: break
-                if (SiteBlacklistPolicy.isBlocked(candidate.pageUrl, blacklistedDomains())) continue
+                if (isUrlExcluded(candidate.pageUrl, blacklistedDomains(), excludedPageUrls())) continue
                 val managed = trusted != null && trusted.provider.searchBudget != null && sessionAdmission?.tracks(trusted.request.stamp) == true
                 val accepted = if (managed) {
                     // Reject malformed source metadata before minting any authority.
@@ -145,10 +150,11 @@ class ValidationPipeline(
                 if (managed && !duplicate) sessionAdmission?.complete(candidate, operation, validation)
                 val raw = validation.raw
                 val blockedAfter = blacklistedDomains()
+                val excludedAfter = excludedPageUrls()
                 val landedUrl = raw?.resolvedPageUrl ?: raw?.pageUrl
-                if (SiteBlacklistPolicy.isBlocked(candidate.pageUrl, blockedAfter) ||
-                    (raw != null && (SiteBlacklistPolicy.isBlocked(raw.pageUrl, blockedAfter) ||
-                        (landedUrl != null && SiteBlacklistPolicy.isBlocked(landedUrl, blockedAfter))))) {
+                if (isUrlExcluded(candidate.pageUrl, blockedAfter, excludedAfter) ||
+                    (raw != null && (isUrlExcluded(raw.pageUrl, blockedAfter, excludedAfter) ||
+                        (landedUrl != null && isUrlExcluded(landedUrl, blockedAfter, excludedAfter))))) {
                     continue
                 }
                 val groundingRejection = if (raw != null && raw.videoConfirmed) {

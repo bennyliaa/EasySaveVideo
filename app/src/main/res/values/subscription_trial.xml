@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="entitlements_feature_direct">① Direct download</string>
+    <string name="sub_unified_card_title">Video Save Subscription (All 3 Save Modes)</string>
+    <string name="sub_unified_card_modes">Includes: ① Direct download · ② Stream download · ③ Screen recording</string>
+    <string name="sub_trial_badge_active">7-day free trial · %1$d days left</string>
+    <string name="sub_trial_badge_inactive">Not subscribed · Saving unavailable</string>
+    <string name="sub_trial_desc">New users enjoy a 7-day free trial with full access to all 3 video save modes.</string>
+    <string name="sub_dev_toggle_title">Developer test: Subscription switch</string>
+    <string name="sub_dev_toggle_on_desc">Current: Subscription ON (all save and record modes enabled)</string>
+    <string name="sub_dev_toggle_off_desc">Current: Subscription OFF (save button disabled, tap opens subscription popup)</string>
+    <string name="sub_dev_btn_turn_on">Turn ON subscription</string>
+    <string name="sub_dev_btn_turn_off">Turn OFF subscription</string>
+    <string name="sub_dialog_title">Subscribe to Video Saving</string>
+    <string name="sub_dialog_subtitle">Unlock all 3 web video save modes with one unified subscription:</string>
+    <string name="sub_dialog_mode_1">① Direct download — Fast MP4 / WebM web video saving</string>
+    <string name="sub_dialog_mode_2">② Stream download — HLS / m3u8 segmented stream saving</string>
+    <string name="sub_dialog_mode_3">③ Screen recording — Fullscreen and region video capture</string>
+    <string name="sub_dialog_trial_banner">New user offer: 7-day free trial</string>
+    <string name="sub_dialog_trial_note">Try all 3 save modes free for 7 days; cancel anytime once store billing is active.</string>
+    <string name="sub_dialog_open_settings">Open Subscription page</string>
+    <string name="sub_dialog_dev_enable_now">Dev test: Turn ON subscription now (7-day trial)</string>
+    <string name="sub_dialog_close">Not now</string>
+    <string name="save_v2_subscription_badge">Subscription</string>
+    <string name="disc_mode1_search_more_btn">Search more results</string>
+    <string name="disc_mode1_searching_more">Searching for more results…</string>
+    <string name="disc_mode1_search_more_added">Added %1$d more matching results</string>
+    <string name="disc_mode1_search_more_no_new">No new matches found in this round; tap again to dig deeper or try another keyword.</string>
+</resources>

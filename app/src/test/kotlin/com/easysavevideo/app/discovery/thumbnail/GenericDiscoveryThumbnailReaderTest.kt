@@ -191,6 +191,28 @@ class GenericDiscoveryThumbnailReaderTest {
                 200, false, true, "image/jpeg", emptyList(), sample.size.toString(), ByteArrayInputStream(sample), { true },
             )
         }
+
+        // Headerless image CDNs (e.g. thumbnails.lbry.com) succeed only when magic bytes match JPEG/PNG/WebP/GIF.
+        val jfif = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x00, 0x10)
+        assertArrayEquals(
+            jfif,
+            GenericThumbnailPolicy.readResponseBytes(
+                200, false, true, null, emptyList(), jfif.size.toString(), ByteArrayInputStream(jfif), { false },
+            ),
+        )
+        val webp = "RIFF\u0000\u0000\u0000\u0000WEBP".toByteArray(Charsets.ISO_8859_1)
+        assertArrayEquals(
+            webp,
+            GenericThumbnailPolicy.readResponseBytes(
+                200, false, true, "application/octet-stream", emptyList(), webp.size.toString(), ByteArrayInputStream(webp), { false },
+            ),
+        )
+        val htmlBytes = "<html>not an image</html>".toByteArray(Charsets.UTF_8)
+        assertThrows(IllegalStateException::class.java) {
+            GenericThumbnailPolicy.readResponseBytes(
+                200, false, true, null, emptyList(), htmlBytes.size.toString(), ByteArrayInputStream(htmlBytes), { false },
+            )
+        }
     }
 
     @Test fun perOriginCooldownIsolatesSlowOriginsAndExpiresCleanly() {
@@ -229,6 +251,23 @@ class GenericDiscoveryThumbnailReaderTest {
         val adapter = source("AndroidDiscoveryThumbnails.kt")
         assertTrue(adapter.contains("private object PublicImageProcess"))
         assertTrue(adapter.contains("fun readPublic(context: Context, url: String"))
+    }
+
+    @Test fun rewritesLegacyThePaperCdnPrefixesToActiveImageCloudHost() {
+        assertEquals(
+            "https://imagecloud.thepaper.cn/thepaper/image/84/788/681.jpeg?x-oss-process=image/resize,w_332",
+            GenericThumbnailPolicy.rewriteLegacyPublicCdnUrl(
+                "https://image.thepaper.cn/depository/image/84/788/681.jpeg?x-oss-process=image/resize,w_332",
+            ),
+        )
+        assertEquals(
+            "https://imagecloud.thepaper.cn/thepaper/image/208/572/166.jpg",
+            GenericThumbnailPolicy.rewriteLegacyPublicCdnUrl("https://image.thepaper.cn/image/208/572/166.jpg"),
+        )
+        assertEquals(
+            "https://imgpai.thepaper.cn/newpai/image/demo.png",
+            GenericThumbnailPolicy.rewriteLegacyPublicCdnUrl("https://imgpai.thepaper.cn/newpai/image/demo.png"),
+        )
     }
 
     private fun gzip(plain: ByteArray): ByteArray = ByteArrayOutputStream().also { out ->

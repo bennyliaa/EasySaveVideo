@@ -80,6 +80,15 @@ internal object GenericThumbnailPolicy {
         return uri.toASCIIString().takeIf { it.length <= MAX_URL_LENGTH }
     }
 
+    /** Rewrites known decommissioned public image CDN prefixes (e.g. legacy image.thepaper.cn -> imagecloud.thepaper.cn). */
+    fun rewriteLegacyPublicCdnUrl(value: String): String = when {
+        value.startsWith("https://image.thepaper.cn/depository/image/", ignoreCase = true) ->
+            "https://imagecloud.thepaper.cn/thepaper/image/" + value.substring("https://image.thepaper.cn/depository/image/".length)
+        value.startsWith("https://image.thepaper.cn/image/", ignoreCase = true) ->
+            "https://imagecloud.thepaper.cn/thepaper/image/" + value.substring("https://image.thepaper.cn/image/".length)
+        else -> value
+    }
+
     /** Rejects dot-segments, backslashes, and encoded path delimiters in normalized HTTP URIs. */
     fun hasSafePath(uri: URI): Boolean {
         val rawPath = uri.rawPath ?: return false
@@ -87,6 +96,39 @@ internal object GenericThumbnailPolicy {
         val decodedPath = uri.path ?: return false
         if (decodedPath.split('/').any { it == "." || it == ".." || it.contains('\\') }) return false
         return !FORBIDDEN_PATH_ENCODING.containsMatchIn(rawPath)
+    }
+
+    fun hasSupportedImageMagic(bytes: ByteArray): Boolean = when {
+        bytes.size >= 3 &&
+            bytes[0] == 0xFF.toByte() &&
+            bytes[1] == 0xD8.toByte() &&
+            bytes[2] == 0xFF.toByte() -> true
+        bytes.size >= 8 &&
+            bytes[0] == 0x89.toByte() &&
+            bytes[1] == 0x50.toByte() &&
+            bytes[2] == 0x4E.toByte() &&
+            bytes[3] == 0x47.toByte() &&
+            bytes[4] == 0x0D.toByte() &&
+            bytes[5] == 0x0A.toByte() &&
+            bytes[6] == 0x1A.toByte() &&
+            bytes[7] == 0x0A.toByte() -> true
+        bytes.size >= 12 &&
+            bytes[0] == 'R'.code.toByte() &&
+            bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() &&
+            bytes[3] == 'F'.code.toByte() &&
+            bytes[8] == 'W'.code.toByte() &&
+            bytes[9] == 'E'.code.toByte() &&
+            bytes[10] == 'B'.code.toByte() &&
+            bytes[11] == 'P'.code.toByte() -> true
+        bytes.size >= 6 &&
+            bytes[0] == 'G'.code.toByte() &&
+            bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() &&
+            bytes[3] == '8'.code.toByte() &&
+            (bytes[4] == '7'.code.toByte() || bytes[4] == '9'.code.toByte()) &&
+            bytes[5] == 'a'.code.toByte() -> true
+        else -> false
     }
 
     fun readResponseBytes(
@@ -101,7 +143,10 @@ internal object GenericThumbnailPolicy {
     ): ByteArray {
         check(status == 200 && !priorResponsePresent && requestUrlMatches && !cancelled())
         val mime = contentTypeHeader?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
-        check(mime in mimeTypes)
+        val mimeMissingOrOctet = mime.isNullOrEmpty() ||
+            mime == "application/octet-stream" ||
+            mime == "binary/octet-stream"
+        check(mime in mimeTypes || mimeMissingOrOctet)
         check(contentEncodingHeaders.size <= 1)
         val encoding = contentEncodingHeaders.singleOrNull()?.trim()?.lowercase(Locale.ROOT)
         val isGzip = when (encoding) {
@@ -114,11 +159,15 @@ internal object GenericThumbnailPolicy {
             raw.toLongOrNull() ?: throw IllegalArgumentException("OVERFLOW_LENGTH")
         }
         val stream = checkNotNull(bodyStream)
-        return if (isGzip) {
+        val bytes = if (isGzip) {
             readGzipBody(stream, declared, cancelled)
         } else {
             readIdentityBody(stream, declared, cancelled)
         }
+        if (mimeMissingOrOctet) {
+            check(hasSupportedImageMagic(bytes))
+        }
+        return bytes
     }
 
     private fun readIdentityBody(input: InputStream, declaredLength: Long?, cancelled: () -> Boolean): ByteArray {
@@ -296,7 +345,8 @@ internal class GenericDiscoveryThumbnailReader(context: Context) {
     private val cooldowns = OriginRetryCooldown()
 
     fun read(url: String, cancellation: DiscoveryCancellation): DiscoveryThumbnailRead {
-        val validated = GenericThumbnailPolicy.validatePublicHttpsUrl(url)
+        val candidate = GenericThumbnailPolicy.rewriteLegacyPublicCdnUrl(url)
+        val validated = GenericThumbnailPolicy.validatePublicHttpsUrl(candidate)
             ?: return DiscoveryThumbnailRead.Released(null)
         val origin = VerificationOriginPolicy.origin(validated)
             ?: return DiscoveryThumbnailRead.Released(null)

@@ -27,24 +27,33 @@ class VideoDiscoveryCoordinator(
     private val commonsStageDiagnostics: CommonsStageDiagnosticsRecorder? = null,
     private val blacklistedDomains: () -> Set<String> = { emptySet() },
     private val progressivePageFill: Boolean = false,
+    private val requireTitleMatchQuery: Boolean = false,
+    private val excludedPageUrls: () -> Set<String> = { emptySet() },
     private val retryDelayMillis: (Int) -> Long = { attempt -> (if (attempt == 1) 1000L else 3000L) + ThreadLocalRandom.current().nextLong(251) },
 ) : AutoCloseable {
     /** Preserve the old fully positional constructor as well as trailing retry lambdas. */
     constructor(registry: ProviderRegistry, runtime: ProviderRuntime, durableStore: DiscoveryStore,
         timer: DiscoveryTimer, clock: EpochClock, limits: DiscoveryLimits, sourceConfigurationKey: String?,
         retryDelayMillis: (Int) -> Long) : this(registry, runtime, durableStore, timer, clock, limits,
-            sourceConfigurationKey, null, null, null, { emptySet() }, false, retryDelayMillis)
+            sourceConfigurationKey, null, null, null, { emptySet() }, false, false, { emptySet() }, retryDelayMillis)
 
     constructor(registry: ProviderRegistry, runtime: ProviderRuntime, durableStore: DiscoveryStore,
         timer: DiscoveryTimer, clock: EpochClock, limits: DiscoveryLimits, sourceConfigurationKey: String?,
         sessionAdmission: SessionCandidateAdmission?, retryDelayMillis: (Int) -> Long) : this(registry,
-            runtime, durableStore, timer, clock, limits, sourceConfigurationKey, sessionAdmission, null, null, { emptySet() }, false, retryDelayMillis)
+            runtime, durableStore, timer, clock, limits, sourceConfigurationKey, sessionAdmission, null, null, { emptySet() }, false, false, { emptySet() }, retryDelayMillis)
 
     constructor(registry: ProviderRegistry, runtime: ProviderRuntime, durableStore: DiscoveryStore,
         timer: DiscoveryTimer, clock: EpochClock, limits: DiscoveryLimits, sourceConfigurationKey: String?,
         sessionAdmission: SessionCandidateAdmission?, providerCallbackLatency: ProviderCallbackLatencyRecorder?,
         retryDelayMillis: (Int) -> Long) : this(registry, runtime, durableStore, timer, clock, limits,
-            sourceConfigurationKey, sessionAdmission, providerCallbackLatency, null, { emptySet() }, false, retryDelayMillis)
+            sourceConfigurationKey, sessionAdmission, providerCallbackLatency, null, { emptySet() }, false, false, { emptySet() }, retryDelayMillis)
+
+    private fun matchesTitleRequirement(title: String?, query: String): Boolean =
+        !requireTitleMatchQuery || QueryRelevanceMatcher.titleContainsQuery(title, query)
+
+    private fun isUrlExcluded(url: String, blocked: Set<String>, excluded: Set<String>): Boolean =
+        (blocked.isNotEmpty() && SiteBlacklistPolicy.isBlocked(url, blocked)) ||
+            (excluded.isNotEmpty() && DownloadedPageUrlNormalizer.matches(url, excluded))
 
     private data class ActiveRequest(
         val provider: VideoSearchProvider,
@@ -94,10 +103,12 @@ class VideoDiscoveryCoordinator(
     private val health = mutableMapOf<String, ProviderHealth>()
     private data class NoNewPages(val queryKey: String, val providerVersion: String, val count: Int)
     private val noNewPages = mutableMapOf<String, NoNewPages>()
+    private val consecutiveEmptyDemands = mutableMapOf<String, Int>()
     private var pumping = false
     private var roundRobin = 0
     private var targetPageIndex = 0
     private var progressiveStepsForDemand = 0
+    private var cooldownWakeup: CancellationHandle? = null
     private var terminalState: DiscoveryState? = null
     private var lastError: DiscoveryError? = null
     private var closed = false
@@ -129,6 +140,7 @@ class VideoDiscoveryCoordinator(
         try { store.transaction { putCheckpoint(checkpoint) }; current = checkpoint; terminalState = null; lastError = null
         } catch (failure: Exception) { current = null; failStoreOperation(failure) }
         noNewPages.clear()
+        consecutiveEmptyDemands.clear()
         targetPageIndex = 0
         progressiveStepsForDemand = 0
         if (current != null) {
@@ -153,6 +165,8 @@ class VideoDiscoveryCoordinator(
                 val scrubbed = scrubBlockedPool(
                     previous.pool.copy(pages = previous.pool.pages.map { it.copy(stamp = nextStamp) }),
                     blacklistedDomains(),
+                    previous.profile.query,
+                    excludedPageUrls(),
                 )
                 if (progressivePageFill) {
                     store.transaction {
@@ -179,7 +193,7 @@ class VideoDiscoveryCoordinator(
             }
             targetPageIndex = 0
             progressiveStepsForDemand = 0
-            terminalState = null; lastError = null; noNewPages.clear(); beginRound(); pump(); true
+            terminalState = null; lastError = null; noNewPages.clear(); consecutiveEmptyDemands.clear(); beginRound(); pump(); true
         } catch (failure: Exception) { current = null; failStoreOperation(failure); false }
     }
 
@@ -226,8 +240,11 @@ class VideoDiscoveryCoordinator(
         refreshAuthorityState()
         if (closed || current == null) emptyList() else {
             val blocked = blacklistedDomains()
-            pendingPool.snapshot(current?.profile?.query.orEmpty())
-                .filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked) }
+            val excluded = excludedPageUrls()
+            val query = current?.profile?.query.orEmpty()
+            pendingPool.snapshot(query)
+                .filterNot { isUrlExcluded(it.canonicalPageUrl, blocked, excluded) }
+                .filter { matchesTitleRequirement(it.sourceReported?.title, query) }
         }
     }
     /** Explicit demand uses the existing runtime/pipeline, scheduler budget and commit fences.
@@ -359,6 +376,67 @@ class VideoDiscoveryCoordinator(
     }
 
     /**
+     * Prepares explicit foreground user-initiated continuation ("Search more" / "Next page"):
+     * renews or revives [SessionCandidateAdmission] when authorized by the UI adapter, and clears
+     * local non-rate-limit cooldowns so a direct user click is never silently ignored.
+     */
+    fun prepareExplicitUserDemand(allowSessionCandidateVerification: Boolean = false) = synchronized(lock) {
+        if (closed || !gateOpen) return
+        refreshAuthorityState(); retiredAuthoritySources.clear()
+        var checkpoint = current ?: return
+        if (checkpoint.profile.query.isBlank()) return
+        if (!checkpoint.queryAuthorized && allowSessionCandidateVerification) {
+            val authorized = checkpoint.copy(queryAuthorized = true)
+            try {
+                store.transaction { putCheckpoint(authorized) }
+                current = authorized
+                checkpoint = authorized
+            } catch (failure: Exception) {
+                failStoreOperation(failure)
+                return
+            }
+        }
+        if (checkpoint.queryAuthorized && allowSessionCandidateVerification && sessionAdmission != null) {
+            if (sessionAdmission.permitsSource(checkpoint.stamp)) {
+                sessionAdmission.renewForExplicitDemand(checkpoint.stamp)
+            } else if (sessionAdmission.status() in setOf(SessionAdmissionStatus.INACTIVE, SessionAdmissionStatus.EXPIRED)) {
+                sessionAdmission.beginUserSearch(checkpoint.stamp, checkpoint.profile.queryKey)
+            }
+        }
+        val now = clock.nowMillis()
+        for (provider in registry.all()) {
+            val id = provider.descriptor.id
+            val prog = readProgress(checkpoint.profile, provider.descriptor.detachedDescriptor())
+            if ((!progressivePageFill || prog?.exhausted == true) &&
+                (noNewPages[id]?.takeIf { it.queryKey == checkpoint.profile.queryKey }?.count ?: 0) > 0
+            ) {
+                consecutiveEmptyDemands[id] = (consecutiveEmptyDemands[id] ?: 0) + 1
+            }
+            val h = health[id] ?: continue
+            if (h.blockedQueryKey == null && h.lastError != DiscoveryError.RATE_LIMITED && h.cooldownUntilEpochMillis > now) {
+                if (h.failureCount < 2 || prog != null) {
+                    health[id] = h.copy(cooldownUntilEpochMillis = 0, cooldownQueryKey = null, cooldownProviderVersion = null)
+                    noNewPages.remove(id)
+                }
+            }
+        }
+    }
+
+    /** Explicit foreground user click on "Search more results"; returns true when at least one request is active. */
+    fun requestMoreFromUser(allowSessionCandidateVerification: Boolean = false): Boolean = synchronized(lock) {
+        if (closed || current == null || !gateOpen) return false
+        prepareExplicitUserDemand(allowSessionCandidateVerification)
+        val checkpoint = current ?: return false
+        if (progressivePageFill) {
+            targetPageIndex = checkpoint.pool.pages.firstOrNull { it.orderedResultIds.size < limits.pageSize }?.pageIndex
+                ?: checkpoint.pool.pages.size
+            progressiveStepsForDemand = 0
+        }
+        terminalState = null; beginRound(); pump()
+        active.isNotEmpty()
+    }
+
+    /**
      * Demands that [pageIndex] reach at least [DiscoveryLimits.pageSize] items when [progressivePageFill]
      * is active. Stops immediately if [pageIndex] already has a full page.
      */
@@ -397,25 +475,31 @@ class VideoDiscoveryCoordinator(
         val checkpoint = current ?: return emptyList()
         if (page.stamp != checkpoint.stamp || page.revision != checkpoint.pool.viewRevision) return emptyList()
         val blocked = blacklistedDomains()
+        val excluded = excludedPageUrls()
+        val query = checkpoint.profile.query
         val byId = checkpoint.pool.entries.associateBy { it.result.resultId }
         page.orderedResultIds.mapNotNull { id ->
-            byId[id]?.result?.takeUnless { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked) }?.let { result ->
-                result.copy(provenance = result.provenance.toSet(), identityAliases = result.identityAliases.toSet(), rights = result.rights.detached())
-            }
+            byId[id]?.result
+                ?.takeUnless { isUrlExcluded(it.canonicalPageUrl, blocked, excluded) }
+                ?.takeIf { matchesTitleRequirement(it.title, query) }
+                ?.let { result ->
+                    result.copy(provenance = result.provenance.toSet(), identityAliases = result.identityAliases.toSet(), rights = result.rights.detached())
+                }
         }
     }
 
     /** Immediately scrubs newly blacklisted hosts from both verified results and pending candidates. */
     fun applyBlacklist(blockedDomains: Set<String> = blacklistedDomains()) = synchronized(lock) {
-        if (closed || blockedDomains.isEmpty()) return
-        scrubPendingPool(blockedDomains)
+        val excluded = excludedPageUrls()
+        if (closed || (blockedDomains.isEmpty() && excluded.isEmpty() && !requireTitleMatchQuery)) return
         val checkpoint = current ?: return
-        val scrubbed = scrubBlockedPool(checkpoint.pool, blockedDomains)
+        scrubPendingPool(blockedDomains, checkpoint.profile.query, excluded)
+        val scrubbed = scrubBlockedPool(checkpoint.pool, blockedDomains, checkpoint.profile.query, excluded)
         if (scrubbed === checkpoint.pool) return
         try {
             val updated = store.transaction {
                 val persisted = checkpoint(checkpoint.stamp.sessionId) ?: return@transaction null
-                val nextPool = scrubBlockedPool(persisted.pool, blockedDomains)
+                val nextPool = scrubBlockedPool(persisted.pool, blockedDomains, persisted.profile.query, excluded)
                 if (nextPool === persisted.pool) {
                     persisted
                 } else {
@@ -446,10 +530,12 @@ class VideoDiscoveryCoordinator(
         }
     }
 
-    private fun scrubPendingPool(blockedDomains: Set<String>) {
-        if (blockedDomains.isEmpty() || pendingPool.size == 0) return
+    private fun scrubPendingPool(blockedDomains: Set<String>, query: String = "", excluded: Set<String> = excludedPageUrls()) {
+        if ((blockedDomains.isEmpty() && excluded.isEmpty() && (!requireTitleMatchQuery || query.isBlank())) || pendingPool.size == 0) return
         val currentPending = pendingPool.snapshot()
-        val kept = currentPending.filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blockedDomains) }
+        val kept = currentPending
+            .filterNot { isUrlExcluded(it.canonicalPageUrl, blockedDomains, excluded) }
+            .filter { matchesTitleRequirement(it.sourceReported?.title, query) }
         if (kept.size != currentPending.size) {
             val rebuilt = PendingCandidatePool(limits.poolCapacity)
             rebuilt.add(kept, emptySet())
@@ -457,16 +543,19 @@ class VideoDiscoveryCoordinator(
         }
     }
 
-    private fun scrubBlockedPool(poolState: PoolState, blockedDomains: Set<String>): PoolState {
-        if (blockedDomains.isEmpty() || poolState.entries.isEmpty()) return poolState
-        val blockedIds = poolState.entries
-            .filter { SiteBlacklistPolicy.isBlocked(it.result.canonicalPageUrl, blockedDomains) }
+    private fun scrubBlockedPool(poolState: PoolState, blockedDomains: Set<String>, query: String = "", excluded: Set<String> = emptySet()): PoolState {
+        if ((blockedDomains.isEmpty() && excluded.isEmpty() && (!requireTitleMatchQuery || query.isBlank())) || poolState.entries.isEmpty()) return poolState
+        val droppedIds = poolState.entries
+            .filter {
+                isUrlExcluded(it.result.canonicalPageUrl, blockedDomains, excluded) ||
+                    !matchesTitleRequirement(it.result.title, query)
+            }
             .mapTo(hashSetOf()) { it.result.resultId }
-        if (blockedIds.isEmpty()) return poolState
-        val keptEntries = poolState.entries.filter { it.result.resultId !in blockedIds }
+        if (droppedIds.isEmpty()) return poolState
+        val keptEntries = poolState.entries.filter { it.result.resultId !in droppedIds }
         var nextIndex = 0
         val keptPages = poolState.pages.mapNotNull { page ->
-            val filteredIds = page.orderedResultIds.filter { it !in blockedIds }
+            val filteredIds = page.orderedResultIds.filter { it !in droppedIds }
             if (filteredIds.isEmpty()) {
                 null
             } else {
@@ -485,12 +574,42 @@ class VideoDiscoveryCoordinator(
         try {
             val updated = store.transaction {
                 val persisted = checkpoint(checkpoint.stamp.sessionId) ?: return@transaction null
-                val next = persisted.copy(profile = persisted.profile.copy(historyPolicy = policy, sortOrder = sortOrder ?: persisted.profile.sortOrder),
-                    pool = pool.revise(persisted.pool, persisted.stamp, currentPageIndex, pageSize))
+                val effectiveSort = sortOrder ?: persisted.profile.sortOrder
+                val revisedPool = if (progressivePageFill) {
+                    val scrubbed = scrubBlockedPool(persisted.pool, blacklistedDomains(), persisted.profile.query, excludedPageUrls())
+                    val bumped = scrubbed.copy(viewRevision = persisted.pool.viewRevision + 1)
+                    if (sortOrder != null && sortOrder != persisted.profile.sortOrder) {
+                        pool.repackPagesAfterScrub(
+                            bumped.copy(pages = emptyList()),
+                            persisted.stamp,
+                            pageSize,
+                            policy,
+                            effectiveSort,
+                            persisted.profile.query,
+                        ) { seen(persisted.profile.profileId, it) }
+                    } else {
+                        pool.repackPagesAfterScrub(
+                            bumped,
+                            persisted.stamp,
+                            pageSize,
+                            policy,
+                            effectiveSort,
+                            persisted.profile.query,
+                        ) { seen(persisted.profile.profileId, it) }
+                    }
+                } else {
+                    pool.revise(persisted.pool, persisted.stamp, currentPageIndex, pageSize)
+                }
+                val next = persisted.copy(profile = persisted.profile.copy(historyPolicy = policy, sortOrder = effectiveSort),
+                    pool = revisedPool)
                 putCheckpoint(next); next
             } ?: return false
             current = updated
             limits = newLimits; scheduler.limits(newLimits)
+            if (progressivePageFill) {
+                targetPageIndex = 0
+                progressiveStepsForDemand = 0
+            }
             terminalState = null; beginRound(); pump(); terminalState != DiscoveryState.FAILED
         } catch (failure: Exception) { failStoreOperation(failure); false }
     }
@@ -569,6 +688,7 @@ class VideoDiscoveryCoordinator(
                 val resetIds = registry.all().map { it.descriptor.id }.filter { providerId == null || it == providerId }
                 resetIds.forEach { id ->
                     noNewPages.remove(id)
+                    consecutiveEmptyDemands.remove(id)
                     if (health[id]?.cooldownQueryKey != null) health.remove(id)
                 }
             }
@@ -598,12 +718,26 @@ class VideoDiscoveryCoordinator(
         }
         val checkpoint = current
         val now = clock.nowMillis()
+        val admissionCapReached = sessionAdmission?.status() in setOf(
+            SessionAdmissionStatus.REQUEST_LIMIT,
+            SessionAdmissionStatus.BYTE_LIMIT,
+            SessionAdmissionStatus.PAGE_LIMIT,
+        )
         val providers = registry.all().map { provider ->
             val id = provider.descriptor.id
-            providerDiscoveryProgress(provider.descriptor, cachedProgress?.get(id), relevantHealth(provider.descriptor),
+            val cachedProg = cachedProgress?.get(id)
+            val base = providerDiscoveryProgress(provider.descriptor, cachedProg, relevantHealth(provider.descriptor),
                 checkpoint?.profile?.queryKey.orEmpty(), now, gateOpen, active[id]?.inFlight == true,
                 active[id]?.retry != null, lastError == DiscoveryError.STORAGE_UNAVAILABLE,
                 checkpoint?.profile?.query?.isNotBlank() == true)
+            val emptyDemandsExhausted = (!progressivePageFill || cachedProg?.exhausted == true) && (consecutiveEmptyDemands[id] ?: 0) >= 2
+            if (((provider.searchBudget != null && admissionCapReached) || emptyDemandsExhausted) &&
+                base.state !in setOf(ProviderDiscoveryState.BLOCKED, ProviderDiscoveryState.REQUESTING, ProviderDiscoveryState.STORAGE_UNAVAILABLE)
+            ) {
+                base.copy(state = ProviderDiscoveryState.EXHAUSTED, hasContinuation = false)
+            } else {
+                base
+            }
         }
         DiscoveryStatus(state, available, current?.pool?.pages?.size ?: 0, scheduler.requestsThisRound,
             scheduler.inFlightCount, registry.all().associate { it.descriptor.id to (relevantHealth(it.descriptor) ?: ProviderHealth()) }, lastError, providers,
@@ -740,17 +874,24 @@ class VideoDiscoveryCoordinator(
         refreshAuthorityState()
         if (pumping || closed || current == null || terminalState == DiscoveryState.FAILED || !gateOpen) return
         if (current?.profile?.query?.isBlank() == true) { scheduler.finishRound(); return }
+        if (requireTitleMatchQuery && !QueryRelevanceMatcher.hasSearchableTerm(current?.profile?.query.orEmpty())) {
+            terminalState = DiscoveryState.EXHAUSTED
+            scheduler.finishRound()
+            return
+        }
         pumping = true
         try {
             while (scheduler.roundActive && gateOpen) {
                 val available = availableCount()
                 if (progressivePageFill) {
                     if (isTargetPageSatisfied()) {
+                        cooldownWakeup?.cancel(); cooldownWakeup = null
                         cancelRequests { it.explicitCandidateId == null }
                         scheduler.finishRound()
                         break
                     }
-                    if (progressiveStepsForDemand >= MAX_PROGRESSIVE_STEPS_PER_DEMAND) {
+                    val maxProgressiveSteps = maxOf(MAX_PROGRESSIVE_STEPS_PER_DEMAND, limits.pageSize * 4)
+                    if (progressiveStepsForDemand >= maxProgressiveSteps) {
                         scheduler.finishRound()
                         break
                     }
@@ -796,20 +937,64 @@ class VideoDiscoveryCoordinator(
                     }
                     val progress = readProgress(checkpoint.profile, descriptor)
                     if (terminalState == DiscoveryState.FAILED) return
-                    if (progress?.exhausted == true) continue
+                    val emptyDemandBlocked = (!progressivePageFill || progress?.exhausted == true) &&
+                        (consecutiveEmptyDemands[descriptor.id] ?: 0) >= 2
+                    if (progress?.exhausted == true || emptyDemandBlocked) continue
                     chosen = Triple(provider, descriptor, progress); roundRobin = (index + 1) % providers.size; break
                 }
                 if (chosen == null) {
                     if (active.isEmpty()) {
                         scheduler.finishRound()
+                        val now = clock.nowMillis()
+                        val activeProfile = current?.profile
+                        val earliestEligibleCooldown = if (activeProfile != null) {
+                            providers.mapNotNull { candidateProvider ->
+                                val desc = candidateProvider.descriptor.detachedDescriptor()
+                                val h = relevantHealth(desc)
+                                val until = h?.cooldownUntilEpochMillis ?: 0L
+                                if (until <= now || h?.blockedQueryKey == activeProfile.queryKey ||
+                                    desc.id in retiredAuthoritySources
+                                ) {
+                                    null
+                                } else {
+                                    val prog = readProgress(activeProfile, desc)
+                                    if (prog?.exhausted == true) null else until
+                                }
+                            }.minOrNull()
+                        } else {
+                            null
+                        }
+                        if (terminalState == DiscoveryState.FAILED) return
                         terminalState = when {
-                            providers.any { (relevantHealth(it.descriptor)?.cooldownUntilEpochMillis ?: 0) > clock.nowMillis() } -> DiscoveryState.BACKOFF
+                            earliestEligibleCooldown != null ||
+                                providers.any { (relevantHealth(it.descriptor)?.cooldownUntilEpochMillis ?: 0) > now } -> DiscoveryState.BACKOFF
                             providers.all { relevantHealth(it.descriptor)?.blockedQueryKey == current?.profile?.queryKey } -> DiscoveryState.UNSUPPORTED_FILTER
                             else -> DiscoveryState.EXHAUSTED
+                        }
+                        val maxProgressiveSteps = maxOf(MAX_PROGRESSIVE_STEPS_PER_DEMAND, limits.pageSize * 4)
+                        val expectedStamp = current?.stamp
+                        if (progressivePageFill && !isTargetPageSatisfied() && earliestEligibleCooldown != null &&
+                            expectedStamp != null && progressiveStepsForDemand < maxProgressiveSteps && gateOpen
+                        ) {
+                            cooldownWakeup?.cancel()
+                            cooldownWakeup = timer.schedule((earliestEligibleCooldown - now).coerceAtLeast(50L)) {
+                                synchronized(lock) {
+                                    cooldownWakeup = null
+                                    if (!closed && gateOpen && progressivePageFill && current?.stamp == expectedStamp &&
+                                        !isTargetPageSatisfied() &&
+                                        progressiveStepsForDemand < maxOf(MAX_PROGRESSIVE_STEPS_PER_DEMAND, limits.pageSize * 4)
+                                    ) {
+                                        terminalState = null
+                                        beginRound()
+                                        pump()
+                                    }
+                                }
+                            }
                         }
                     }
                     break
                 }
+                cooldownWakeup?.cancel(); cooldownWakeup = null
                 val (provider, descriptor, progress) = chosen
                 val checkpoint = current ?: break
                 val cancellation = DiscoveryCancellation()
@@ -817,7 +1002,27 @@ class VideoDiscoveryCoordinator(
                 val operation = DiscoveryOperation(OperationContext("discovery-${++operationSequence}",
                     if (provider.searchBudget != null) sessionAdmission?.boundDeadline(checkpoint.stamp, deadline) ?: deadline else deadline, cancellation, limits.maxRetries,
                     resourceBudget = ResourceBudget(scheduler.powerPolicy.concurrency, limits.maxResponseBytes)), cancellation)
-                val request = ActiveRequest(provider, descriptor, SearchRequest(checkpoint.stamp, checkpoint.profile, progress, descriptor), checkpoint.pool.viewRevision, operation, summaryGeneration = summaryFence.generation)
+                val currentTargetCount = checkpoint.pool.pages.firstOrNull { it.pageIndex == targetPageIndex }?.orderedResultIds?.size ?: 0
+                val desiredResultCount = if (progressivePageFill) {
+                    (limits.pageSize - currentTargetCount).coerceIn(1, limits.maxCandidatesPerResponse)
+                } else {
+                    limits.pageSize.coerceIn(1, limits.maxCandidatesPerResponse)
+                }
+                val knownUrls = if (progressivePageFill && checkpoint.pool.entries.isNotEmpty()) {
+                    checkpoint.pool.entries.mapTo(LinkedHashSet(checkpoint.pool.entries.size)) { it.result.canonicalPageUrl }
+                } else {
+                    emptySet()
+                }
+                val searchReq = SearchRequest(
+                    stamp = checkpoint.stamp,
+                    profile = checkpoint.profile,
+                    progress = progress,
+                    expectedDescriptor = descriptor,
+                    desiredResultCount = desiredResultCount,
+                    maxResultCount = limits.maxCandidatesPerResponse,
+                    knownPageUrls = knownUrls,
+                )
+                val request = ActiveRequest(provider, descriptor, searchReq, checkpoint.pool.viewRevision, operation, summaryGeneration = summaryFence.generation)
                 active[descriptor.id] = request
                 launch(request, if (progressivePageFill) 0 else available)
                 if (progressivePageFill && request.inFlight) {
@@ -922,6 +1127,11 @@ class VideoDiscoveryCoordinator(
                 val localDelay = if (next != null) retryDelayMillis(next.attempt).coerceIn(0, 4000) else 0
                 val serverDelay = outcome.retryAtEpochMillis?.let { if (it <= now) 0 else it - now } ?: 0
                 val delay = maxOf(localDelay, serverDelay)
+                if (progressivePageFill && outcome.retryable && next != null && !isTargetPageSatisfied() &&
+                    scheduler.roundActive && scheduler.requestsThisRound >= scheduler.powerPolicy.maxRequestsPerRound) {
+                    scheduler.finishRound()
+                    scheduler.beginRound(0)
+                }
                 if (outcome.retryable && next != null && scheduler.requestsThisRound < scheduler.powerPolicy.maxRequestsPerRound &&
                     delay < (next.deadlineEpochMillis - now).coerceAtLeast(0)) {
                     request.operation = request.operation.copy(context = next)
@@ -931,7 +1141,12 @@ class VideoDiscoveryCoordinator(
                             if (active[id] === request && gateOpen && current?.stamp == request.request.stamp &&
                                 !request.operation.cancellation.isCancelled && clock.nowMillis() < next.deadlineEpochMillis &&
                                 clock.nowMillis() >= (outcome.retryAtEpochMillis ?: 0)) {
-                                launch(request, availableCount()); pump()
+                                if (progressivePageFill && !isTargetPageSatisfied() &&
+                                    scheduler.roundActive && scheduler.requestsThisRound >= scheduler.powerPolicy.maxRequestsPerRound) {
+                                    scheduler.finishRound()
+                                    scheduler.beginRound(0)
+                                }
+                                launch(request, if (progressivePageFill) 0 else availableCount()); pump()
                             } else if (active[id] === request) {
                                 if (clock.nowMillis() < (outcome.retryAtEpochMillis ?: 0)) finishFailure(request, outcome.code, outcome.retryAtEpochMillis)
                                 else finishFailure(request, DiscoveryError.DEADLINE_EXCEEDED)
@@ -952,8 +1167,14 @@ class VideoDiscoveryCoordinator(
             // Snapshot before the store transaction: no authority/provider callbacks under S.
             val provenance = sessionAdmission?.provenance(checkpoint.stamp).orEmpty()
             val blocked = blacklistedDomains()
-            val filteredResults = page.results.filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked) }
-            val filteredPending = page.pendingCandidates.filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked) }
+            val excluded = excludedPageUrls()
+            val activeQuery = checkpoint.profile.query
+            val filteredResults = page.results
+                .filterNot { isUrlExcluded(it.canonicalPageUrl, blocked, excluded) }
+                .filter { matchesTitleRequirement(it.title, activeQuery) }
+            val filteredPending = page.pendingCandidates
+                .filterNot { isUrlExcluded(it.canonicalPageUrl, blocked, excluded) }
+                .filter { matchesTitleRequirement(it.sourceReported?.title, activeQuery) }
             val enrichedResults = filteredResults.map { it.copy(provenance = it.provenance + provenance[it.canonicalPageUrl].orEmpty()) }
             val accepted = store.transaction {
                 beforeCommit {
@@ -969,11 +1190,15 @@ class VideoDiscoveryCoordinator(
                 if (persisted.stamp != request.request.stamp || persisted.pool.viewRevision != request.viewRevision ||
                     !gateOpen || request.operation.cancellation.isCancelled) return@transaction null
                 val blockedNow = blacklistedDomains()
-                val scrubbedPersisted = scrubBlockedPool(persisted.pool, blockedNow)
+                val excludedNow = excludedPageUrls()
+                val persistedQuery = persisted.profile.query
+                val scrubbedPersisted = scrubBlockedPool(persisted.pool, blockedNow, persistedQuery, excludedNow)
                 val enrichedPool = scrubbedPersisted.copy(entries = scrubbedPersisted.entries.map { entry ->
                     entry.copy(result = entry.result.copy(provenance = entry.result.provenance + provenance[entry.result.canonicalPageUrl].orEmpty()))
                 })
-                val admittedResults = enrichedResults.filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blockedNow) }
+                val admittedResults = enrichedResults
+                    .filterNot { isUrlExcluded(it.canonicalPageUrl, blockedNow, excludedNow) }
+                    .filter { matchesTitleRequirement(it.title, persistedQuery) }
                 val admitted = pool.admit(enrichedPool, admittedResults, clock.nowMillis())
                 val incomingAliases = admittedResults.flatMap { it.identityAliases }.toSet()
                 for (entry in admitted.state.entries.filter { it.result.identityAliases.any(incomingAliases::contains) }) {
@@ -1023,12 +1248,17 @@ class VideoDiscoveryCoordinator(
             // Prepare hashes, bounded merges and report lookup under C before entering A.
             val stagedPending = PendingCandidatePool(limits.poolCapacity)
             val blockedAfter = blacklistedDomains()
+            val excludedAfter = excludedPageUrls()
             stagedPending.add(
-                pendingPool.snapshot().filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blockedAfter) },
+                pendingPool.snapshot()
+                    .filterNot { isUrlExcluded(it.canonicalPageUrl, blockedAfter, excludedAfter) }
+                    .filter { matchesTitleRequirement(it.sourceReported?.title, activeQuery) },
                 emptySet(),
             )
             val candidateAdds = stagedPending.add(
-                filteredPending.filterNot { SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blockedAfter) },
+                filteredPending
+                    .filterNot { isUrlExcluded(it.canonicalPageUrl, blockedAfter, excludedAfter) }
+                    .filter { matchesTitleRequirement(it.sourceReported?.title, activeQuery) },
                 confirmedUrls,
                 confirmedAliases,
             )
@@ -1053,6 +1283,7 @@ class VideoDiscoveryCoordinator(
                 pendingPool = stagedPending
                 if (latestSummary != null) summaryFence.publish(request.summaryGeneration, latestSummary)
                 if (request.explicitCandidateId == null) {
+                    if (accepted.second > 0 || candidateAdds > 0) consecutiveEmptyDemands.remove(id)
                     noNewPages[id] = stagedNoNew
                     health[id] = stagedHealth
                 }
@@ -1115,8 +1346,20 @@ class VideoDiscoveryCoordinator(
         }
         val previous = health[request.descriptor.id] ?: ProviderHealth()
         val blocked = error in setOf(DiscoveryError.UNSUPPORTED_FILTER, DiscoveryError.SOURCE_CONFIGURATION, DiscoveryError.INVALID_QUERY)
+        val localCooldownDuration = if (progressivePageFill && !isTargetPageSatisfied() &&
+            error != DiscoveryError.RATE_LIMITED && retryAtEpochMillis == null
+        ) {
+            when (previous.failureCount) {
+                0 -> minOf(limits.cooldownMillis, 1_500L)
+                1 -> minOf(limits.cooldownMillis, 3_500L)
+                2 -> minOf(limits.cooldownMillis, 8_000L)
+                else -> limits.cooldownMillis
+            }
+        } else {
+            limits.cooldownMillis
+        }
         health[request.descriptor.id] = ProviderHealth(previous.failureCount + 1,
-            if (blocked) 0 else maxOf(clock.nowMillis() + limits.cooldownMillis, previous.cooldownUntilEpochMillis, retryAtEpochMillis ?: 0), error,
+            if (blocked) 0 else maxOf(clock.nowMillis() + localCooldownDuration, previous.cooldownUntilEpochMillis, retryAtEpochMillis ?: 0), error,
             if (blocked) request.request.profile.queryKey else null)
         lastError = error
     }
@@ -1133,6 +1376,7 @@ class VideoDiscoveryCoordinator(
         cancelled.forEach { it.operation.cancellation.cancel(); it.retry?.cancel(); it.handle?.cancel() }
     }
     private fun cancelAll(endRound: Boolean = true) {
+        cooldownWakeup?.cancel(); cooldownWakeup = null
         summaryFence.invalidate()
         // Remove identities before callbacks. Lifecycle and media priority pause the existing round;
         // they never refund spent requests. Policy changes retire it and need fresh explicit demand.
@@ -1158,7 +1402,7 @@ class VideoDiscoveryCoordinator(
     }
 
     private companion object {
-        const val MAX_PROGRESSIVE_STEPS_PER_DEMAND = 24
-        const val MAX_EMPTY_FILTERED_PAGES = 12
+        const val MAX_PROGRESSIVE_STEPS_PER_DEMAND = 80
+        const val MAX_EMPTY_FILTERED_PAGES = 64
     }
 }

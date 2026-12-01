@@ -4,10 +4,12 @@ import com.easysavevideo.library.MediaLifecycle
 import com.easysavevideo.app.library.destination.OrdinaryDestinationHistory
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.Alignment
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -142,17 +144,11 @@ fun SaveTaskScreen(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 EsvText(stringResource(R.string.flow_savetaskscreen_0), style = v.titleTextStyle, modifier = Modifier.weight(1f))
                 if (runtime.records.isNotEmpty() && selectedTaskId == null) {
-                    TextButton(
+                    EsvChipButton(
+                        text = stringResource(if (multiSelectMode) R.string.task_v3_select_done else R.string.task_v3_select_mode),
                         onClick = { actions.run { multiSelectMode = !multiSelectMode; checkedTaskIds = emptySet() } },
-                        modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 36.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            stringResource(if (multiSelectMode) R.string.task_v3_select_done else R.string.task_v3_select_mode),
-                            style = esvChipStyle(),
-                            maxLines = 1,
-                        )
-                    }
+                        accent = multiSelectMode,
+                    )
                 }
                 com.easysavevideo.app.ui.DiscoverySettingsButton()
             }
@@ -170,9 +166,11 @@ fun SaveTaskScreen(
                     Box(Modifier.weight(1f)) {
                         EsvText(saveRuntimeNoticeText(text), color = v.colors.error)
                     }
-                    TextButton(onClick = { actions.run(runtime::dismissNotice) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(stringResource(R.string.flow_savetaskscreen_10), style = esvChipStyle(), maxLines = 1)
-                    }
+                    EsvChipButton(
+                        text = stringResource(R.string.flow_savetaskscreen_10),
+                        onClick = { actions.run(runtime::dismissNotice) },
+                        minHeight = 30.dp,
+                    )
                 }
             }
             SaveMethodAlternativeFeedback(runtime)
@@ -198,16 +196,16 @@ fun SaveTaskScreen(
         }
     }
     val taskUtilities: @Composable () -> Unit = {
-        val actionPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+        val actionPadding = PaddingValues(horizontal = v.spacingCompact, vertical = 4.dp)
         val utilityChipStyle = esvChipStyle().copy(lineHeight = 13.sp)
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
             FlowRow(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(1.dp),
+                horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                onRecord?.let { open -> TextButton(onClick = { actions.run(open) }, modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 24.dp).height(26.dp), contentPadding = actionPadding) {
-                    Icon(com.easysavevideo.app.ui.EsvGlyphs.record, contentDescription = null, Modifier.size(14.dp))
+                onRecord?.let { open -> TextButton(onClick = { actions.run(open) }, modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp), shape = RoundedCornerShape(v.buttonCorner), border = BorderStroke(v.borderWidth, v.colors.border.copy(alpha = 0.36f)), colors = ButtonDefaults.textButtonColors(containerColor = v.colors.surface, contentColor = v.colors.text), contentPadding = actionPadding) {
+                    Icon(com.easysavevideo.app.ui.EsvGlyphs.record, contentDescription = null, Modifier.size(15.dp))
                     Text(stringResource(R.string.flow_savetaskscreen_3), modifier = Modifier.padding(start = v.spacingExtraSmall), style = utilityChipStyle, maxLines = 1)
                 } }
             }
@@ -247,10 +245,11 @@ fun SaveTaskScreen(
                 verticalArrangement = Arrangement.spacedBy(v.spacingSmall),
             ) {
               Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
-                TextButton(onClick = { actions.run { selectedTaskId = null } }, modifier = Modifier.heightIn(min = 48.dp)) {
-                  Icon(com.easysavevideo.app.ui.EsvGlyphs.chevronStart, contentDescription = null, Modifier.size(v.iconSize))
-                  Text(stringResource(R.string.task_v3_back_to_list), style = esvCompactBodyStyle())
-                }
+                EsvChipButton(
+                  text = stringResource(R.string.task_v3_back_to_list),
+                  onClick = { actions.run { selectedTaskId = null } },
+                  icon = com.easysavevideo.app.ui.EsvGlyphs.chevronStart,
+                )
                 Text(
                   stringResource(R.string.task_detail_heading),
                   style = esvSubheadingStyle(),
@@ -318,22 +317,17 @@ fun SaveTaskScreen(
                       modifier = Modifier.weight(1f),
                       maxLines = 1,
                     )
-                    TextButton(
+                    EsvChipButton(
+                      text = stringResource(if (allSelected) R.string.task_v3_select_none else R.string.task_v3_select_all),
                       onClick = {
                         actions.run {
                           checkedTaskIds = if (allSelected) checkedTaskIds - visibleIds.toSet() else checkedTaskIds + visibleIds
                         }
                       },
-                      modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp),
-                      contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    ) {
-                      Text(
-                        stringResource(if (allSelected) R.string.task_v3_select_none else R.string.task_v3_select_all),
-                        style = esvChipStyle(),
-                        maxLines = 1,
-                      )
-                    }
-                    TextButton(
+                      minHeight = 30.dp,
+                    )
+                    EsvChipButton(
+                      text = stringResource(R.string.task_v3_delete),
                       onClick = {
                         actions.run {
                           val ids = visibleIds.filter { it in checkedTaskIds }
@@ -341,23 +335,14 @@ fun SaveTaskScreen(
                         }
                       },
                       enabled = selectedVisible > 0,
-                      modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp),
-                      contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    ) {
-                      Text(
-                        stringResource(R.string.task_v3_delete),
-                        style = esvChipStyle(),
-                        color = if (selectedVisible > 0) v.colors.error else v.colors.muted,
-                        maxLines = 1,
-                      )
-                    }
-                    TextButton(
+                      destructive = true,
+                      minHeight = 30.dp,
+                    )
+                    EsvChipButton(
+                      text = stringResource(R.string.task_v3_select_done),
                       onClick = { actions.run { multiSelectMode = false; checkedTaskIds = emptySet() } },
-                      modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp),
-                      contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    ) {
-                      Text(stringResource(R.string.task_v3_select_done), style = esvChipStyle(), maxLines = 1)
-                    }
+                      minHeight = 30.dp,
+                    )
                   }
                 }
                 if (!runtime.ready) item(key = "esv:task-loading") {
@@ -853,24 +838,24 @@ fun SaveSelectionPanel(runtime: AndroidSaveRuntime, browser: SystemBrowserHost, 
                 SaveTierBadge(method)
             }
             // ③ is never started from here: it opens the existing recording flow (user confirmation, then system grant).
-            if (method == TaskMethod.RECORD && onRecord != null) TextButton(onClick = { if (ownsSelection()) { runtime.dismissSelection(); onRecord() } },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.save_v2_open_record), style = esvChipStyle(), maxLines = 1) }
+            if (method == TaskMethod.RECORD && onRecord != null) EsvSecondaryButton(stringResource(R.string.save_v2_open_record), onClick = { if (ownsSelection()) { runtime.dismissSelection(); onRecord() } },
+                modifier = Modifier.fillMaxWidth())
         }
         EsvSecondaryButton(stringResource(R.string.flow_savetaskscreen_32), onClick = { if (ownsSelection()) runtime.dismissSelection() },
             modifier = Modifier.fillMaxWidth())
     }
 }
 
-/** PPT 10/34 marking: ① is free; ② and ③ belong to Save Pro. Display only; access checks stay in the runtime. */
+/** Unified subscription marking: all 3 save modes belong to the unified subscription. */
 @Composable
 internal fun SaveTierBadge(method: TaskMethod) {
     val v = LocalEsvVisuals.current
-    val free = method == TaskMethod.DIRECT
+    val _unused = method
     Box(Modifier.border(v.borderWidth, v.colors.accent, RoundedCornerShape(v.corner))
-        .background(if (free) v.colors.accent else v.colors.surface, RoundedCornerShape(v.corner))
+        .background(v.colors.surface, RoundedCornerShape(v.corner))
         .padding(horizontal = v.spacingSmall, vertical = v.spacingExtraSmall)) {
-        EsvText(stringResource(if (free) R.string.save_v2_free else R.string.save_v2_pro), style = v.captionTextStyle,
-            color = if (free) v.colors.onAccent else v.colors.accent, maxLines = 1)
+        EsvText(stringResource(R.string.save_v2_subscription_badge), style = v.captionTextStyle,
+            color = v.colors.accent, maxLines = 1)
     }
 }
 @Composable

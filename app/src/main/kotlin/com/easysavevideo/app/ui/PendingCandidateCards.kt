@@ -225,34 +225,24 @@ fun PendingCandidateCards(candidates: List<PendingVideoCandidate>, columns: Int,
                     }
                     Row(
                         Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TextButton(
+                        com.easysavevideo.app.theme.EsvChipButton(
+                            text = stringResource(pendingVerificationActionLabel(candidate.verificationActive, candidate.verification != null)),
                             onClick = { onVerify(candidate) }, enabled = !candidate.verificationActive && candidate.verification == null,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
-                        ) {
-                            Text(
-                                stringResource(pendingVerificationActionLabel(candidate.verificationActive, candidate.verification != null)),
-                                style = microStyle,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                            modifier = Modifier.weight(1f),
+                            minHeight = 34.dp,
+                            maxLines = 2,
+                        )
                         if (com.easysavevideo.app.BuildConfig.DEBUG && onEvaluate != null) {
-                            TextButton(
+                            com.easysavevideo.app.theme.EsvChipButton(
+                                text = stringResource(R.string.evaluation_open),
                                 onClick = { onEvaluate(candidate) },
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
-                            ) {
-                                Text(
-                                    stringResource(R.string.evaluation_open),
-                                    style = microStyle,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                                modifier = Modifier.weight(1f),
+                                minHeight = 34.dp,
+                                maxLines = 2,
+                            )
                         }
                     }
                 }

@@ -252,12 +252,18 @@ fun EsvButton(
             disabledContentColor = visuals.buttonDisabled.foreground,
         ),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            horizontal = visuals.buttonPaddingHorizontal, vertical = visuals.buttonPaddingVertical),
+            horizontal = visuals.spacingMedium, vertical = visuals.spacingSmall),
         modifier = modifier
             // Touch target policy belongs to the app, independent of skin dimensions.
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp),
     ) {
-        Text(text, style = visual.textStyle.copy(color = visual.foreground))
+        Text(
+            text = text,
+            style = esvCompactButtonStyle().copy(color = visual.foreground),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

@@ -6,7 +6,7 @@ import com.easysavevideo.core.model.*
 /** Planned product labels, not store SKUs and not a purchase or ownership record. */
 internal enum class PlannedEntitlementModule(val features: List<Feature>) {
     PROVIDER_PLUS(listOf(Feature.PROVIDER_PLUS)),
-    SAVE_PRO(listOf(Feature.STREAM_SAVE, Feature.RECORD_SAVE)),
+    SAVE_PRO(listOf(Feature.DIRECT_SAVE, Feature.STREAM_SAVE, Feature.RECORD_SAVE)),
     VIDEO_TOOLS_PRO(listOf(Feature.SEGMENT_RECORDING, Feature.REGION_RECORDING,
         Feature.VIDEO_CROP, Feature.VIDEO_MERGE, Feature.VIDEO_COMPRESS)),
 }

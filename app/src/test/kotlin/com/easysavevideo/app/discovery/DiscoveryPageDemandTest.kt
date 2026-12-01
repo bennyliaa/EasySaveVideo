@@ -98,6 +98,13 @@ class DiscoveryPageDemandTest {
         assertTrue(DiscoveryPagerPolicy.sourcesExhausted(ended))
         assertFalse(DiscoveryPagerPolicy.canAdvance(0, 1, ended))
         assertTrue(DiscoveryPagerPolicy.canAdvance(0, 2, ended))
+
+        val exhaustedPlusBlocked = status(
+            DiscoveryState.EXHAUSTED,
+            sources = listOf(ProviderDiscoveryState.EXHAUSTED, ProviderDiscoveryState.BLOCKED),
+        )
+        assertTrue(DiscoveryPagerPolicy.sourcesExhausted(exhaustedPlusBlocked))
+        assertFalse(DiscoveryPagerPolicy.canAdvance(0, 1, exhaustedPlusBlocked))
     }
     @Test fun boundedRoundEndIsNotAllSourceExhaustion() {
         val more = status(DiscoveryState.EXHAUSTED, sources = listOf(ProviderDiscoveryState.READY))
@@ -118,5 +125,22 @@ class DiscoveryPageDemandTest {
         assertFalse(DiscoveryPagerPolicy.canAdvance(0, 0, status(available = 100)))
         assertFalse(DiscoveryPagerPolicy.canAdvance(-1, 1, status()))
         assertFalse(DiscoveryPagerPolicy.canAdvance(1, 1, status()))
+    }
+    @Test fun repeatedlyUnreachableSiblingSettlesAfterExplicitRetryInsteadOfBlockingExhaustionForever() {
+        val onceFailed = status(DiscoveryState.EXHAUSTED).copy(
+            providers = listOf(
+                ProviderDiscoveryProgress("bing-videos", ProviderDiscoveryState.EXHAUSTED, false, 100L, null, 0, null),
+                ProviderDiscoveryProgress("searxng-1", ProviderDiscoveryState.COOLDOWN, false, null, 5000L, 1, DiscoveryError.DEADLINE_EXCEEDED),
+            ),
+        )
+        assertFalse(DiscoveryPagerPolicy.sourcesExhausted(onceFailed))
+
+        val twiceFailed = onceFailed.copy(
+            providers = listOf(
+                ProviderDiscoveryProgress("bing-videos", ProviderDiscoveryState.EXHAUSTED, false, 100L, null, 0, null),
+                ProviderDiscoveryProgress("searxng-1", ProviderDiscoveryState.NOT_STARTED, false, null, null, 2, DiscoveryError.DEADLINE_EXCEEDED),
+            ),
+        )
+        assertTrue(DiscoveryPagerPolicy.sourcesExhausted(twiceFailed))
     }
 }

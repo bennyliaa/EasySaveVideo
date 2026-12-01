@@ -142,9 +142,10 @@ class Mode2ScanCheckpointPersistenceTest {
                 assertEquals(1, c2b.state.scanRound)
                 assertEquals(1, c2b.state.savedCheckpointCount)
 
-                // Searching a keyword without an address is rejected cleanly.
-                assertFalse(c2b.searchKeyword("Clip", ""))
-                assertEquals(Mode2StatusKind.MISSING_SITE_URL, c2b.state.statusMessageKey)
+                // Searching a keyword without an address runs open-web small-site search cleanly (no seeds in offline stub).
+                assertTrue(c2b.searchKeyword("Clip", ""))
+                exec2b.submit {}.get(10, TimeUnit.SECONDS)
+                assertEquals(Mode2StatusKind.NO_MATCHES, c2b.state.statusMessageKey)
 
                 // Searching a keyword on the same site maintains an independent checkpoint.
                 assertTrue(c2b.searchKeyword("Clip", siteUrl))

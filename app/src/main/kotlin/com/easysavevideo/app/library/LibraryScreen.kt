@@ -928,34 +928,12 @@ private fun LibrarySmallChipButton(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    val v = LocalEsvVisuals.current
-    val shape = RoundedCornerShape(v.corner)
-    val bg = when {
-        !enabled -> v.colors.elevated.copy(alpha = 0.45f)
-        accent -> v.colors.accent
-        else -> v.colors.elevated
-    }
-    val fg = when {
-        !enabled -> v.colors.muted
-        accent -> v.colors.onAccent
-        else -> v.colors.text
-    }
-    Box(
-        modifier = Modifier
-            .heightIn(min = 32.dp)
-            .clip(shape)
-            .background(bg, shape)
-            .border(v.borderWidth, esvCardBorderColor(accent && enabled), shape)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = v.captionTextStyle.copy(color = fg, fontWeight = FontWeight.SemiBold),
-            maxLines = 1,
-        )
-    }
+    EsvChipButton(
+        text = label,
+        onClick = onClick,
+        enabled = enabled,
+        accent = accent,
+    )
 }
 
 @Composable
@@ -965,28 +943,12 @@ private fun LibraryTinyActionPill(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    val v = LocalEsvVisuals.current
-    val shape = RoundedCornerShape(v.corner)
-    val fg = when {
-        !enabled -> v.colors.muted
-        danger -> v.colors.error
-        else -> v.colors.text
-    }
-    Box(
-        modifier = Modifier
-            .clip(shape)
-            .background(v.colors.elevated, shape)
-            .border(v.borderWidth, if (danger && enabled) v.colors.error.copy(alpha = 0.4f) else esvCardBorderColor(), shape)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = v.captionTextStyle.copy(color = fg, fontWeight = FontWeight.Medium),
-            maxLines = 1,
-        )
-    }
+    EsvMiniActionPill(
+        text = label,
+        onClick = onClick,
+        enabled = enabled,
+        destructive = danger,
+    )
 }
 
 @Composable

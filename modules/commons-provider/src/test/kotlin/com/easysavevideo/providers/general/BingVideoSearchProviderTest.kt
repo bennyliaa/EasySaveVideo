@@ -21,7 +21,6 @@ import com.easysavevideo.providers.ProviderHttpTransport
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayInputStream
-import java.net.URI
 
 class BingVideoSearchProviderTest {
     private class MutableClock(var now: Long = 10_000L) : EpochClock {
@@ -164,7 +163,6 @@ class BingVideoSearchProviderTest {
         assertEquals(3, requests.size)
         assertTrue(requests[1].url.toASCIIString().contains("/videos/search?"))
         assertTrue(requests[1].url.toASCIIString().contains("adlt=off"))
-        // SafeSearch=false retains the item with IsAdultThumb=true
         assertEquals(6, page.results.size)
     }
 
@@ -223,8 +221,7 @@ class BingVideoSearchProviderTest {
         assertEquals("iqiyi.com", item.sourceName)
     }
 
-    @Test fun blacklistPreservesNextCursorAndSogouJsonParserDecodesBase32TargetUrls() {
-        // All 5 valid items on sampleVrhmHtml are blacklisted -> results=0, but nextCursor="p:26" stays alive!
+    @Test fun blacklistAndExcludedUrlsFilterGeneralEngineParsersWhilePreservingContinuation() {
         val blocked = setOf("bilibili.com", "youtube.com", "vimeo.com", "dailymotion.com")
         val page = BingVideoResponseParser.parse(
             bytes = sampleVrhmHtml(),
@@ -265,38 +262,26 @@ class BingVideoSearchProviderTest {
         assertEquals("年轻时候的叮当真可爱", sgItem.title)
         assertEquals(17_000L, sgItem.durationMs)
         assertEquals("newsa.html5.qq.com", sgItem.sourceName)
-        assertEquals("679277657368645038", sgItem.sourceVideoId)
-    }
 
-    @Test fun multiSourceParsersAndHostInterleavingSurviveExtendedBlacklist() {
-        val extendedBlacklist = setOf(
-            "commons.wikimedia.org", "bilibili.com", "x.com", "vimeo.com", "dailymotion.com",
-            "youtube.com", "douyin.com", "tiktok.com", "iqiyi.com", "news.qq.com",
-            "tv.sohu.com", "v.qq.com", "newsa.html5.qq.com",
+        val sogouStateHtml = """
+            <html><head><script>
+            window.__INITIAL_STATE__={"result":{"shortVideo":{"pages":3,"list":[
+              {"titleEsc":"罗智演讲现场","url":"https://v.youku.com/v_show/id_XNjUxODg4.html?fromvsogou=1","picurl":"https://puui.qpic.cn/vpic/0/s1.jpg","duration":"01:45","dateTime":"2025-05-01 12:00:00"},
+              {"titleEsc":"已下载视频","url":"https://weibo.com/tv/show/1034:1111","duration":"00:30"},
+              {"titleEsc":"被屏蔽站点","url":"https://www.bilibili.com/video/BV1blocked","duration":"00:30"}
+            ]}}};
+            </script></head><body></body></html>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val sogouHtmlPage = SogouVideoResponseParser.parseInitialStateHtml(
+            bytes = sogouStateHtml,
+            pageNum = 1,
+            safeSearch = true,
+            blocked = blocked,
+            excluded = setOf("https://weibo.com/tv/show/1034:1111"),
+            check = {},
         )
-
-        val huyaJson = """
-            {"response":{"122":{"docs":[
-              {"vid":1134638546,"title":"小海透露叮当杯半决赛","user_nickname":"绝地刚枪王","cover":"https://v-huya-img2.msstatic.com/screenshot/99.jpg"},
-              {"vid":1134638547,"title":"叮当集锦第二期","user_nickname":"阿泽","cover":"https://v-huya-img2.msstatic.com/screenshot/100.jpg"}
-            ]}}}
-        """.trimIndent().toByteArray(Charsets.UTF_8)
-        val huyaPage = HuyaVideoResponseParser.parse(huyaJson, extendedBlacklist) {}
-        assertEquals(2, huyaPage.results.size)
-        assertEquals("https://v.huya.com/play/1134638546.html", huyaPage.results[0].pageUrl)
-        assertEquals("v.huya.com", huyaPage.results[0].sourceName)
-
-        val acfunJson = """
-            {"result":0,"videoList":[
-              {"contentId":37044500,"title":"叮叮当当舞","playDuration":"01:13","coverUrl":"https://tx-free-imgs.acfun.cn/newUpload/cover1.jpeg","userName":"香菜猫饼"},
-              {"contentId":37095200,"title":"小叮当经典片段","playDuration":"01:12","coverUrl":"https://tx-free-imgs.acfun.cn/newUpload/cover2.jpeg","userName":"经典动画"}
-            ]}
-        """.trimIndent().toByteArray(Charsets.UTF_8)
-        val acfunPage = AcFunVideoResponseParser.parse(acfunJson, extendedBlacklist) {}
-        assertEquals(2, acfunPage.results.size)
-        assertEquals("https://www.acfun.cn/v/ac37044500", acfunPage.results[0].pageUrl)
-        assertEquals(73_000L, acfunPage.results[0].durationMs)
-        assertEquals("acfun.cn", acfunPage.results[0].sourceName)
+        assertEquals(1, sogouHtmlPage.results.size)
+        assertEquals("https://v.youku.com/v_show/id_XNjUxODg4.html", sogouHtmlPage.results.single().pageUrl)
 
         val baiduHtml = """
             <html><body>
@@ -304,34 +289,254 @@ class BingVideoSearchProviderTest {
                 <img class="c-img-img" src="https://t15.baidu.com/it/u=1,2&amp;fm=225"/>
                 <span class="video-left-text">02:05</span>
                 <span class="c-text-line-text">叮当猫怀旧金曲</span>
-                <span class="author-name__30Xnz">音悦台</span>
               </a>
               <a href="https://m.baidu.com/tc?extra=%7B%22log_loc%22%3A%22https%253A%252F%252Fv.youku.com%252Fv_show%252Fid_XNjUx.html%22%2C%22loc%22%3A%22http%253A%252F%252Fv.youku.com%252Fv_show%252Fid_XNjUx.html%22%7D" data-loc="http://v.youku.com/v_show/id_XNjUx.html">
                 <img class="c-img-img" src="https://t14.baidu.com/it/u=3,4&amp;fm=225"/>
                 <span class="video-left-text">01:45</span>
                 <span class="c-text-line-text">《小叮当》双胞胎相认</span>
-                <span class="author-name__30Xnz">优酷视频官方</span>
               </a>
               <a data-loc="https://www.bilibili.com/video/BV1blocked">
                 <span class="c-text-line-text">应被黑名单过滤</span>
               </a>
             </body></html>
         """.trimIndent().toByteArray(Charsets.UTF_8)
-        val baiduPage = BaiduMobileVideoResponseParser.parse(baiduHtml, "https://m.baidu.com/sf/vsearch", extendedBlacklist) {}
+        val baiduPage = BaiduMobileVideoResponseParser.parse(baiduHtml, "https://m.baidu.com/sf/vsearch", blocked) {}
         assertEquals(2, baiduPage.results.size)
         assertEquals("haokan.baidu.com", baiduPage.results[0].sourceName)
         assertEquals("v.youku.com", baiduPage.results[1].sourceName)
         assertEquals(105_000L, baiduPage.results[1].durationMs)
 
-        val interleaved = BingVideoSearchProvider.interleaveByHost(
-            huyaPage.results + acfunPage.results + baiduPage.results,
-            maxItems = 10,
-        )
-        assertEquals(6, interleaved.size)
-        // First 4 cards represent 4 distinct hosts so blacklisting 1 domain never wipes the screen!
+        val desktopBaiduAsyncHtml = """
+            <!-- https://www.sznews.com/news/content/2025/luozhi.htm -->
+            <div class="video_list video_short" srcid="4185">
+              <a href="http://www.baidu.com/link?url=abc" class="small_img_con">
+                <img src="https://gimg4.baidu.com/poster/u=1.jpg"/>
+                <div class="time_con"><span class="video_play_timer">01:08</span></div>
+              </a>
+              <div class="video_small_intro">
+                <a class="video-title c-link">院士<em>罗智</em>专访现场</a>
+              </div>
+            </div>
+            <!-- https://www.bilibili.com/video/BV1blocked -->
+            <div class="video_list video_short"><a class="video-title">应被黑名单过滤</a></div>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val deskBaiduPage = BaiduMobileVideoResponseParser.parse(desktopBaiduAsyncHtml, "https://www.baidu.com/sf/vsearch", blocked) {}
+        assertEquals(1, deskBaiduPage.results.size)
+        assertEquals("sznews.com", deskBaiduPage.results[0].sourceName)
+        assertEquals("院士罗智专访现场", deskBaiduPage.results[0].title)
+        assertEquals(68_000L, deskBaiduPage.results[0].durationMs)
+
+        val elementAriaHtml = """
+            <html><body>
+              <div class="mc_vtvc" aria-label="[四川新闻] 罗智：追寻故乡的那一抹绿来源: CCTV · 时长: 6 分钟25 秒 · 单击以播放。" mmeta="{&quot;murl&quot;:&quot;https://news.cctv.com/2017/09/24/VIDE1.shtml&quot;}"></div>
+            </body></html>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val ariaPage = BingVideoResponseParser.parse(elementAriaHtml, "https://www.bing.com/videos/asyncv2", 1, true, blocked) {}
+        assertEquals(1, ariaPage.results.size)
+        assertEquals("[四川新闻] 罗智：追寻故乡的那一抹绿", ariaPage.results.single().title)
+
+        // Verify duplicate vrhm/mmeta cards where outer card has vt=null never shadow the inner card's vt title,
+        // and HTTP murl falls back cleanly to HTTPS pgurl!
+        val duplicateStubHtml = """
+            <html><body>
+              <div class="mc_vtvc" vrhm="{&quot;murl&quot;:&quot;https://www.cw.com.tw/article/5100384&quot;,&quot;pgurl&quot;:&quot;https://www.cw.com.tw/article/5100384&quot;,&quot;md5&quot;:&quot;c1&quot;}"></div>
+              <div class="mc_vtvc" mmeta="{&quot;murl&quot;:&quot;https://www.cw.com.tw/article/5100384&quot;,&quot;pgurl&quot;:&quot;https://www.cw.com.tw/article/5100384&quot;,&quot;vt&quot;:&quot;獨家專訪統一董座羅智先&quot;,&quot;du&quot;:&quot;04:12&quot;,&quot;turl&quot;:&quot;https://tse1.mm.bing.net/th?id=OVP.cw1&quot;}"></div>
+              <div class="mc_vtvc" vrhm="{&quot;murl&quot;:&quot;http://cdn.ttv.com.tw/raw.mp4&quot;,&quot;pgurl&quot;:&quot;https://news.ttv.com.tw/news/1140826&quot;,&quot;vt&quot;:&quot;羅智強記者會回應&quot;,&quot;du&quot;:&quot;01:30&quot;}"></div>
+            </body></html>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val mergedPage = BingVideoResponseParser.parse(duplicateStubHtml, "https://cn.bing.com/videos/asyncv2", 1, true, blocked) {}
+        assertEquals(2, mergedPage.results.size)
+        assertEquals("獨家專訪統一董座羅智先", mergedPage.results[0].title)
+        assertEquals(252_000L, mergedPage.results[0].durationMs)
+        assertEquals("https://news.ttv.com.tw/news/1140826", mergedPage.results[1].pageUrl)
+    }
+
+    @Test fun generalPlannersContainZeroHardcodedWebsitesAndDeriveExclusionsPurelyFromUserBlacklist() {
+        assertEquals("cute cat", BingVideoSearchProvider.cleanUpstreamQuery("\"cute cat\""))
+        assertEquals("cat", BingVideoSearchProvider.cleanUpstreamQuery("#cat"))
+        assertEquals("猫和老鼠", BingVideoSearchProvider.cleanUpstreamQuery("《猫和老鼠》"))
         assertEquals(
-            setOf("v.huya.com", "acfun.cn", "haokan.baidu.com", "v.youku.com"),
-            interleaved.take(4).mapNotNull { it.sourceName }.toSet(),
+            "<div><a>keep</a></div>",
+            BaiduMobileVideoResponseParser.stripTagBlocks("<div><script type=\"text/javascript\">var x=1;</script><a>keep</a></div>", "script"),
         )
+
+        // Verify ALL Bing general facets across all pages contain ZERO site-specific filters!
+        for (q in listOf("罗智", "猫咪", "cat")) {
+            for (p in 1..12) {
+                val (specs, _) = BingVideoSearchProvider.buildBingFacetSpecs(q, emptySet(), pageNum = p, slotsPerPage = 4)
+                assertTrue(specs.none { it.qft?.contains("site-") == true || it.facetQuery.contains("site:") })
+            }
+        }
+
+        // Verify Baidu general specs have ZERO site: operators when user blacklist is empty!
+        val (baiduEmptyBlacklist, _) = BingVideoSearchProvider.buildBaiduGeneralSpecs("猫咪", emptySet(), batchIndex = 0, slotsPerBatch = 4)
+        assertEquals(4, baiduEmptyBlacklist.size)
+        assertTrue(baiduEmptyBlacklist.all { !it.wordQuery.contains("site:") })
+        assertEquals(listOf(0, 10, 20), baiduEmptyBlacklist.take(3).map { it.pn })
+
+        // When user configures a blacklist, Baidu general specs preserve exact subdomain specificity (never -site:baidu.com)!
+        val userBlocked = linkedSetOf("www.bilibili.com", "tv.sohu.com", "haokan.baidu.com", "v.qq.com")
+        val (baiduWithBlacklist, _) = BingVideoSearchProvider.buildBaiduGeneralSpecs("猫咪", userBlocked, batchIndex = 0, slotsPerBatch = 2)
+        assertEquals(2, baiduWithBlacklist.size)
+        assertEquals("猫咪", baiduWithBlacklist[0].wordQuery)
+        assertTrue(baiduWithBlacklist[1].wordQuery.contains("-site:bilibili.com"))
+        assertTrue(baiduWithBlacklist[1].wordQuery.contains("-site:tv.sohu.com"))
+        assertTrue(baiduWithBlacklist[1].wordQuery.contains("-site:haokan.baidu.com"))
+        assertTrue(baiduWithBlacklist[1].wordQuery.contains("-site:v.qq.com"))
+        assertFalse(baiduWithBlacklist[1].wordQuery.contains("-site:baidu.com"))
+        // Never positive `site:domain` targeting!
+        assertTrue(baiduWithBlacklist.all { Regex("(?<!-)site:").find(it.wordQuery) == null })
+
+        // Verify Latin Bing facets assign diverse global English markets instead of forcing cn/zh-Hans!
+        val (latinSpecs, _) = BingVideoSearchProvider.buildBingFacetSpecs("tiger", emptySet(), pageNum = 1, slotsPerPage = 6)
+        assertEquals(6, latinSpecs.size)
+        assertTrue(latinSpecs.mapNotNull { it.marketCc }.toSet().containsAll(setOf("us", "gb", "au", "ca")))
+
+        // Verify Yahoo & DuckDuckGo general planners emit zero site operators when blacklist is empty,
+        // and pin observed high-frequency blocked domains across chunks when blacklist is large!
+        val (yahooEmpty, _) = BingVideoSearchProvider.buildYahooGeneralSpecs("tiger", emptySet(), batchIndex = 0, slotsPerBatch = 2)
+        assertTrue(yahooEmpty.all { !it.query.contains("site:") })
+        val (ddgEmpty, _) = BingVideoSearchProvider.buildDuckDuckGoGeneralSpecs("tiger", emptySet(), batchIndex = 0, slotsPerBatch = 2)
+        assertTrue(ddgEmpty.all { !it.query.contains("site:") })
+
+        val largeBlocked = (1..25).mapTo(LinkedHashSet()) { "blocked$it.example" }.apply { add("youtube.com") }
+        val (yahooInitialProbe, _) = BingVideoSearchProvider.buildYahooGeneralSpecs(
+            rawQuery = "罗智",
+            blocked = largeBlocked,
+            batchIndex = 0,
+            slotsPerBatch = 3,
+            prioritizedBlocked = emptyList(),
+        )
+        assertEquals(3, yahooInitialProbe.size)
+        // Batch 0 without prior observations includes 1 plain probe to observe un-suppressed blocked frequencies
+        assertFalse(yahooInitialProbe[0].query.contains("-site:"))
+        assertTrue(yahooInitialProbe[1].query.contains("-site:"))
+
+        val (yahooPinned, _) = BingVideoSearchProvider.buildYahooGeneralSpecs(
+            rawQuery = "tiger",
+            blocked = largeBlocked,
+            batchIndex = 0,
+            slotsPerBatch = 3,
+            prioritizedBlocked = listOf("youtube.com"),
+        )
+        assertEquals(3, yahooPinned.size)
+        assertTrue(yahooPinned.all { it.query.contains("-site:youtube.com") })
+        assertTrue(yahooPinned.all { Regex("(?<!-)site:").find(it.query) == null })
+
+        val (yahooBatch2Han, _) = BingVideoSearchProvider.buildYahooGeneralSpecs(
+            rawQuery = "罗智",
+            blocked = largeBlocked,
+            batchIndex = 1,
+            slotsPerBatch = 3,
+            prioritizedBlocked = listOf("youtube.com", "blocked20.example", "blocked21.example"),
+        )
+        assertEquals(3, yahooBatch2Han.size)
+        assertTrue(yahooBatch2Han.all { it.query.contains("-site:youtube.com") && it.query.contains("-site:blocked20.example") })
+
+        // Verify supplemental Bing negative-chunk specs emit nothing when blacklist is empty,
+        // preserve exact subdomain rules, never emit positive site:, and never assign zh-Hans setlang!
+        val (bingNegEmpty, bingNegEmptyEx) = BingVideoSearchProvider.buildBingNegativeSpecs("火影", emptySet(), batchIndex = 0)
+        assertTrue(bingNegEmpty.isEmpty())
+        assertTrue(bingNegEmptyEx)
+
+        val subdomainBlocked = linkedSetOf("bilibili.com", "news.qq.com", "v.qq.com", "haokan.baidu.com", "youtube.com")
+        val (bingNegHan, _) = BingVideoSearchProvider.buildBingNegativeSpecs(
+            rawQuery = "火影",
+            blocked = subdomainBlocked,
+            batchIndex = 0,
+            slotsPerBatch = 2,
+            prioritizedBlocked = listOf("v.qq.com", "bilibili.com"),
+        )
+        assertEquals(2, bingNegHan.size)
+        assertTrue(bingNegHan.all { it.facetQuery.contains("-site:v.qq.com") && it.facetQuery.contains("-site:news.qq.com") })
+        assertTrue(bingNegHan.none { it.facetQuery.contains("-site:qq.com ") || it.facetQuery.endsWith("-site:qq.com") })
+        assertTrue(bingNegHan.none { it.facetQuery.contains("-site:baidu.com ") || it.facetQuery.endsWith("-site:baidu.com") })
+        assertTrue(bingNegHan.all { Regex("(?<!-)site:").find(it.facetQuery) == null })
+        assertTrue(bingNegHan.none { it.marketLang.equals("zh-Hans", ignoreCase = true) })
+    }
+
+    @Test fun parsesYahooAndDuckDuckGoConfirmedVideosWhileRejectingStaticArticlesAndBlacklistedHosts() {
+        val blocked = setOf("youtube.com", "tiktok.com")
+        val observed = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+        val yahooHtml = """
+            <html><body><ul>
+              <li class="tile first Sr" id="resitem-0">
+                <a class="video-tile" data-referenceurl="https://www.youtube.com/watch?v=IgFBq4jEKjg" data-origurl="https://www.youtube.com/embed/IgFBq4jEKjg">
+                  <img src="https://up.yimg.com/ib/th/id/OVP.1?pid=Api" alt="Blocked YouTube Tiger"/>
+                  <p class="time">09:52</p>
+                  <p class="tile-title">Blocked YouTube <b>Tiger</b></p>
+                </a>
+              </li>
+              <li class="tile Sr" id="resitem-1">
+                <a class="video-tile" data-referenceurl="https://www.mlb.com/video/red-sox-vs-tigers-highlights-x1407">
+                  <img src="https://up.yimg.com/ib/th/id/OVP.2?pid=Api" alt="Red Sox vs. Tigers Highlights"/>
+                  <p class="time">02:39</p>
+                  <p class="tile-title">Red Sox vs. <b>Tigers</b> Highlights</p>
+                </a>
+              </li>
+              <li class="tile Sr" id="resitem-2">
+                <a class="video-tile" data-referenceurl="https://www.factretriever.com/tiger-facts">
+                  <img src="https://up.yimg.com/ib/th/id/OVP.3?pid=Api" alt="Static Article Without Video"/>
+                  <p class="tile-title">64 Magnificent <b>Tiger</b> Facts</p>
+                </a>
+              </li>
+              <li class="tile Sr" id="resitem-3">
+                <a class="video-tile" data-referenceurl="https://archive.org/details/playtime-with-daniel" data-origurl="https://archive.org/embed/playtime-with-daniel">
+                  <img src="https://th.bing.com/th/id/OVP.4?pid=Api" alt="Daniel Tiger"/>
+                  <p class="tile-title">Daniel <b>Tiger</b> Playtime</p>
+                </a>
+              </li>
+            </ul></body></html>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+
+        val yahooPage = YahooVideoResponseParser.parse(
+            bytes = yahooHtml,
+            baseUrl = "https://video.search.yahoo.com/search/video",
+            blocked = blocked,
+            excluded = emptySet(),
+            observedBlockedCounts = observed,
+            check = {},
+        )
+        assertEquals(2, yahooPage.results.size)
+        assertEquals("https://www.mlb.com/video/red-sox-vs-tigers-highlights-x1407", yahooPage.results[0].pageUrl)
+        assertEquals("Red Sox vs. Tigers Highlights", yahooPage.results[0].title)
+        assertEquals(159_000L, yahooPage.results[0].durationMs)
+        assertEquals("mlb.com", yahooPage.results[0].sourceName)
+        assertEquals("https://archive.org/details/playtime-with-daniel", yahooPage.results[1].pageUrl)
+        assertEquals("https://tse1.mm.bing.net/th/id/OVP.4?pid=Api", yahooPage.results[1].thumbnailUrl)
+        assertEquals(1, observed["youtube.com"]?.get())
+
+        val ddgHtml = """<html><head><script>vqd='4-187135819553942768672701887551401831279';</script></head></html>"""
+            .toByteArray(Charsets.UTF_8)
+        assertEquals("4-187135819553942768672701887551401831279", DuckDuckGoVideoResponseParser.extractVqdToken(ddgHtml))
+
+        val ddgJson = """
+            {
+              "results": [
+                {"content": "https://www.tiktok.com/@u/video/1", "title": "Blocked Tiger", "duration": "0:15"},
+                {"content": "https://www.factretriever.com/tiger-facts", "title": "Static Tiger Page"},
+                {
+                  "content": "https://globalnews.ca/video/4060563/tiger-vs-bear",
+                  "title": "Tiger vs bear caught on camera",
+                  "duration": "2:49",
+                  "images": {"medium": "https://tse1.mm.bing.net/th/id/OVP.gn1?pid=Api"},
+                  "published": "2024-05-10T12:00:00Z"
+                }
+              ],
+              "next": "v.js?q=tiger&s=60"
+            }
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val ddgPage = DuckDuckGoVideoResponseParser.parse(
+            bytes = ddgJson,
+            blocked = blocked,
+            excluded = emptySet(),
+            observedBlockedCounts = observed,
+            check = {},
+        )
+        assertEquals(1, ddgPage.results.size)
+        assertEquals("https://globalnews.ca/video/4060563/tiger-vs-bear", ddgPage.results[0].pageUrl)
+        assertEquals(169_000L, ddgPage.results[0].durationMs)
+        assertFalse(ddgPage.exhausted)
+        assertEquals(1, observed["tiktok.com"]?.get())
     }
 }

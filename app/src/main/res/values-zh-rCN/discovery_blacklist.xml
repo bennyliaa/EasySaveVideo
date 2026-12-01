@@ -2,11 +2,11 @@
 <resources>
     <string name="discovery_blacklist_long_press_label">屏蔽此网站</string>
     <string name="discovery_blacklist_confirm_title">将该网站加入黑名单？</string>
-    <string name="discovery_blacklist_confirm_message">确认将 %1$s 加入网站黑名单吗？该域名及其子域名的网页与视频会立即从 Provider 搜索结果中隐藏（不影响模式 1 和模式 2 手动输入的网址）。</string>
+    <string name="discovery_blacklist_confirm_message">确认将 %1$s 加入网站黑名单吗？该根域名及其子域名的网页与视频会立即从搜索及友情链接结果中过滤（不影响模式 1 和模式 2 手动输入的网址）。</string>
     <string name="discovery_blacklist_confirm_action">加入黑名单</string>
     <string name="discovery_blacklist_cancel">取消</string>
     <string name="discovery_blacklist_section_title">网站黑名单</string>
-    <string name="discovery_blacklist_section_subtitle">长按任意 Provider 搜索结果或候选卡片即可将其网站加入黑名单。已屏蔽域名仅从 Provider 搜索结果中过滤，不影响模式 1 和模式 2 手动输入的网址。</string>
+    <string name="discovery_blacklist_section_subtitle">长按搜索结果、候选卡片或友情链接卡片即可将其根域名加入黑名单。搜索时会自动过滤黑名单中的网址（不影响模式 1 和模式 2 手动输入的网址）。</string>
     <string name="discovery_blacklist_count_badge">已屏蔽 %1$d 个</string>
     <string name="discovery_blacklist_empty">暂无已屏蔽的网站。</string>
     <string name="discovery_blacklist_remove">移除</string>

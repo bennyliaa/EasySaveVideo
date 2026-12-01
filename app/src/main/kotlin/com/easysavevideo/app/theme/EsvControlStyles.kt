@@ -2,6 +2,8 @@ package com.easysavevideo.app.theme
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -22,11 +25,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -40,6 +45,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.skinkit.contract.StateDomain
 import dev.skinkit.contract.VisualState
@@ -139,6 +145,7 @@ fun EsvCompactPrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    visuallyDisabled: Boolean = false,
     icon: ImageVector? = null,
     maxLines: Int = 1,
 ) {
@@ -147,7 +154,7 @@ fun EsvCompactPrimaryButton(
     val pressed by interactions.collectIsPressedAsState()
     val focused by interactions.collectIsFocusedAsState()
     val activeStates = buildSet {
-        if (!enabled) add(VisualState.DISABLED)
+        if (!enabled || visuallyDisabled) add(VisualState.DISABLED)
         if (pressed) add(VisualState.PRESSED)
         if (focused) add(VisualState.FOCUSED)
     }
@@ -195,6 +202,7 @@ fun EsvSecondaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     maxLines: Int = 1,
+    icon: ImageVector? = null,
 ) {
     val v = LocalEsvVisuals.current
     OutlinedButton(
@@ -209,8 +217,12 @@ fun EsvSecondaryButton(
             disabledContainerColor = v.colors.elevated,
             disabledContentColor = v.colors.muted,
         ),
-        contentPadding = PaddingValues(horizontal = v.spacingCompact, vertical = v.spacingSmall),
+        contentPadding = PaddingValues(horizontal = v.spacingMedium, vertical = v.spacingSmall),
     ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(v.spacingExtraSmall))
+        }
         Text(
             text = text,
             style = esvCompactButtonStyle(),
@@ -229,6 +241,7 @@ fun EsvDestructiveButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     maxLines: Int = 2,
+    icon: ImageVector? = null,
 ) {
     val v = LocalEsvVisuals.current
     OutlinedButton(
@@ -243,13 +256,141 @@ fun EsvDestructiveButton(
             disabledContainerColor = v.colors.elevated,
             disabledContentColor = v.colors.muted,
         ),
-        contentPadding = PaddingValues(horizontal = v.spacingCompact, vertical = v.spacingSmall),
+        contentPadding = PaddingValues(horizontal = v.spacingMedium, vertical = v.spacingSmall),
     ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(v.spacingExtraSmall))
+        }
         Text(
             text = text,
             style = esvCompactButtonStyle(),
             textAlign = TextAlign.Center,
             maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Unified compact inline action button (34dp default height) backed by SkinKit tokens.
+ * Replaces bare TextButtons and per-screen ad-hoc chip buttons so inline toolbars,
+ * scan controls, and compact dialog actions share one crisp geometry and border hierarchy.
+ */
+@Composable
+fun EsvChipButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    accent: Boolean = false,
+    destructive: Boolean = false,
+    icon: ImageVector? = null,
+    minHeight: Dp = 34.dp,
+    maxLines: Int = 1,
+) {
+    val v = LocalEsvVisuals.current
+    val shape = RoundedCornerShape(v.buttonCorner)
+    val bgColor = when {
+        !enabled && accent -> v.buttonDisabled.background
+        !enabled -> v.colors.elevated
+        destructive -> v.colors.error.copy(alpha = 0.10f)
+        accent -> v.buttonNormal.background
+        else -> v.colors.surface
+    }
+    val fgColor = when {
+        !enabled && accent -> v.buttonDisabled.foreground
+        !enabled -> v.colors.muted
+        destructive -> v.colors.error
+        accent -> v.buttonNormal.foreground
+        else -> v.colors.text
+    }
+    val borderColor = when {
+        !enabled -> v.colors.border.copy(alpha = 0.20f)
+        destructive -> v.colors.error.copy(alpha = 0.50f)
+        accent -> v.colors.accent
+        else -> v.colors.border.copy(alpha = 0.36f)
+    }
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Row(
+            modifier = modifier
+                .defaultMinSize(minWidth = 1.dp, minHeight = minHeight)
+                .clip(shape)
+                .background(bgColor, shape)
+                .border(v.borderWidth, borderColor, shape)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .padding(horizontal = v.spacingCompact, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                    tint = fgColor,
+                )
+            }
+            Text(
+                text = text,
+                style = esvChipStyle().copy(
+                    color = fgColor,
+                    fontWeight = if (accent || destructive) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                textAlign = TextAlign.Center,
+                maxLines = maxLines,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Compact mini action pill (28dp min height) for sub-pagers and dense inline strip controls.
+ */
+@Composable
+fun EsvMiniActionPill(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    destructive: Boolean = false,
+) {
+    val v = LocalEsvVisuals.current
+    val shape = RoundedCornerShape(v.buttonCorner)
+    val bgColor = when {
+        !enabled -> v.colors.elevated.copy(alpha = 0.6f)
+        destructive -> v.colors.error.copy(alpha = 0.10f)
+        else -> v.colors.surface
+    }
+    val fgColor = when {
+        !enabled -> v.colors.muted.copy(alpha = 0.55f)
+        destructive -> v.colors.error
+        else -> v.colors.text
+    }
+    val borderColor = when {
+        !enabled -> v.colors.border.copy(alpha = 0.18f)
+        destructive -> v.colors.error.copy(alpha = 0.45f)
+        else -> esvCardBorderColor()
+    }
+    Box(
+        modifier = modifier
+            .heightIn(min = 28.dp)
+            .clip(shape)
+            .background(bgColor, shape)
+            .border(v.borderWidth, borderColor, shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = v.captionTextStyle.copy(
+                color = fgColor,
+                fontWeight = FontWeight.Medium,
+            ),
+            textAlign = TextAlign.Center,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
     }

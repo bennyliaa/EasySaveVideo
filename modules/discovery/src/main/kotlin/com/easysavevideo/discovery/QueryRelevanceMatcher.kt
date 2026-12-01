@@ -23,9 +23,179 @@ object QueryRelevanceMatcher {
         "\\.(?:html?|php|aspx?|jsp|mp4|m3u8|webm|mov)$",
         RegexOption.IGNORE_CASE,
     )
+    private val HTML_ENTITY_REGEX = Regex("&(?:#(\\d{1,7})|#x([0-9a-fA-F]{1,6})|([a-zA-Z]{2,8}));")
+    private val NAMED_ENTITIES = mapOf(
+        "amp" to "&",
+        "lt" to "<",
+        "gt" to ">",
+        "quot" to "\"",
+        "apos" to "'",
+        "nbsp" to " ",
+        "ndash" to "–",
+        "mdash" to "—",
+    )
+    private val SHORT_ASCII_INFLECTIONS = setOf("s", "es", "to", "ty")
+
+    /**
+     * Strict title-contains-query gate:
+     * - Blank query passes (idle / non-keyword browse).
+     * - Blank or missing title fails whenever [queryRaw] is non-blank.
+     * - Punctuation-only non-blank queries (e.g. "???") yield no searchable segments and return false.
+     * - Folds Traditional <-> Simplified Chinese (so "猫咪" matches "貓咪" and "罗智" matches "羅智").
+     * - Splits mixed CJK + ASCII boundaries (so "Python教程" matches "Python 教程" and "4K风景" matches "4K 风景")
+     *   and strips surrounding quotes/brackets/hashtags while preserving technical tokens like "C++" and "C#".
+     * - Short pure-ASCII words (length 1..4, e.g. "cat", "ai") enforce ASCII word boundaries so embedded
+     *   substrings like "education", "catalog", or "daily" never falsely match.
+     */
+    fun titleContainsQuery(titleRaw: String?, queryRaw: String): Boolean {
+        if (queryRaw.isBlank()) return true
+        if (titleRaw.isNullOrBlank()) return false
+        val normQuery = normalizeForMatch(unescapeHtmlEntities(queryRaw))
+        if (normQuery.isEmpty()) return false
+        val segments = extractTitleQuerySegments(normQuery)
+        if (segments.isEmpty()) return false
+        val normTitle = normalizeForMatch(unescapeHtmlEntities(titleRaw))
+        if (normTitle.isEmpty()) return false
+        return segments.all { segment -> segmentMatchesTitle(normTitle, segment) }
+    }
+
+    /** Returns true when [queryRaw] contains at least one searchable letter, digit, or CJK character. */
+    fun hasSearchableTerm(queryRaw: String): Boolean {
+        if (queryRaw.isBlank()) return false
+        val normQuery = normalizeForMatch(unescapeHtmlEntities(queryRaw))
+        if (normQuery.isEmpty()) return false
+        return extractTitleQuerySegments(normQuery).isNotEmpty()
+    }
+
+    internal fun extractTitleQuerySegments(normQuery: String): List<String> {
+        val segments = ArrayList<String>(4)
+        var i = 0
+        while (i < normQuery.length) {
+            val cp = normQuery.codePointAt(i)
+            val charCount = Character.charCount(cp)
+            if (isCjkCodePoint(cp)) {
+                val start = i
+                i += charCount
+                while (i < normQuery.length) {
+                    val next = normQuery.codePointAt(i)
+                    if (!isCjkCodePoint(next)) break
+                    i += Character.charCount(next)
+                }
+                segments += normQuery.substring(start, i)
+            } else if (Character.isLetterOrDigit(cp)) {
+                val start = i
+                i += charCount
+                while (i < normQuery.length) {
+                    val next = normQuery.codePointAt(i)
+                    if (isCjkCodePoint(next) || !Character.isLetterOrDigit(next)) break
+                    i += Character.charCount(next)
+                }
+                val base = normQuery.substring(start, i)
+                if ((base == "c" || base == "g") && normQuery.startsWith("++", i)) {
+                    i += 2
+                    segments += "$base++"
+                } else if ((base == "c" || base == "f") && i < normQuery.length && normQuery[i] == '#' &&
+                    (i + 1 == normQuery.length || !Character.isLetterOrDigit(normQuery.codePointAt(i + 1)) || isCjkCodePoint(normQuery.codePointAt(i + 1)))
+                ) {
+                    i += 1
+                    segments += "$base#"
+                } else {
+                    segments += base
+                }
+            } else {
+                i += charCount
+            }
+        }
+        return segments
+    }
+
+    private fun segmentMatchesTitle(normTitle: String, segment: String): Boolean {
+        if (segment.endsWith("++") || segment.endsWith("#")) {
+            var from = 0
+            while (from <= normTitle.length - segment.length) {
+                val idx = normTitle.indexOf(segment, from)
+                if (idx < 0) return false
+                val leftOk = idx == 0 || (normTitle[idx - 1] !in 'a'..'z' && normTitle[idx - 1] !in '0'..'9')
+                val end = idx + segment.length
+                val rightOk = end == normTitle.length || (normTitle[end] !in 'a'..'z' && normTitle[end] !in '0'..'9')
+                if (leftOk && rightOk) return true
+                from = idx + 1
+            }
+            return false
+        }
+        val pureAsciiAlpha = segment.all { it in 'a'..'z' }
+        if (pureAsciiAlpha && segment.length <= 4) {
+            var from = 0
+            while (from <= normTitle.length - segment.length) {
+                val idx = normTitle.indexOf(segment, from)
+                if (idx < 0) return false
+                val leftOk = idx == 0 || normTitle[idx - 1] !in 'a'..'z'
+                if (leftOk) {
+                    val end = idx + segment.length
+                    if (end == normTitle.length || normTitle[end] !in 'a'..'z') return true
+                    if (segment.length >= 3) {
+                        var tailEnd = end
+                        while (tailEnd < normTitle.length && normTitle[tailEnd] in 'a'..'z' && tailEnd - end <= 3) {
+                            tailEnd++
+                        }
+                        val suffix = normTitle.substring(end, tailEnd)
+                        val afterSuffixOk = tailEnd == normTitle.length || normTitle[tailEnd] !in 'a'..'z'
+                        if (afterSuffixOk && suffix in SHORT_ASCII_INFLECTIONS) return true
+                    }
+                }
+                from = idx + 1
+            }
+            return false
+        }
+        val pureAsciiAlphaNum = segment.all { it in 'a'..'z' || it in '0'..'9' }
+        if (pureAsciiAlphaNum && segment.length <= 3) {
+            var from = 0
+            while (from <= normTitle.length - segment.length) {
+                val idx = normTitle.indexOf(segment, from)
+                if (idx < 0) return false
+                val leftOk = idx == 0 || (normTitle[idx - 1] !in 'a'..'z' && normTitle[idx - 1] !in '0'..'9')
+                val end = idx + segment.length
+                val rightOk = end == normTitle.length || (normTitle[end] !in 'a'..'z' && normTitle[end] !in '0'..'9')
+                if (leftOk && rightOk) return true
+                from = idx + 1
+            }
+            return false
+        }
+        if (normTitle.contains(segment)) return true
+        // Allow hyphen/underscore-joined compound ASCII words >= 5 chars (e.g. "spiderman" <-> "Spider-Man")
+        if (pureAsciiAlphaNum && segment.length >= 5 && ('-' in normTitle || '_' in normTitle)) {
+            val dehyphenated = normTitle.replace("-", "").replace("_", "")
+            if (dehyphenated.contains(segment)) return true
+        }
+        // Allow inline middle-dot / separator punctuation inside >= 3-char CJK phrases (e.g. "猫和老鼠" <-> "猫·和·老鼠")
+        val cjkChars = segment.codePointCount(0, segment.length)
+        if (cjkChars >= 3 && isCjkCodePoint(segment.codePointAt(0))) {
+            if (compactText(normTitle).contains(segment)) return true
+        }
+        return false
+    }
+
+    private fun unescapeHtmlEntities(raw: String): String {
+        if ('&' !in raw) return raw
+        return HTML_ENTITY_REGEX.replace(raw) { match ->
+            val dec = match.groupValues[1]
+            val hex = match.groupValues[2]
+            val named = match.groupValues[3]
+            when {
+                dec.isNotEmpty() -> dec.toIntOrNull()
+                    ?.takeIf { Character.isValidCodePoint(it) && it !in 0xD800..0xDFFF }
+                    ?.let { String(Character.toChars(it)) } ?: match.value
+                hex.isNotEmpty() -> hex.toIntOrNull(16)
+                    ?.takeIf { Character.isValidCodePoint(it) && it !in 0xD800..0xDFFF }
+                    ?.let { String(Character.toChars(it)) } ?: match.value
+                named.isNotEmpty() -> NAMED_ENTITIES[named.lowercase(Locale.ROOT)] ?: match.value
+                else -> match.value
+            }
+        }
+    }
 
     fun parseQueryTerms(query: String): QueryTerms? {
-        val norm = normalizeText(query)
+        val norm = normalizeForMatch(unescapeHtmlEntities(query))
         if (norm.isEmpty()) return null
         val words = linkedSetOf<String>()
         val cjkPhrases = linkedSetOf<String>()
@@ -64,7 +234,19 @@ object QueryRelevanceMatcher {
                     if (isCjkCodePoint(next) || !Character.isLetterOrDigit(next)) break
                     i += Character.charCount(next)
                 }
-                if (words.size < 24) words += norm.substring(start, i)
+                val base = norm.substring(start, i)
+                val token = if ((base == "c" || base == "g") && norm.startsWith("++", i)) {
+                    i += 2
+                    "$base++"
+                } else if ((base == "c" || base == "f") && i < norm.length && norm[i] == '#' &&
+                    (i + 1 == norm.length || !Character.isLetterOrDigit(norm.codePointAt(i + 1)) || isCjkCodePoint(norm.codePointAt(i + 1)))
+                ) {
+                    i += 1
+                    "$base#"
+                } else {
+                    base
+                }
+                if (words.size < 24) words += token
             } else {
                 i += charCount
             }
@@ -78,7 +260,9 @@ object QueryRelevanceMatcher {
         .replace(WHITESPACE_REGEX, " ")
         .trim()
 
-    fun compactText(value: String): String = normalizeText(value).replace(COMPACT_STRIP_REGEX, "")
+    fun normalizeForMatch(value: String): String = ChineseScriptConverter.toSimplified(normalizeText(value))
+
+    fun compactText(value: String): String = normalizeForMatch(value).replace(COMPACT_STRIP_REGEX, "")
 
     private fun matchesCompactQuery(fieldRaw: String, terms: QueryTerms): Boolean {
         val compactQuery = compactText(terms.normQuery)
@@ -92,7 +276,7 @@ object QueryRelevanceMatcher {
         scoreTitle(titleRaw, terms) + scoreDescription(descriptionRaw, terms)
 
     fun scoreTitle(titleRaw: String?, terms: QueryTerms): Int {
-        val title = titleRaw?.let(::normalizeText)
+        val title = titleRaw?.let { normalizeForMatch(unescapeHtmlEntities(it)) }
         if (title.isNullOrEmpty()) return 0
         var score = 0
         if (title == terms.normQuery) score += 500
@@ -133,7 +317,7 @@ object QueryRelevanceMatcher {
     }
 
     fun scoreDescription(descriptionRaw: String?, terms: QueryTerms): Int {
-        val desc = descriptionRaw?.let(::normalizeText)
+        val desc = descriptionRaw?.let { normalizeForMatch(unescapeHtmlEntities(it)) }
         if (desc.isNullOrEmpty()) return 0
         var score = 0
         if (desc.contains(terms.normQuery)) score += 45
@@ -178,7 +362,7 @@ object QueryRelevanceMatcher {
     }
 
     fun scoreUrlSlug(pageUrl: String, terms: QueryTerms): Int {
-        val slug = extractUrlSlugText(pageUrl)
+        val slug = ChineseScriptConverter.toSimplified(extractUrlSlugText(pageUrl))
         if (slug.isEmpty()) return 0
         var score = 0
         if (slug.contains(terms.normQuery)) score += 24
@@ -220,17 +404,17 @@ object QueryRelevanceMatcher {
         terms: QueryTerms,
     ): Int {
         val fields = buildList {
-            titleRaw?.let(::normalizeText)?.takeIf { it.isNotEmpty() }?.let(::add)
-            descriptionRaw?.let(::normalizeText)?.takeIf { it.isNotEmpty() }?.let(::add)
-            extractUrlSlugText(pageUrl).takeIf { it.isNotEmpty() }?.let(::add)
+            titleRaw?.let { normalizeForMatch(unescapeHtmlEntities(it)) }?.takeIf { it.isNotEmpty() }?.let(::add)
+            descriptionRaw?.let { normalizeForMatch(unescapeHtmlEntities(it)) }?.takeIf { it.isNotEmpty() }?.let(::add)
+            ChineseScriptConverter.toSimplified(extractUrlSlugText(pageUrl)).takeIf { it.isNotEmpty() }?.let(::add)
             extraTexts.forEach { raw ->
-                raw?.let(::normalizeText)?.takeIf { it.isNotEmpty() }?.let(::add)
+                raw?.let { normalizeForMatch(unescapeHtmlEntities(it)) }?.takeIf { it.isNotEmpty() }?.let(::add)
             }
         }
         if (fields.isEmpty()) return 0
         var hits = 0
         for (token in terms.wordTokens) {
-            val matched = if (token.length <= 2 && token.all { it.code < 128 }) {
+            val matched = if ((token.length <= 2 && token.all { it.code < 128 }) || token.endsWith("++") || token.endsWith("#")) {
                 fields.any { containsWholeWord(it, token) }
             } else {
                 fields.any { it.contains(token) }

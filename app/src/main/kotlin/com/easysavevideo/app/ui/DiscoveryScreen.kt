@@ -52,6 +52,7 @@ import com.easysavevideo.app.discovery.discoveryBodyState
 import com.easysavevideo.app.discovery.discoveryBodyText
 import com.easysavevideo.app.discovery.BuildDiscovery
 import com.easysavevideo.app.discovery.DiscoveryPagerPolicy
+import com.easysavevideo.app.discovery.hasStaleOsSignals
 import com.easysavevideo.app.discovery.DiscoveryPresentationPolicy
 import com.easysavevideo.app.discovery.DiscoveryControlRequest
 import com.easysavevideo.app.discovery.DiscoveryLocalAction
@@ -102,7 +103,8 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     ordinaryHistory: com.easysavevideo.app.browser.history.AndroidHistoryRuntime? = null,
     bookmarks: com.easysavevideo.app.browser.bookmarks.AndroidBookmarkRuntime? = null,
     onOpenIncognitoUrl: (String) -> Unit = {},
-    recentQueries: DiscoveryRecentQueries = DiscoveryRecentQueries.session) {
+    recentQueries: DiscoveryRecentQueries = DiscoveryRecentQueries.session,
+    hasOpenBrowserPage: Boolean = false) {
     val hostOnOpen = onOpen
     val hostOnLink = onLink
     val v = LocalEsvVisuals.current
@@ -166,7 +168,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     fun requestBlacklistConfirm(urlOrHost: String, title: String?) {
         if (!active || (options && !paneLayout.split) || localControlConfirm != null ||
             safeDisableConfirm != null || rightsDetails != null || blacklistConfirm != null) return
-        val domain = SiteBlacklistPolicy.normalizeHost(urlOrHost) ?: return
+        val domain = SiteBlacklistPolicy.extractRootDomain(urlOrHost) ?: return
         blacklistConfirm = BlacklistConfirmTarget(domain = domain, title = title)
     }
     val requestBlacklistConfirmResult: (VideoSearchResult) -> Unit = { item ->
@@ -205,25 +207,55 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     val addressInput = remember(addressAction) { DiscoveryAddressInput() }
     var addressToken by remember(addressInput) { mutableStateOf(addressInput.gate.token) }
     DisposableEffect(addressInput) { onDispose { addressInput.gate.retire() } }
+    val historyPurgeSeq = ordinaryHistory?.purgeSequence ?: 0L
+    var lastHandledPurgeSeq by remember { mutableStateOf(historyPurgeSeq) }
+    LaunchedEffect(historyPurgeSeq) {
+        if (historyPurgeSeq != lastHandledPurgeSeq) {
+            lastHandledPurgeSeq = historyPurgeSeq
+            when (val ev = ordinaryHistory?.lastPurgeEvent) {
+                com.easysavevideo.app.browser.history.HistoryPurgeEvent.ClearedAll -> {
+                    addressText = ""
+                    addressFeedback = null
+                    controller.clearRememberedAddressDraft()
+                }
+                is com.easysavevideo.app.browser.history.HistoryPurgeEvent.RemovedItem -> {
+                    val draftResolved = com.easysavevideo.app.browser.BrowserInputPolicy.address(addressText, allowBareHost = true)?.value
+                    val normDraft = draftResolved?.let(DownloadedPageUrlNormalizer::normalize) ?: draftResolved?.trimEnd('/')
+                    val normRemoved = DownloadedPageUrlNormalizer.normalize(ev.address) ?: ev.address.trimEnd('/')
+                    if (normDraft != null && normDraft == normRemoved) {
+                        addressText = ""
+                        addressFeedback = null
+                        controller.clearRememberedAddressDraft()
+                    }
+                }
+                null -> Unit
+            }
+        }
+    }
     // Read mutable local modal owners at the callback boundary, even before recomposition.
     // Only layout is refreshed; the Main owner callback stays captured to this visit.
     val addressSplit by rememberUpdatedState(paneLayout.split)
+    val localAddressModalFree = { active && !(options && !addressSplit) &&
+        localControlState.prompt == null && safeDisableConfirm == null && rightsDetails == null && blacklistConfirm == null }
     val addressInteractive = { active && canOpenAddress() && !(options && !addressSplit) &&
         localControlState.prompt == null && safeDisableConfirm == null && rightsDetails == null && blacklistConfirm == null }
     val addressActionCurrent = { addressInteractive() && canEditAddress() }
+    val addressFieldEnabled = {
+        if (siteSearchMode || discoveryIncognito) localAddressModalFree() else (addressActionCurrent() || localAddressModalFree())
+    }
     val renderedAddress = addressText
     val renderedAddressToken = addressToken
     val openAddress = {
         if (siteSearchMode) {
-            if (addressInteractive() && addressActionCurrent() && renderedAddress.isNotEmpty()) {
+            if (localAddressModalFree() && renderedAddress.isNotBlank()) {
                 focus.clearFocus()
                 addressFeedback = null
                 controller.mode2SiteController.startSiteCrawl(renderedAddress)
             }
         } else if (discoveryIncognito) {
-            if (addressInteractive() && addressActionCurrent() && renderedAddress.isNotEmpty()) {
+            if (localAddressModalFree() && renderedAddress.isNotEmpty()) {
                 val trimmed = renderedAddress.trim()
-                val valid = if (trimmed.none { it.code < 32 || it.code == 127 }) {
+                val valid = if (trimmed.length <= 8192 && trimmed.none { it.code < 32 || it.code == 127 }) {
                     com.easysavevideo.app.browser.BrowserInputPolicy.address(trimmed, allowBareHost = true)
                 } else {
                     null
@@ -236,10 +268,23 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                     addressFeedback = DiscoveryAddressFeedback.INVALID
                 }
             }
-        } else {
+        } else if (addressActionCurrent()) {
             addressInput.submit(renderedAddress, renderedAddressToken, addressInteractive,
                 tokenChanged = { addressToken = it }, clearFocus = { focus.clearFocus() },
                 open = onOpenAddress, feedback = { addressFeedback = it }, actionCurrent = addressActionCurrent)
+        } else if (localAddressModalFree() && renderedAddress.isNotEmpty()) {
+            val valid = if (renderedAddress.length <= 8192 && renderedAddress.none { it.code < 32 || it.code == 127 }) {
+                com.easysavevideo.app.browser.BrowserInputPolicy.address(renderedAddress, allowBareHost = true)
+            } else {
+                null
+            }
+            if (valid != null) {
+                focus.clearFocus()
+                addressFeedback = null
+                onLink(valid.value)
+            } else {
+                addressFeedback = DiscoveryAddressFeedback.INVALID
+            }
         }
     }
     val grid = rememberLazyGridState()
@@ -275,9 +320,17 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
     }
     fun search(): Boolean {
         if (siteSearchMode) {
+            if (draft.query.isBlank() && renderedAddress.isNotBlank()) {
+                openAddress()
+                return true
+            }
             val accepted = controller.mode2SiteController.searchKeyword(draft.query, renderedAddress)
             if (accepted) { focus.clearFocus(); headerExpandedFor = null }
             return accepted
+        }
+        if (draft.query.isBlank() && renderedAddress.isNotBlank()) {
+            openAddress()
+            return true
         }
         val accepted = controller.submitFilterDraft(draft, state.controlTarget)
         if (accepted) {
@@ -348,6 +401,13 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
         !controller.filterSearchPending &&
         // Demo pages are revision 0 and never fetch thumbnails; reporting their viewport would trip the session contract.
         !state.demo
+    LaunchedEffect(active, siteSearchMode, bodyState, state.osPower) {
+        if (active && !siteSearchMode && bodyState == DiscoveryBodyState.CONTENT &&
+            com.easysavevideo.app.discovery.hasStaleOsSignals(state.osPower)
+        ) {
+            controller.refreshSystemSignals()
+        }
+    }
     DisposableEffect(controller) { onDispose { controller.clearThumbnailViewport() } }
     LaunchedEffect(page, state.results, thumbnailVisible, state.configurationIntent, state.sourceRevision, state.commonsEnabled,
         state.thumbnailGeneration, controller.thumbnailRequestGeneration) {
@@ -466,13 +526,12 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                 ) {
                     EsvText(stringResource(R.string.discovery_options_section_duration), style = esvCompactBodyStyle().copy(fontWeight = FontWeight.Medium))
                     if (draft.minimumSeconds.isNotEmpty() || draft.maximumSeconds.isNotEmpty()) {
-                        TextButton(
+                        EsvChipButton(
+                            text = stringResource(R.string.discovery_options_duration_clear),
                             onClick = { edit(draft.copy(minimumSeconds = "", maximumSeconds = "")) },
                             enabled = editable,
-                            modifier = Modifier.heightIn(min = 36.dp),
-                        ) {
-                            Text(stringResource(R.string.discovery_options_duration_clear), style = esvChipStyle(), color = v.colors.accent)
-                        }
+                            minHeight = 30.dp,
+                        )
                     }
                 }
                 // Quick 1-tap duration presets so users don't have to type raw seconds
@@ -627,12 +686,12 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                             horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
                         ) {
                             EsvText(domain, style = esvCompactBodyStyle(), maxLines = 1, modifier = Modifier.weight(1f))
-                            TextButton(
+                            EsvChipButton(
+                                text = stringResource(R.string.discovery_blacklist_remove),
                                 onClick = { controller.removeBlacklistedDomain(domain) },
-                                modifier = Modifier.heightIn(min = 40.dp).semantics { contentDescription = removeDesc },
-                            ) {
-                                Text(stringResource(R.string.discovery_blacklist_remove), style = esvChipStyle(), color = v.colors.accent, maxLines = 1)
-                            }
+                                modifier = Modifier.semantics { contentDescription = removeDesc },
+                                minHeight = 32.dp,
+                            )
                         }
                     }
                     EsvDestructiveButton(
@@ -661,10 +720,11 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                 )
             }
         } else {
-            TextButton(onClick = { statusDetails = !statusDetails }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(if (statusDetails) R.string.discovery_visual_status_hide else R.string.discovery_visual_status_details),
-                    style = v.captionTextStyle.copy(color = v.colors.accent))
-            }
+            EsvChipButton(
+                text = stringResource(if (statusDetails) R.string.discovery_visual_status_hide else R.string.discovery_visual_status_details),
+                onClick = { statusDetails = !statusDetails },
+                minHeight = 32.dp,
+            )
         }
     }
     val canClearMode1Results = active && !siteSearchMode && state.ready && !state.storageUnavailable &&
@@ -690,31 +750,22 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
         }
     }
     val clearResultsButton: @Composable () -> Unit = {
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-            TextButton(
-                onClick = clearMode1Results,
-                enabled = canClearMode1Results,
-                modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 36.dp).heightIn(min = 36.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    stringResource(R.string.discovery_clear_results),
-                    style = esvChipStyle(),
-                    color = v.colors.accent,
-                    maxLines = 1,
-                )
-            }
-        }
+        EsvChipButton(
+            text = stringResource(R.string.discovery_clear_results),
+            onClick = clearMode1Results,
+            enabled = canClearMode1Results,
+            minHeight = 32.dp,
+        )
     }
     val pagerContent: @Composable () -> Unit = {
         val prevEnabled = state.ready && !state.storageUnavailable && state.pageIndex > 0
-        val nextEnabled = state.ready && !state.storageUnavailable && !state.nextPagePending && DiscoveryPagerPolicy.canAdvance(state.pageIndex, state.materializedPages, state.status)
+        val canRenewPausedAdvance = hasStaleOsSignals(state.osPower) &&
+            !state.saveActive && !state.recordingActive &&
+            state.pageIndex >= 0 && state.pageIndex < state.materializedPages &&
+            !DiscoveryPagerPolicy.sourcesExhausted(state.status)
+        val nextEnabled = state.ready && !state.storageUnavailable && !state.nextPagePending &&
+            (DiscoveryPagerPolicy.canAdvance(state.pageIndex, state.materializedPages, state.status) || canRenewPausedAdvance)
         val pagerEnabled = state.ready && !state.storageUnavailable && !state.nextPagePending
-        val pageSummary = if (state.materializedPages == 0) {
-            stringResource(R.string.discovery_pages_none)
-        } else {
-            stringResource(R.string.discovery_pages_materialized, state.pageIndex + 1, state.materializedPages)
-        }
         if (state.materializedPages > 0) {
             EsvPaginationBar(
                 currentPage = state.pageIndex,
@@ -736,7 +787,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                 onSelectPageSize = if (settingsEditable) ({ onSettings(SettingsEdit.DiscoveryPageSizeSet(it)) }) else null,
                 prevDescription = stringResource(R.string.flow_discoveryscreen_17),
                 nextDescription = stringResource(R.string.flow_discoveryscreen_19),
-                summaryDescription = pageSummary,
+                showPageRatio = false,
             )
         } else {
             Row(
@@ -744,13 +795,13 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                 horizontalArrangement = Arrangement.spacedBy(v.spacingSmall, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                EsvText(pageSummary, style = v.captionTextStyle, color = v.colors.muted)
-                TextButton(
+                EsvText(stringResource(R.string.discovery_pages_none), style = v.captionTextStyle, color = v.colors.muted)
+                EsvChipButton(
+                    text = stringResource(R.string.flow_discoveryscreen_20),
                     onClick = controller::retry,
                     enabled = state.ready && !state.storageUnavailable && !state.nextPagePending && !DiscoveryPagerPolicy.sourcesExhausted(state.status),
-                    modifier = Modifier.heightIn(min = 34.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                ) { Text(stringResource(R.string.flow_discoveryscreen_20), style = esvChipStyle()) }
+                    minHeight = 32.dp,
+                )
             }
         }
     }
@@ -879,25 +930,55 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                 val addressLayout = discoveryResponsiveLayout(maxWidth.value, LocalDensity.current.fontScale, settings.columns, v.spacingSmall.value)
                 val addressDescription = stringResource(R.string.flow_address_description)
                 val openLabel = stringResource(if (siteSearchMode) R.string.discovery_site_mode_address_go else R.string.discovery_visual_address_go)
+                val clearTypedAddressLabel = stringResource(R.string.input_clear)
+                val clearTypedAddress: () -> Unit = {
+                    val clearedByGate = addressInput.clear(renderedAddressToken, addressActionCurrent(), renderedAddress.isNotEmpty()) { token ->
+                        addressToken = token
+                    }
+                    if (clearedByGate || (addressFieldEnabled() && renderedAddress.isNotEmpty())) {
+                        addressText = ""
+                        addressFeedback = null
+                        controller.clearRememberedAddressDraft()
+                    }
+                }
                 val AddressField: @Composable (Modifier) -> Unit = { modifier ->
                     DiscoveryCompactInputField(renderedAddress, onValueChange = { value ->
-                        addressInput.edit(addressActionCurrent()) { token ->
+                        val editedByGate = addressInput.edit(addressActionCurrent()) { token ->
                             addressToken = token; addressText = value.take(8193); controller.updateRememberedAddressDraft(addressText); addressFeedback = null
                         }
-                    }, enabled = addressActionCurrent(),
+                        if (!editedByGate && addressFieldEnabled()) {
+                            addressText = value.take(8193); controller.updateRememberedAddressDraft(addressText); addressFeedback = null
+                        }
+                    }, enabled = addressFieldEnabled(),
                         modifier = modifier.semantics { contentDescription = addressDescription },
                         leadingIcon = { DiscoveryGlyph(EsvGlyphs.link, Modifier.size(16.dp)) },
-                        placeholder = stringResource(if (siteSearchMode) R.string.discovery_site_mode_address_hint else R.string.discovery_visual_address_hint),
+                        placeholder = stringResource(if (siteSearchMode) R.string.discovery_site_mode_address_hint else R.string.disc_v8_mode1_address_hint),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = { openAddress() }),
-                        trailing = if (renderedAddress.isEmpty() || addressLayout.stackSearch) null else {
+                        trailing = if (renderedAddress.isEmpty()) null else {
                             {
                                 CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                                    IconButton(onClick = openAddress, enabled = renderedAddress.isNotEmpty() && addressActionCurrent(),
-                                        modifier = Modifier.size(32.dp)) {
-                                        Icon(EsvGlyphs.chevron, contentDescription = openLabel,
-                                            modifier = Modifier.size(18.dp),
-                                            tint = if (renderedAddress.isNotEmpty() && addressActionCurrent()) v.colors.accent else v.colors.muted)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = clearTypedAddress,
+                                            enabled = renderedAddress.isNotEmpty() && addressFieldEnabled(),
+                                            modifier = Modifier.size(28.dp),
+                                        ) {
+                                            Icon(
+                                                EsvGlyphs.close,
+                                                contentDescription = clearTypedAddressLabel,
+                                                modifier = Modifier.size(15.dp),
+                                                tint = v.colors.muted,
+                                            )
+                                        }
+                                        if (siteSearchMode && !addressLayout.stackSearch) {
+                                            IconButton(onClick = openAddress, enabled = renderedAddress.isNotBlank() && addressFieldEnabled(),
+                                                modifier = Modifier.size(30.dp)) {
+                                                Icon(EsvGlyphs.chevron, contentDescription = openLabel,
+                                                    modifier = Modifier.size(18.dp),
+                                                    tint = if (renderedAddress.isNotBlank() && addressFieldEnabled()) v.colors.accent else v.colors.muted)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -918,9 +999,18 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                         DiscoverySettingsButton()
                     }
                     EsvButton(stringResource(if (siteSearchMode) R.string.discovery_site_mode_address_button else R.string.discovery_address_open), onClick = openAddress,
-                        enabled = renderedAddress.isNotEmpty() && addressActionCurrent(), modifier = Modifier.fillMaxWidth())
+                        enabled = renderedAddress.isNotBlank() && addressFieldEnabled(), modifier = Modifier.fillMaxWidth())
                 } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
                     AddressField(Modifier.weight(1f))
+                    if (!siteSearchMode) {
+                        EsvChipButton(
+                            text = stringResource(R.string.discovery_address_open),
+                            onClick = openAddress,
+                            enabled = renderedAddress.isNotBlank() && addressFieldEnabled(),
+                            accent = true,
+                            minHeight = 32.dp,
+                        )
+                    }
                     DiscoveryIncognitoChip(
                         active = discoveryIncognito,
                         enabled = active,
@@ -958,10 +1048,23 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                             }
                         }
                     },
-                    placeholder = stringResource(if (siteSearchMode) R.string.discovery_site_mode_query_hint else R.string.flow_discoveryscreen_4))
+                    placeholder = stringResource(if (siteSearchMode) R.string.discovery_site_mode_query_hint else R.string.disc_v8_mode1_query_hint))
               }
-              val searchLabel = stringResource(if (siteSearchMode) R.string.discovery_site_mode_search_button else if (newTab) R.string.ui_search_videos else R.string.ui_search)
-              val searchEnabled = if (siteSearchMode) editable && draft.query.isNotBlank() else canSearch
+              val mode1BrowseOnlyReady = !siteSearchMode && draft.query.isBlank() &&
+                  renderedAddress.isNotBlank() && addressFieldEnabled()
+              val searchLabel = stringResource(
+                  when {
+                      siteSearchMode -> R.string.discovery_site_mode_search_button
+                      mode1BrowseOnlyReady -> R.string.disc_v8_open_webpage_btn
+                      newTab -> R.string.ui_search_videos
+                      else -> R.string.ui_search
+                  },
+              )
+              val searchEnabled = when {
+                  siteSearchMode -> editable && (draft.query.isNotBlank() || renderedAddress.isNotBlank())
+                  mode1BrowseOnlyReady -> true
+                  else -> canSearch
+              }
               if (layout.stackSearch) Column(verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall)) {
                 QueryField(Modifier.fillMaxWidth())
                 EsvCompactPrimaryButton(searchLabel, onClick = { search() }, enabled = searchEnabled, modifier = Modifier.fillMaxWidth())
@@ -970,30 +1073,13 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                 if (paneLayout.split) {
                     EsvCompactPrimaryButton(searchLabel, onClick = { search() }, enabled = searchEnabled)
                 } else {
-                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                        val visual = if (searchEnabled) v.buttonNormal else v.buttonDisabled
-                        Button(
-                            onClick = { search() },
-                            enabled = searchEnabled,
-                            shape = RoundedCornerShape(v.buttonCorner),
-                            elevation = null,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = visual.background,
-                                contentColor = visual.foreground,
-                                disabledContainerColor = v.buttonDisabled.background,
-                                disabledContentColor = v.buttonDisabled.foreground,
-                            ),
-                            contentPadding = PaddingValues(horizontal = v.spacingCompact, vertical = 2.dp),
-                            modifier = Modifier.height(32.dp),
-                        ) {
-                            Text(
-                                text = searchLabel,
-                                style = esvCompactButtonStyle().copy(color = visual.foreground),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+                    EsvChipButton(
+                        text = searchLabel,
+                        onClick = { search() },
+                        enabled = searchEnabled,
+                        accent = true,
+                        minHeight = 32.dp,
+                    )
                 }
               }
             }
@@ -1086,8 +1172,10 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             }
             if (headerMode == DiscoveryHeaderMode.COLLAPSED) DiscoveryCollapsedHeader(state.profile.query) {
                 headerExpandedFor = state.profile.queryKey }
-            if (headerMode == DiscoveryHeaderMode.EXPANDED) TextButton(onClick = { headerExpandedFor = null },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.discovery_header_collapse)) }
+            if (headerMode == DiscoveryHeaderMode.EXPANDED) EsvChipButton(
+                text = stringResource(R.string.discovery_header_collapse),
+                onClick = { headerExpandedFor = null },
+            )
 
             }
             // Outside headerScroll so the candidate switcher is never clipped by headerCap.
@@ -1137,6 +1225,9 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                             if (mode2Interactive) {
                                 onLink(item.pageUrl)
                             }
+                        },
+                        onLongClickItem = { item ->
+                            requestBlacklistConfirm(item.pageUrl, item.title)
                         },
                         thumbnailFor = controller.mode2SiteController::thumbnailFor,
                         hasInputsToClear = renderedAddress.isNotEmpty() || draft.query.isNotBlank(),
@@ -1201,14 +1292,17 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                         },
                         onIncognito = { discoveryIncognito = !discoveryIncognito },
                         incognitoActive = discoveryIncognito,
+                        onResumeBrowser = if (hasOpenBrowserPage) onBrowser else null,
                     )
                     DiscoveryRecentSearches(recentQueries.queries, enabled = editable,
                         onPick = { editText(DiscoveryFilterTextField.QUERY, it) }, onClear = recentQueries::clear)
                     // The full options surface stays reachable before any search (sources, filters, history controls).
-                    TextButton(onClick = { options = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(EsvGlyphs.filter, contentDescription = null, Modifier.size(v.iconSize), tint = v.colors.accent)
-                        Text(stringResource(R.string.discovery_visual_more_options), modifier = Modifier.padding(start = v.spacingExtraSmall))
-                    }
+                    EsvSecondaryButton(
+                        text = stringResource(R.string.discovery_visual_more_options),
+                        onClick = { options = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = EsvGlyphs.filter,
+                    )
                     if (bodyState != DiscoveryBodyState.IDLE) discoveryBodyText(bodyState)?.let { bodyText ->
                         Column(Modifier.fillMaxWidth().background(v.colors.surface, RoundedCornerShape(v.cardCorner))
                             .border(v.borderWidth, esvCardBorderColor(), RoundedCornerShape(v.cardCorner))
@@ -1254,6 +1348,17 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
                         DiscoveryBodyState.RESTORING,
                     )
                     if (!isSearchingBody) FlowRow(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+                    if (!state.demo && state.profile.query.isNotBlank() && !state.saveActive && !state.recordingActive &&
+                        !DiscoveryPagerPolicy.sourcesExhausted(state.status) &&
+                        bodyState in setOf(DiscoveryBodyState.EXHAUSTED, DiscoveryBodyState.BACKOFF, DiscoveryBodyState.SUSPENDED)
+                    ) {
+                        EsvCompactPrimaryButton(
+                            stringResource(if (controller.searchMorePending) R.string.disc_mode1_searching_more else R.string.disc_mode1_search_more_btn),
+                            onClick = controller::searchMore,
+                            enabled = active && state.ready && !state.storageUnavailable && !controller.filterSearchPending && !controller.searchMorePending,
+                            icon = EsvGlyphs.search,
+                        )
+                    }
                     discoveryBodyRecovery(bodyState)?.let { recovery ->
                         if (!(bodyState in DISCOVERY_EMPTY_RESULT_STATES && recovery == DiscoveryBodyRecovery.EDIT_FILTERS)) {
                             EsvButton(stringResource(discoveryBodyRecoveryLabel(recovery)), onClick = {
@@ -1353,12 +1458,56 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             Column(Modifier.fillMaxWidth().heightIn(max = paneLayout.footerMaxHeightDp.dp).verticalScroll(pagerScroll)) {
 
             if (!siteSearchMode) {
+            val hasActiveResultOrCandidateBody = bodyState == DiscoveryBodyState.CONTENT ||
+                bodyState == DiscoveryBodyState.PENDING_CANDIDATES
+            val onLastOrUnmaterializedPage = state.materializedPages == 0 ||
+                state.pageIndex == state.materializedPages - 1
             if (state.nextPagePending) {
                 EsvText(stringResource(R.string.discovery_page_waiting), style = v.captionTextStyle)
                 EsvSecondaryButton(stringResource(R.string.discovery_page_cancel), onClick = { controller.cancelNextPage(state.controlTarget) })
-            } else if (bodyState == DiscoveryBodyState.CONTENT && DiscoveryPagerPolicy.sourcesExhausted(state.status)) {
+            } else if (hasActiveResultOrCandidateBody && (controller.searchMorePending || state.status?.state == DiscoveryState.FILLING)) {
+                EsvCompactPrimaryButton(
+                    stringResource(R.string.disc_mode1_searching_more),
+                    onClick = {},
+                    enabled = false,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    icon = EsvGlyphs.search,
+                )
+            } else if (hasActiveResultOrCandidateBody && DiscoveryPagerPolicy.sourcesExhausted(state.status)) {
                 // An empty body already states why; this footer line only accompanies visible results.
                 EsvText(stringResource(R.string.discovery_pages_exhausted), style = v.captionTextStyle)
+            } else if (hasActiveResultOrCandidateBody && !state.demo && state.profile.query.isNotBlank() &&
+                onLastOrUnmaterializedPage && !state.saveActive && !state.recordingActive
+            ) {
+                val canSearchMore = state.ready && !state.storageUnavailable &&
+                    !DiscoveryPagerPolicy.sourcesExhausted(state.status) &&
+                    (state.materializedPages == 0 ||
+                        DiscoveryPagerPolicy.canAdvance(state.pageIndex, state.materializedPages, state.status) ||
+                        hasStaleOsSignals(state.osPower))
+                if (canSearchMore) {
+                    val moreDelta = controller.searchMoreResultDelta
+                    if (moreDelta != null) {
+                        EsvText(
+                            text = if (moreDelta > 0) stringResource(R.string.disc_mode1_search_more_added, moreDelta)
+                            else stringResource(R.string.disc_mode1_search_more_no_new),
+                            style = v.captionTextStyle,
+                            color = if (moreDelta > 0) v.colors.accent else v.colors.muted,
+                        )
+                    }
+                    EsvCompactPrimaryButton(
+                        stringResource(R.string.disc_mode1_search_more_btn),
+                        onClick = {
+                            if (state.materializedPages > 0 && state.results.size >= settings.pageSize) {
+                                controller.movePage(1, state.controlTarget, state.pageIndex)
+                            } else {
+                                controller.searchMore()
+                            }
+                        },
+                        enabled = true,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        icon = EsvGlyphs.search,
+                    )
+                }
             }
             }
 
@@ -1474,6 +1623,7 @@ internal fun DiscoveryScreen(controller: AndroidDiscoveryController, settings: D
             runtime = ordinaryHistory,
             onOpenUrl = { url -> onLink(url) },
             onDismiss = { historySheetOpen = false },
+            hasResidualSession = hasOpenBrowserPage,
         )
     }
     if (bookmarksSheetOpen && bookmarks != null) {
@@ -1510,6 +1660,10 @@ private val RETAINED_DISCOVERY_OPTION_STRING_IDS = intArrayOf(
     R.string.discovery_copy_44,
     R.string.discovery_copy_53,
     R.string.discovery_copy_54,
+    R.string.discovery_pages_materialized,
+    R.string.discovery_site_mode_page_summary,
+    R.string.discovery_visual_address_hint,
+    R.string.flow_discoveryscreen_4,
     R.string.flow_discoveryscreen_7,
 )
 private data class BlacklistConfirmTarget(val domain: String, val title: String?)

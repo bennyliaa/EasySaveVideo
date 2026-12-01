@@ -8,16 +8,26 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.easysavevideo.core.model.BrowserContextRef
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+
+sealed interface HistoryPurgeEvent {
+    data object ClearedAll : HistoryPurgeEvent
+    data class RemovedItem(val address: String) : HistoryPurgeEvent
+}
 
 /** Process owner: Activity detach never closes the controller or creates another disk writer.
  * Retention is enforced on startup, foreground/list refresh and accepted visits. There is no
  * periodic/background alarm or promise of exact-time deletion while the app is inactive. */
 class AndroidHistoryRuntime private constructor(context: Context) {
     var state by mutableStateOf(HistoryState()); private set
+    var purgeSequence by mutableStateOf(0L); private set
+    var lastPurgeEvent: HistoryPurgeEvent? = null; private set
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val navigation = HistoryNavigationGate()
+    private val purgeListeners = CopyOnWriteArrayList<(HistoryPurgeEvent) -> Unit>()
+    private var pendingPurgeCandidate: HistoryPurgeEvent? = null
     private var slowCallback: Runnable? = null
     private var watchedOperation: Long? = null
     private val controller = HistoryController(AndroidHistoryStorage(context), navigation,
@@ -28,7 +38,24 @@ class AndroidHistoryRuntime private constructor(context: Context) {
             check(main.post { result(); watch() })
         },
         newId = { UUID.randomUUID().toString() }, now = System::currentTimeMillis,
-        changed = { state = it })
+        changed = { nextState ->
+            state = nextState
+            when (nextState.notice) {
+                HistoryNotice.CLEARED -> {
+                    pendingPurgeCandidate = null
+                    dispatchPurgeEvent(HistoryPurgeEvent.ClearedAll)
+                }
+                HistoryNotice.REMOVED -> {
+                    val removed = pendingPurgeCandidate as? HistoryPurgeEvent.RemovedItem
+                    pendingPurgeCandidate = null
+                    if (removed != null) dispatchPurgeEvent(removed)
+                }
+                HistoryNotice.UNAVAILABLE, HistoryNotice.STALE_LIST -> {
+                    pendingPurgeCandidate = null
+                }
+                else -> Unit
+            }
+        })
 
     init { load() }
     fun load() { requireMain(); controller.load(); watch() }
@@ -36,9 +63,33 @@ class AndroidHistoryRuntime private constructor(context: Context) {
     fun addressForOpen(token: HistoryRowToken): String? { requireMain(); return controller.addressForOpen(token) }
     fun requestRemove(token: HistoryRowToken): HistoryClearConfirmation? { requireMain(); return controller.requestRemove(token) }
     fun requestClear(): HistoryClearConfirmation? { requireMain(); return controller.requestClear() }
-    fun cancel(confirmation: HistoryClearConfirmation) { requireMain(); controller.cancel(confirmation) }
-    fun confirm(confirmation: HistoryClearConfirmation) { requireMain(); controller.confirm(confirmation); watch() }
+    fun cancel(confirmation: HistoryClearConfirmation) {
+        requireMain()
+        pendingPurgeCandidate = null
+        controller.cancel(confirmation)
+    }
+    fun confirm(confirmation: HistoryClearConfirmation) {
+        requireMain()
+        pendingPurgeCandidate = if (confirmation.clearsAll) {
+            HistoryPurgeEvent.ClearedAll
+        } else {
+            confirmation.item?.address?.let(HistoryPurgeEvent::RemovedItem)
+        }
+        controller.confirm(confirmation)
+        watch()
+    }
     fun dismissNotice() { requireMain(); controller.dismissNotice() }
+
+    fun addPurgeListener(listener: (HistoryPurgeEvent) -> Unit): AutoCloseable {
+        purgeListeners.add(listener)
+        return AutoCloseable { purgeListeners.remove(listener) }
+    }
+
+    private fun dispatchPurgeEvent(event: HistoryPurgeEvent) {
+        lastPurgeEvent = event
+        purgeSequence++
+        purgeListeners.forEach { listener -> listener(event) }
+    }
 
     internal fun recorder(context: BrowserContextRef, view: Any): HistoryRecordingAdapter {
         requireMain()

@@ -11,11 +11,11 @@ class EntitlementExplanationTest {
         at:Long?=100,until:Long?=null)=EntitlementSnapshot(1,grants,at,until,source)
     private fun status(s:EntitlementSnapshot,feature:Feature,now:Long=200)=
         explainEntitlements(s,now,false).features.single{it.feature==feature}.entitlement
-    @Test fun plannedGroupsHaveOnlyTheEightPaidFeaturesAndNoInventedProductIds() {
+    @Test fun plannedGroupsHaveOnlyTheNinePaidFeaturesAndNoInventedProductIds() {
         assertEquals(3,PlannedEntitlementModule.entries.size)
         val features=PlannedEntitlementModule.entries.flatMap{it.features}
-        assertEquals(8,features.size);assertEquals(8,features.toSet().size)
-        assertEquals(setOf(Feature.PROVIDER_PLUS,Feature.STREAM_SAVE,Feature.RECORD_SAVE,Feature.SEGMENT_RECORDING,
+        assertEquals(9,features.size);assertEquals(9,features.toSet().size)
+        assertEquals(setOf(Feature.PROVIDER_PLUS,Feature.DIRECT_SAVE,Feature.STREAM_SAVE,Feature.RECORD_SAVE,Feature.SEGMENT_RECORDING,
             Feature.REGION_RECORDING,Feature.VIDEO_CROP,Feature.VIDEO_MERGE,Feature.VIDEO_COMPRESS),features.toSet())
     }
     @Test fun unknownAndUnavailableSourceNeverDisplaySatisfiedEvenWithActiveGrants() {
@@ -121,7 +121,7 @@ class EntitlementExplanationTest {
         assertEquals(60_000L,entitlementExplanationDelay(Long.MAX_VALUE,Long.MIN_VALUE))
     }
     @Test fun displayedSatisfiedMatchesProductionGateAcrossEveryPaidGrantCombination() {
-        val paid=all.filter{it.entitlementId !in setOf(EntitlementId.DIRECT_SAVE,EntitlementId.VAULT)}
+        val paid=all.filter{it.entitlementId != EntitlementId.VAULT}
         val gate=FeatureGate()
         for(mask in 0 until (1 shl paid.size)) {
             val grants=paid.filterIndexed{index,_->mask and (1 shl index)!=0}

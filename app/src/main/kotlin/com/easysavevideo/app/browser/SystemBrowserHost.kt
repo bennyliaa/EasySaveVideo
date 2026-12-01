@@ -20,6 +20,7 @@ import com.easysavevideo.app.browser.gecko.GeckoBridgeProtocol
 import com.easysavevideo.app.browser.gecko.GeckoRuntimeOwner
 import com.easysavevideo.app.browser.gecko.GeckoSessionBridgeListener
 import com.easysavevideo.app.browser.history.AndroidHistoryRuntime
+import com.easysavevideo.app.browser.history.HistoryPurgeEvent
 import com.easysavevideo.app.browser.history.HistoryRecordingAdapter
 import com.easysavevideo.app.browser.privacy.*
 import com.easysavevideo.app.discovery.*
@@ -32,6 +33,7 @@ import com.easysavevideo.app.save.SaveInspectionPage
 import com.easysavevideo.app.save.authenticationOriginInteractionCurrent
 import com.easysavevideo.core.domain.BrowserSessionController
 import com.easysavevideo.core.model.*
+import com.easysavevideo.discovery.DownloadedPageUrlNormalizer
 import com.easysavevideo.discovery.PageSnapshot
 import com.easysavevideo.discovery.VideoSearchResult
 import org.mozilla.geckoview.AllowOrDeny
@@ -391,6 +393,8 @@ class SystemBrowserHost(
         val inTabBackStack: ArrayDeque<String> = ArrayDeque(),
         var pendingBackTargetUrl: String? = null,
         var preStartOriginUrl: String? = null,
+        var lastUserTouchAtMillis: Long = 0L,
+        var userNavigatedInSession: Boolean = false,
         var settleLoadedIfReady: (() -> Unit)? = null,
         val originCookies: MutableMap<String, String> = HashMap(),
     ) {
@@ -398,10 +402,13 @@ class SystemBrowserHost(
             get() {
                 if (rawCanGoBack) {
                     val floor = backFloorMinIndex ?: return true
-                    if (!awaitingListLanding) {
-                        if (floor <= 0) return true
+                    if (userNavigatedInSession && !awaitingListLanding) {
                         val currentIdx = lastSessionState?.currentIndex
-                        if (currentIdx != null && currentIdx > floor) return true
+                        if (currentIdx == null) {
+                            if (floor <= 0) return true
+                        } else if (currentIdx > floor) {
+                            return true
+                        }
                     }
                 }
                 return inTabBackStack.isNotEmpty()
@@ -1154,10 +1161,15 @@ class SystemBrowserHost(
         }
     }
 
+    private var historyPurgeSubscription: AutoCloseable? = null
+
     init {
         geckoOwner.warmUp()
         privateRuntime.recover()
         newTab(userAction = false)
+        historyPurgeSubscription = ordinaryHistory?.addPurgeListener { event ->
+            handleOrdinaryHistoryPurge(event)
+        }
         handler.postDelayed(timeout, 1_000)
     }
 
@@ -1173,6 +1185,10 @@ class SystemBrowserHost(
     fun restore(checkpoint: BrowserSessionCheckpoint?) {
         requireMain()
         if (checkpoint == null || hasUserInteracted || !canAct() || privateMode) return
+        if (ordinaryHistory?.state?.let { it.ready && it.items.isEmpty() } == true) {
+            clearOrdinaryBrowsingSession()
+            return
+        }
         invalidateDiscoveryOrigin(); challengeThirdPartyCookieHint = false
         ordinaryController.state.tabs.map { it.context.tabId }.forEach { id -> ordinaryController.closeTab(id)?.let(::destroy) }
         ordinaryController.restore(checkpoint) { UUID.randomUUID().toString() }
@@ -1265,6 +1281,8 @@ class SystemBrowserHost(
                 fresh.inTabBackStack.clear()
                 fresh.pendingBackTargetUrl = null
                 fresh.preStartOriginUrl = null
+                fresh.lastUserTouchAtMillis = 0L
+                fresh.userNavigatedInSession = false
                 if (listFloorAnchor) {
                     fresh.preListSessionState = null
                     fresh.backFloorMinIndex = 0
@@ -1324,6 +1342,8 @@ class SystemBrowserHost(
                         fresh.inTabBackStack.clear()
                         fresh.pendingBackTargetUrl = null
                         fresh.preStartOriginUrl = null
+                        fresh.lastUserTouchAtMillis = 0L
+                        fresh.userNavigatedInSession = false
                         fresh.preListSessionState = null
                         fresh.backFloorMinIndex = 0
                         fresh.awaitingListLanding = true
@@ -1360,6 +1380,105 @@ class SystemBrowserHost(
 
     fun acceptBookmarkPage(expected: BookmarkPageToken?): BookmarkPageToken? =
         BookmarkPolicy.accept(expected, bookmarkPage())
+
+    private fun handleOrdinaryHistoryPurge(event: HistoryPurgeEvent) {
+        when (event) {
+            HistoryPurgeEvent.ClearedAll -> clearOrdinaryBrowsingSession()
+            is HistoryPurgeEvent.RemovedItem -> purgeRemovedOrdinaryHistoryAddress(event.address)
+        }
+    }
+
+    /**
+     * Completely resets all open ordinary tabs, live WebView sessions, back/forward state,
+     * and persisted tab checkpoint when the user clears all browsing history.
+     */
+    internal fun clearOrdinaryBrowsingSession() {
+        requireMain()
+        if (closed || closing) return
+        invalidateDiscoveryOrigin()
+        if (!privateMode) {
+            challengeThirdPartyCookieHint = false
+            cancelTransientMediaProbes()
+            if (fullScreenView != null) {
+                try { hideFullscreen() } catch (_: Exception) { }
+            }
+        }
+        history.clear()
+        ordinaryController.state.tabs.map { it.context.tabId }.forEach { id ->
+            ordinaryController.closeTab(id)?.let(::destroy)
+        }
+        if (ordinaryController.state.tabs.isEmpty()) {
+            ordinaryController.openTab(UUID.randomUUID().toString(), UUID.randomUUID().toString(), incognito = false)
+        }
+        interactionChanged()
+        publish(persist = true)
+    }
+
+    /**
+     * Scrubs a single deleted history URL from open ordinary tabs, in-tab back stacks,
+     * serialized GeckoSession states, and persisted checkpoints so "Return to Page" or Back cannot resurrect it.
+     */
+    internal fun purgeRemovedOrdinaryHistoryAddress(removedAddress: String) {
+        requireMain()
+        if (closed || closing) return
+        val normalizedRemoved = DownloadedPageUrlNormalizer.normalize(removedAddress) ?: removedAddress.trim().trimEnd('/')
+        fun matchesRemoved(candidate: String?): Boolean {
+            if (candidate.isNullOrBlank()) return false
+            val normCand = DownloadedPageUrlNormalizer.normalize(candidate) ?: candidate.trim().trimEnd('/')
+            return normCand == normalizedRemoved || candidate.trim().trimEnd('/') == removedAddress.trim().trimEnd('/')
+        }
+
+        var changedAny = false
+        val tabsSnapshot = ordinaryController.state.tabs.toList()
+        for (tab in tabsSnapshot) {
+            val tabId = tab.context.tabId
+            val liveEntry = entries[tabId]?.takeIf { it.session == null }
+            if (matchesRemoved(tab.address?.value) || matchesRemoved(liveEntry?.currentUrl)) {
+                if (tabId == ordinaryController.state.selectedTabId && !privateMode) {
+                    challengeThirdPartyCookieHint = false
+                    if (fullScreenView != null) {
+                        try { hideFullscreen() } catch (_: Exception) { }
+                    }
+                }
+                history.remove(tabId)
+                ordinaryController.closeTab(tabId)?.let(::destroy)
+                changedAny = true
+                continue
+            }
+            if (liveEntry != null) {
+                val removedFromStack = liveEntry.inTabBackStack.removeAll { matchesRemoved(it) }
+                val sessionSerialized = liveEntry.lastSessionState?.toString()
+                val sessionMentions = sessionSerialized != null && (
+                    removedAddress in sessionSerialized || normalizedRemoved in sessionSerialized
+                    )
+                if (removedFromStack || sessionMentions) {
+                    if (sessionMentions) {
+                        history.remove(tabId)
+                        liveEntry.lastSessionState = null
+                        liveEntry.rawCanGoBack = false
+                        liveEntry.canGoForward = false
+                    }
+                    syncHistoryCapabilities(liveEntry)
+                    changedAny = true
+                }
+            }
+            val savedSerialized = history[tabId]
+            if (savedSerialized != null && (removedAddress in savedSerialized || normalizedRemoved in savedSerialized)) {
+                history.remove(tabId)
+                changedAny = true
+            }
+        }
+        if (ordinaryController.state.tabs.isEmpty()) {
+            ordinaryController.openTab(UUID.randomUUID().toString(), UUID.randomUUID().toString(), incognito = false)
+            changedAny = true
+        }
+        if (changedAny) {
+            invalidateDiscoveryOrigin()
+            interactionChanged()
+            publish(persist = true)
+            if (!privateMode) resumeSelectedView(allowRehydrate = true)
+        }
+    }
 
     /** Origin authority is process-local and never restored with tab addresses or history. */
     fun openDiscoveryResult(target: DiscoveryControlTarget, page: PageSnapshot, result: VideoSearchResult): Boolean {
@@ -1542,6 +1661,7 @@ class SystemBrowserHost(
         if (delta < 0) {
             if (floor != null && targetIndex != null && targetIndex >= 0 && targetIndex <= floor) {
                 old.inTabBackStack.clear()
+                old.userNavigatedInSession = false
             } else if (old.inTabBackStack.isNotEmpty()) {
                 old.inTabBackStack.removeLast()
             }
@@ -1569,11 +1689,13 @@ class SystemBrowserHost(
         val existing = entries[tab.context.tabId]?.takeIf { it.session == null && entryLive(it) }
         val preservedFloor = existing?.backFloorMinIndex
         val preservedBackStack = existing?.inTabBackStack?.toList().orEmpty()
+        val preservedUserNavigated = existing?.userNavigatedInSession == true
         val request = owner.reload(tab.context.tabId, operation()) ?: return
         loadOwned(request, if (tab.incognito) privateNavigation[tab.context.tabId]?.index?.takeIf { it >= 0 } else null)
-        if (preservedFloor != null || preservedBackStack.isNotEmpty()) {
+        if (preservedFloor != null || preservedBackStack.isNotEmpty() || preservedUserNavigated) {
             entries[tab.context.tabId]?.takeIf { it.session == null && entryLive(it) }?.let { fresh ->
                 if (preservedFloor != null) fresh.backFloorMinIndex = preservedFloor
+                fresh.userNavigatedInSession = preservedUserNavigated
                 if (preservedBackStack.isNotEmpty()) {
                     fresh.inTabBackStack.clear()
                     fresh.inTabBackStack.addAll(preservedBackStack)
@@ -1614,12 +1736,21 @@ class SystemBrowserHost(
         return entries[tab.context.tabId]?.takeIf { it.context == tab.context && isSelected(it) && entryLive(it) }?.view
     }
 
+    private fun hasRecentUserInteraction(
+        entry: Entry,
+        hasUserGesture: Boolean,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): Boolean = hasUserGesture || (entry.lastUserTouchAtMillis > 0L && nowMillis - entry.lastUserTouchAtMillis in 0L..2_500L)
+
     private fun nativeGeckoCanGoBack(entry: Entry): Boolean {
         if (!entry.rawCanGoBack) return false
         val floor = entry.backFloorMinIndex ?: return true
-        if (entry.awaitingListLanding) return false
-        if (floor <= 0) return true
-        val currentIdx = entry.lastSessionState?.currentIndex ?: return false
+        if (!entry.userNavigatedInSession || entry.awaitingListLanding) return false
+        val currentIdx = entry.lastSessionState?.currentIndex
+        if (currentIdx == null) {
+            if (floor <= 0) return true
+            return false
+        }
         return currentIdx > floor
     }
 
@@ -1632,12 +1763,11 @@ class SystemBrowserHost(
         targetUrl: String,
     ): String? {
         if (entry.session != null) return null
+        if (!hasRecentUserInteraction(entry, hasUserGesture)) return null
         val ready = existingTab?.loadState == BrowserLoadState.READY
         val committedLoading = existingTab?.loadState == BrowserLoadState.LOADING && entry.locationCommittedAtMillis > 0L
         val preStartOrigin = entry.preStartOriginUrl?.takeIf { hasUserGesture || entry.domInteractiveAtMillis > 0L }
         if (!ready && !committedLoading && preStartOrigin == null) return null
-        if (entry.awaitingListLanding && !ready && !hasUserGesture && entry.domInteractiveAtMillis == 0L) return null
-        if (!ready && !hasUserGesture && entry.domInteractiveAtMillis == 0L) return null
         val candidate = if (ready) {
             (existingUrl ?: existingTab?.address?.value)?.let { raw ->
                 verifiedMainAddress(entry, raw)?.value ?: BrowserInputPolicy.address(raw)?.value
@@ -1682,6 +1812,9 @@ class SystemBrowserHost(
                 if (old.inTabBackStack.lastOrNull() == targetBackAddress.value) {
                     old.inTabBackStack.removeLast()
                 }
+                if (old.inTabBackStack.isEmpty() && (old.backFloorMinIndex == null || (old.lastSessionState?.currentIndex ?: 0) <= (old.backFloorMinIndex ?: 0))) {
+                    old.userNavigatedInSession = false
+                }
                 old.pendingBackTargetUrl = null
                 challengeThirdPartyCookieHint = false
                 syncHistoryCapabilities(old)
@@ -1710,6 +1843,7 @@ class SystemBrowserHost(
             fresh.inTabBackStack.addAll(remainingStack)
             fresh.pendingBackTargetUrl = null
             fresh.preListSessionState = null
+            fresh.userNavigatedInSession = remainingStack.isNotEmpty()
             if (preservedFloor != null && remainingStack.isEmpty()) {
                 fresh.backFloorMinIndex = 0
                 fresh.awaitingListLanding = true
@@ -2220,8 +2354,13 @@ class SystemBrowserHost(
                 }
             }
             view.setOnTouchListener { _, event ->
-                if (event.actionMasked == MotionEvent.ACTION_UP && entryLive(entry) && isSelected(entry)) {
-                    notifyVideoPresenceInteraction()
+                if (entryLive(entry) && isSelected(entry)) {
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_UP) {
+                        entry.lastUserTouchAtMillis = System.currentTimeMillis()
+                    }
+                    if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        notifyVideoPresenceInteraction()
+                    }
                 }
                 false
             }
@@ -2604,11 +2743,18 @@ class SystemBrowserHost(
                 entry.hasConfirmedMediaCue = false
                 entry.locationCommittedAtMillis = 0L
                 entry.domInteractiveAtMillis = 0L
+                val userInitiatedLoad = !request.isRedirect && hasRecentUserInteraction(entry, request.hasUserGesture)
                 entry.pendingNavFromCommittedUrl = priorCommittedUrl
                 entry.pendingNavStartedAtMillis = System.currentTimeMillis()
-                if (entry.awaitingListLanding && (request.hasUserGesture || existingTab?.loadState == BrowserLoadState.READY || inTabOriginUrl != null)) {
-                    entry.awaitingListLanding = false
-                    entry.preListSessionState = null
+                if (userInitiatedLoad) {
+                    entry.userNavigatedInSession = true
+                    if (entry.awaitingListLanding) {
+                        entry.awaitingListLanding = false
+                        entry.preListSessionState = null
+                        entry.listLandingPageStopped = false
+                    }
+                } else if (entry.backFloorMinIndex != null && !entry.userNavigatedInSession) {
+                    entry.awaitingListLanding = true
                     entry.listLandingPageStopped = false
                 }
                 mediaCueStore.clearTab(entry.context.tabId)
@@ -2673,6 +2819,7 @@ class SystemBrowserHost(
                             entry.domInteractiveAtMillis = 0L
                             entry.pendingNavFromCommittedUrl = priorCommittedUrl
                             entry.pendingNavStartedAtMillis = System.currentTimeMillis()
+                            entry.userNavigatedInSession = true
                             if (entry.awaitingListLanding) {
                                 entry.awaitingListLanding = false
                                 entry.preListSessionState = null
@@ -2729,7 +2876,11 @@ class SystemBrowserHost(
                     val matchedBack = entry.pendingBackTargetUrl == url || entry.inTabBackStack.lastOrNull() == url
                     if (matchedBack) {
                         recordSameDocumentBackIfMatched(entry, url)
-                    } else {
+                        if (entry.inTabBackStack.isEmpty() && (entry.backFloorMinIndex == null || (entry.lastSessionState?.currentIndex ?: 0) <= (entry.backFloorMinIndex ?: 0))) {
+                            entry.userNavigatedInSession = false
+                        }
+                    } else if (hasRecentUserInteraction(entry, hasUserGesture)) {
+                        entry.userNavigatedInSession = true
                         if (entry.awaitingListLanding) {
                             entry.awaitingListLanding = false
                             entry.preListSessionState = null
@@ -2739,6 +2890,9 @@ class SystemBrowserHost(
                             pushInTabBackOrigin(entry, previousUrl, url)
                             syncHistoryCapabilities(entry)
                         }
+                    } else if (entry.backFloorMinIndex != null && !entry.userNavigatedInSession) {
+                        entry.awaitingListLanding = true
+                        entry.listLandingPageStopped = true
                     }
                 }
                 // Same-document SPA update on a READY page.
@@ -2825,11 +2979,14 @@ class SystemBrowserHost(
                 if (!entryLive(entry)) return
                 val tabBeforeStart = entry.owner.state.tabs.firstOrNull { it.context == entry.context }
                 val previousUrl = entry.currentUrl
+                val userInitiatedStart = hasRecentUserInteraction(entry, false)
                 val settledListOrigin = entry.awaitingListLanding &&
                     entry.listLandingPageStopped &&
-                    tabBeforeStart?.loadState == BrowserLoadState.READY
+                    tabBeforeStart?.loadState == BrowserLoadState.READY &&
+                    userInitiatedStart
                 val restoredInTabOrigin = if (
                     entry.session == null &&
+                    userInitiatedStart &&
                     (!entry.awaitingListLanding || settledListOrigin) &&
                     entry.pendingBackTargetUrl != address.value &&
                     tabBeforeStart?.loadState == BrowserLoadState.READY &&
@@ -2839,6 +2996,12 @@ class SystemBrowserHost(
                     BrowserInputPolicy.address(previousUrl)?.value
                 } else {
                     null
+                }
+                if (userInitiatedStart && restoredInTabOrigin != null) {
+                    entry.userNavigatedInSession = true
+                } else if (!userInitiatedStart && entry.backFloorMinIndex != null && !entry.userNavigatedInSession) {
+                    entry.awaitingListLanding = true
+                    entry.listLandingPageStopped = false
                 }
                 entry.preStartOriginUrl = if (
                     entry.session == null &&
@@ -3310,6 +3473,7 @@ class SystemBrowserHost(
         cancelTransientMediaProbes()
         cancelPrivateOpening(); exitPrivateSession()
         closed = true; cancelTransientMediaProbes(); authenticationDocuments.clear(); mediaCueStore.clearAll()
+        historyPurgeSubscription?.close(); historyPurgeSubscription = null
         try { jsDialogs.cancel() } catch (_: Exception) { }
         videoPresenceController.close(); handler.removeCallbacks(timeout)
         try { cancelFiles() } catch (_: Exception) { }

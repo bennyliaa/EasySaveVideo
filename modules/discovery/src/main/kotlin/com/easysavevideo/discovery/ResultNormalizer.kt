@@ -11,6 +11,7 @@ object ResultNormalizer {
     private val BILIBILI_HOSTS = setOf("bilibili.com", "www.bilibili.com", "m.bilibili.com")
     private val YOUTUBE_ID_REGEX = Regex("[A-Za-z0-9_-]{1,64}")
     private val BILIBILI_BV_REGEX = Regex("BV[A-Za-z0-9]{4,32}")
+    private val MSN_VI_REGEX = Regex("vi-[A-Za-z0-9_-]{6,32}")
     private val UUID_REGEX = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
     private val PART_INDEX_REGEX = Regex("[0-9]{1,4}")
 
@@ -117,7 +118,15 @@ object ResultNormalizer {
         val path = uri.rawPath.orEmpty()
         return extractYouTubeAlias(host, path, uri.rawQuery)
             ?: extractBilibiliAlias(host, path, uri.rawQuery)
+            ?: extractMsnVideoAlias(host, path)
             ?: extractPeerTubeAlias(scheme, host, path)
+    }
+
+    private fun extractMsnVideoAlias(host: String, path: String): SiteAlias? {
+        if (host != "msn.com" && host != "www.msn.com") return null
+        val tail = path.trimEnd('/').substringAfterLast('/')
+        if (!MSN_VI_REGEX.matches(tail)) return null
+        return SiteAlias(namespace = "msn", videoId = tail, aliasUrls = emptySet())
     }
 
     private fun extractYouTubeAlias(host: String, path: String, rawQuery: String?): SiteAlias? {

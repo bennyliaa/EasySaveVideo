@@ -486,6 +486,13 @@ class SessionCandidateAdmissionTest {
             assertEquals(SessionAdmissionStatus.INACTIVE, f.admission.status())
             coordinator.requestMore()
             assertEquals(SessionAdmissionStatus.INACTIVE, f.admission.status())
+            assertFalse(coordinator.requestMoreFromUser(allowSessionCandidateVerification = true))
+            assertEquals(SessionAdmissionStatus.INACTIVE, f.admission.status())
+
+            // Foreground explicit user click revives revoked lease when authorized.
+            coordinator.setVisibility(true, true)
+            coordinator.requestMoreFromUser(allowSessionCandidateVerification = true)
+            assertEquals(SessionAdmissionStatus.ACTIVE, f.admission.status())
         } finally { coordinator.close() }
     }
 }

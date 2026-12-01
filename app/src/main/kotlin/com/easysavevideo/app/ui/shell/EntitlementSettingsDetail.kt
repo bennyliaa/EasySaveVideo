@@ -2,17 +2,21 @@ package com.easysavevideo.app.ui.shell
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -30,6 +34,7 @@ internal fun plannedModuleTitle(module: PlannedEntitlementModule): Int = when (m
 }
 internal fun explainedFeatureTitle(feature: Feature): Int = when (feature) {
     Feature.PROVIDER_PLUS -> R.string.entitlements_feature_sources
+    Feature.DIRECT_SAVE -> R.string.entitlements_feature_direct
     Feature.STREAM_SAVE -> R.string.entitlements_feature_stream
     Feature.RECORD_SAVE -> R.string.entitlements_feature_record
     Feature.SEGMENT_RECORDING -> R.string.entitlements_feature_segments
@@ -72,6 +77,13 @@ internal fun plannedModuleIcon(module: PlannedEntitlementModule): ImageVector = 
     var refresh by remember(generation) { mutableIntStateOf(0) }
     var observed by remember(generation) { mutableStateOf<EntitlementExplanation?>(null) }
     val active = canRead()
+    val context = LocalContext.current
+    val devRev = SubscriptionTrialManager.stateRevision
+    val devEnabled = SubscriptionTrialManager.devSubscriptionEnabled
+    val remainingDays = remember(devRev) { SubscriptionTrialManager.remainingTrialDays() }
+    LaunchedEffect(devRev) {
+        if (active && canRead()) refresh++
+    }
     LaunchedEffect(generation, active, refresh) {
         while (canRead()) {
             val next = readEntitlementExplanation(readSnapshot, System.currentTimeMillis(), simulated)
@@ -81,12 +93,81 @@ internal fun plannedModuleIcon(module: PlannedEntitlementModule): ImageVector = 
             delay(wait)
         }
     }
+    EntitlementCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
+            Box(
+                Modifier.size(34.dp).background(v.colors.accent.copy(alpha = 0.14f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(EsvGlyphs.crown, null, Modifier.size(18.dp), tint = v.colors.accent)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                EsvText(stringResource(R.string.sub_unified_card_title), style = v.sectionTextStyle)
+                val badgeText = if (devEnabled && simulated) {
+                    stringResource(R.string.sub_trial_badge_active, remainingDays.coerceAtLeast(1))
+                } else {
+                    stringResource(R.string.sub_trial_badge_inactive)
+                }
+                EsvText(
+                    badgeText,
+                    style = esvChipStyle().copy(fontWeight = FontWeight.SemiBold),
+                    color = if (devEnabled && simulated) v.colors.accent else v.colors.error,
+                )
+            }
+        }
+        EsvText(stringResource(R.string.sub_unified_card_modes), style = esvCompactBodyStyle())
+        EsvText(stringResource(R.string.sub_trial_desc), style = v.captionTextStyle, color = v.colors.muted)
+        if (simulated) {
+            HorizontalDivider(color = v.colors.border.copy(alpha = 0.16f))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .toggleable(
+                        value = devEnabled,
+                        enabled = active,
+                        role = Role.Switch,
+                        onValueChange = { next ->
+                            if (canRead()) {
+                                SubscriptionTrialManager.setDevSubscription(context, next)
+                                refresh++
+                            }
+                        },
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    EsvText(
+                        stringResource(R.string.sub_dev_toggle_title),
+                        style = esvCompactBodyStyle().copy(fontWeight = FontWeight.SemiBold),
+                    )
+                    EsvText(
+                        stringResource(if (devEnabled) R.string.sub_dev_toggle_on_desc else R.string.sub_dev_toggle_off_desc),
+                        style = v.captionTextStyle,
+                        color = v.colors.muted,
+                    )
+                }
+                Switch(checked = devEnabled, onCheckedChange = null, enabled = active)
+            }
+            EsvCompactPrimaryButton(
+                text = stringResource(if (devEnabled) R.string.sub_dev_btn_turn_off else R.string.sub_dev_btn_turn_on),
+                onClick = {
+                    if (canRead()) {
+                        SubscriptionTrialManager.setDevSubscription(context, !devEnabled)
+                        refresh++
+                    }
+                },
+                enabled = active,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
     EsvText(stringResource(R.string.set6_ent_sub), style = v.captionTextStyle, color = v.colors.muted)
     if (simulated) Unit
     // PPT 24: free foundation first.
     val freeItems = listOf(
         Triple(EsvGlyphs.discover, R.string.set6_free_browser, R.string.set6_free_browser_sub),
-        Triple(EsvGlyphs.download, R.string.set6_free_direct, R.string.set6_free_direct_sub),
         Triple(EsvGlyphs.library, R.string.set6_free_library, R.string.set6_free_library_sub),
         Triple(EsvGlyphs.lock, R.string.set6_free_vault, R.string.set6_free_vault_sub),
     )

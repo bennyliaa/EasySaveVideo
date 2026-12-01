@@ -28,8 +28,8 @@
     <string name="ui_verification_unconfigured">可选验证服务已关闭，本地验证尚未配置准入来源。</string>
     <string name="ui_vault">私密保险箱</string>
     <string name="ui_vault_disabled">暂不可用：独立安全复核尚未完成，不加载私密内容。</string>
-    <string name="ui_entitlements">功能权益</string>
-    <string name="ui_store_unavailable">暂未开放购买。价格与商店策略尚未确定，现有功能权益检查继续生效。</string>
+    <string name="ui_entitlements">订阅</string>
+    <string name="ui_store_unavailable">暂未接入应用商店扣款。开发期间可在“订阅”页测试 7 天免费试用与订阅开关。</string>
     <string name="ui_free_direct">来源及媒体受支持时，直接下载免费。</string>
     <string name="ui_paid_modules">Save Pro：流媒体保存与录制。Video Tools Pro：编辑。Provider Plus：准入后的更多来源。</string>
     <string name="ui_open_address">输入网址浏览</string>

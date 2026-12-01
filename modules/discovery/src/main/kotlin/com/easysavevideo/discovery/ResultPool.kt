@@ -259,7 +259,7 @@ class ResultPool(private val capacity: Int = 500) {
 
         fun diversityKey(result: VideoSearchResult): String {
             val ns = result.sourceNamespace?.lowercase(Locale.ROOT)
-            return if (ns == null || ns == "bing-videos") {
+            return if (ns == null || ns == "bing-videos" || ns.startsWith("searxng-")) {
                 result.sourceName.trim().lowercase(Locale.ROOT).removePrefix("www.")
             } else {
                 ns

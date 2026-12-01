@@ -42,4 +42,8 @@
     <string name="task_v8_source_url_prefix">Source: %1$s</string>
     <string name="task_v8_source_url_unknown">Source: Not recorded</string>
     <string name="task_v8_open_source_mode1_desc">Open source address in Discover Mode 1</string>
+    <string name="disc_v8_mode1_address_hint">Enter URL to browse directly</string>
+    <string name="disc_v8_mode1_query_hint">Video keywords (optional — leave blank to open URL)</string>
+    <string name="disc_v8_open_webpage_btn">Open Page</string>
+    <string name="disc_v8_resume_browser_entry">Current Page</string>
 </resources>

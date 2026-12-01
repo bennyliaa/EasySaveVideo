@@ -8,7 +8,7 @@ import org.junit.Test
 class EntitlementImmutabilityTest {
     private val active = EntitlementGrant(EntitlementId.STREAM_SAVE, GrantState.ACTIVE)
     private val revoked = active.copy(state = GrantState.REVOKED)
-    private val free = listOf(Feature.BROWSER, Feature.DIRECT_SAVE, Feature.MEDIA_LIBRARY, Feature.VAULT)
+    private val free = listOf(Feature.BROWSER, Feature.MEDIA_LIBRARY, Feature.VAULT)
     private fun snapshot(grants: List<EntitlementGrant>, revision: Long = 1) =
         EntitlementSnapshot(revision, grants, 10, 200, EntitlementSourceState.VALIDATED)
     private fun allowed(value: EntitlementSnapshot, feature: Feature = Feature.STREAM_SAVE, now: Long = 100) =

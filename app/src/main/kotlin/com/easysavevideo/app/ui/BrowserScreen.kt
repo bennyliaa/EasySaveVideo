@@ -87,7 +87,9 @@ import com.easysavevideo.app.browser.NewTabInputMode
 import com.easysavevideo.app.browser.NewTabInput
 import com.easysavevideo.app.browser.BrowserVideoPresence
 import com.easysavevideo.app.browser.SystemBrowserHost
+import com.easysavevideo.app.entitlements.BuildEntitlements
 import com.easysavevideo.app.entitlements.DevelopmentEntitlementPanel
+import com.easysavevideo.app.entitlements.SubscriptionTrialManager
 import com.easysavevideo.app.theme.*
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.delay
@@ -141,6 +143,7 @@ fun BrowserScreen(
     onFullscreenStopRecording: () -> Unit = {},
     onFullscreenDiscardRecording: () -> Unit = {},
     onNavigateBack: (() -> Unit)? = null,
+    onOpenSubscription: (() -> Unit)? = null,
 ) {
     val visuals = LocalEsvVisuals.current
     val addressDescription = stringResource(R.string.flow_address_description)
@@ -162,6 +165,12 @@ fun BrowserScreen(
     val privateQueryNotice = stringResource(R.string.private_browser_query_unavailable)
     val settingsRequest = remember(modalOwnerIdentity) { BrowserDialogRequestState() }
     var settingsOpen by settingsRequest
+    val subscriptionPromptRequest = remember(modalOwnerIdentity) { BrowserDialogRequestState() }
+    var subscriptionPromptOpen by subscriptionPromptRequest
+    val subStateRevision = SubscriptionTrialManager.stateRevision + BuildEntitlements.stateRevision
+    val saveSubscribed = remember(subStateRevision) {
+        SubscriptionTrialManager.isSaveSubscriptionSatisfied(BuildEntitlements.source.snapshot())
+    }
     val bookmarksRequest = rememberSaveable(modalOwnerIdentity, saver = BrowserDialogRequestState.Saver) { BrowserDialogRequestState() }
     var bookmarksOpen by bookmarksRequest
     val bookmarkListState = rememberLazyListState()
@@ -430,7 +439,7 @@ fun BrowserScreen(
         }
     }
 
-    BackHandler(enabled = (interactiveSaveSelection || historyOpen || bookmarksOpen || settingsOpen || browser.fullScreenView != null || browser.selectedCanGoBack())) {
+    BackHandler(enabled = (interactiveSaveSelection || subscriptionPromptOpen || historyOpen || bookmarksOpen || settingsOpen || browser.fullScreenView != null || browser.selectedCanGoBack() || (!privateMode && onNavigateBack != null))) {
         if (!rootActionAllowed()) return@BackHandler
         if (latestRecordingState.active && browser.fullScreenView != null) {
             if (!recordingToolbarRevealed) {
@@ -438,11 +447,20 @@ fun BrowserScreen(
             }
             return@BackHandler
         }
-        if (interactiveSaveSelection) {
+        if (subscriptionPromptOpen) {
+            subscriptionPromptOpen = false
+        }
+        else if (interactiveSaveSelection) {
             if (saveRuntime?.currentSelectionPresentationIdentity === backSelection) saveRuntime.dismissSelection()
         }
         else if (historyOpen) { closeHistory(); focus.clearFocus() }
-        else if (bookmarksOpen) { bookmarksOpen = false; focus.clearFocus() } else if (settingsOpen) settingsOpen = false else browser.back()
+        else if (bookmarksOpen) { bookmarksOpen = false; focus.clearFocus() }
+        else if (settingsOpen) settingsOpen = false
+        else if (browser.fullScreenView != null || browser.selectedCanGoBack()) {
+            if (!browser.back() && !privateMode) onNavigateBack?.invoke()
+        } else if (!privateMode) {
+            onNavigateBack?.invoke()
+        }
     }
     fun openHistory(token: HistoryRowToken) {
         ordinaryHistory?.let { runtime ->
@@ -796,11 +814,20 @@ fun BrowserScreen(
                         }
                     }
                 }
+                val rawOnSave = onSave
+                val onSave: () -> Unit = {
+                    if (!saveSubscribed) {
+                        moreControls = false
+                        subscriptionPromptOpen = true
+                    } else {
+                        rawOnSave()
+                    }
+                }
                 if (moreControls) Row(Modifier.fillMaxWidth().padding(horizontal = visuals.spacingMedium)
                     .background(visuals.colors.surface, RoundedCornerShape(visuals.cardCorner)).padding(visuals.spacingSmall)) {
                     FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(visuals.spacingExtraSmall)) {
                     BrowserMenuAction(stringResource(if (saveScanning) R.string.flow_inspecting else R.string.video_presence_manual),
-                        onClick = { if (rootActionAllowed()) onSave() }, enabled = browserInspectEnabled(selected?.loadState == BrowserLoadState.READY,
+                        onClick = { if (rootActionAllowed()) onSave() }, enabled = if (!saveSubscribed) selected?.address != null else browserInspectEnabled(selected?.loadState == BrowserLoadState.READY,
                             saveScanning, saveRuntime?.selection != null,
                             saveRuntime?.preparingStream == true || saveRuntime?.hlsPreparation != null))
                     bookmarks?.let { runtime ->
@@ -1011,10 +1038,16 @@ fun BrowserScreen(
                             style = visuals.captionTextStyle, color = visuals.colors.muted, maxLines = 2)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(visuals.spacingSmall),
                             verticalAlignment = Alignment.CenterVertically) {
+                            val saveInspectEnabled = browserInspectEnabled(selected.loadState == BrowserLoadState.READY, saveScanning,
+                                saveRuntime?.selection != null, saveRuntime?.preparingStream == true || saveRuntime?.hlsPreparation != null)
                             EsvCompactPrimaryButton(stringResource(if (saveScanning) R.string.flow_inspecting else R.string.browser_v2_save_video),
-                                onClick = { if (rootActionAllowed()) onSave() }, modifier = Modifier.weight(1f),
-                                enabled = browserInspectEnabled(selected.loadState == BrowserLoadState.READY, saveScanning,
-                                    saveRuntime?.selection != null, saveRuntime?.preparingStream == true || saveRuntime?.hlsPreparation != null),
+                                onClick = {
+                                    if (rootActionAllowed()) {
+                                        if (!saveSubscribed) subscriptionPromptOpen = true else onSave()
+                                    }
+                                }, modifier = Modifier.weight(1f),
+                                enabled = if (!saveSubscribed) true else saveInspectEnabled,
+                                visuallyDisabled = !saveSubscribed,
                                 icon = EsvGlyphs.download)
                         }
                     }
@@ -1049,6 +1082,20 @@ fun BrowserScreen(
                     SettingsPanel(settings, onSettings, browser, onClose = { settingsOpen = false }, clearCookies = { confirmCookies = true },
                         onManageProviders = { settingsOpen = false; onManageProviders() }, destinations = destinations, editable = settingsEditable)
                 }
+            }
+            if (subscriptionPromptOpen) {
+                val request = subscriptionPromptRequest.identity!!
+                SubscriptionPurchaseDialog(
+                    requestIdentity = request,
+                    isRequestCurrent = { subscriptionPromptRequest.identity === request && modalOwnerCurrent() },
+                    onDismiss = { subscriptionPromptOpen = false },
+                    onOpenSubscriptionSettings = if (!privateMode && onOpenSubscription != null) {
+                        {
+                            if (browser.fullScreenView != null) browser.hideFullscreen()
+                            onOpenSubscription()
+                        }
+                    } else null,
+                )
             }
             if (inspector.modal) saveRuntime?.let { runtime ->
                 if (runtime.preparingStream || runtime.hlsPreparation != null) SaveSelectionDialog(runtime, browser)
@@ -1154,20 +1201,27 @@ fun BrowserScreen(
                                 onClick = {
                                     if (rootActionAllowed() && browser.fullScreenView === view) {
                                         fullscreenControlsNonce++
-                                        onFullscreenSave()
+                                        if (!saveSubscribed) subscriptionPromptOpen = true else onFullscreenSave()
                                     }
                                 },
-                                enabled = fullscreenSaveEnabled,
+                                enabled = if (!saveSubscribed) true else fullscreenSaveEnabled,
+                                visuallyDisabled = !saveSubscribed,
                             )
                             FullscreenTopPillButton(
                                 text = stringResource(R.string.fullscreen_record_button),
                                 onClick = {
                                     if (rootActionAllowed() && browser.fullScreenView === view) {
-                                        fullscreenControlsVisible = false
-                                        onFullscreenStartRecording()
+                                        if (!saveSubscribed) {
+                                            fullscreenControlsNonce++
+                                            subscriptionPromptOpen = true
+                                        } else {
+                                            fullscreenControlsVisible = false
+                                            onFullscreenStartRecording()
+                                        }
                                     }
                                 },
-                                enabled = fullscreenRecordingState.canStart,
+                                enabled = if (!saveSubscribed) true else fullscreenRecordingState.canStart,
+                                visuallyDisabled = !saveSubscribed,
                                 showRecordDot = true,
                             )
                             FullscreenTopPillButton(
@@ -1605,28 +1659,30 @@ private fun FullscreenTopPillButton(
     text: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    visuallyDisabled: Boolean = false,
     primary: Boolean = false,
     active: Boolean = false,
     showRecordDot: Boolean = false,
 ) {
     val v = LocalEsvVisuals.current
     val shape = RoundedCornerShape(v.buttonCorner)
+    val mutedLook = !enabled || visuallyDisabled
     val bg = when {
         primary -> v.buttonNormal.background
-        !enabled -> v.colors.elevated
+        mutedLook -> v.colors.elevated
         active -> v.colors.accent
         else -> v.colors.surface
     }
     val fg = when {
         primary -> v.buttonNormal.foreground
-        !enabled -> v.colors.muted
+        mutedLook -> v.colors.muted
         active -> v.colors.onAccent
         else -> v.colors.text
     }
     val borderColor = when {
         primary -> v.buttonNormal.background
         active -> v.colors.accent
-        else -> v.colors.border.copy(alpha = if (enabled) 0.40f else 0.22f)
+        else -> v.colors.border.copy(alpha = if (!mutedLook) 0.40f else 0.22f)
     }
     Box(
         modifier = Modifier
@@ -1647,7 +1703,7 @@ private fun FullscreenTopPillButton(
                     Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(if (enabled) v.colors.error else v.colors.muted),
+                        .background(if (!mutedLook) v.colors.error else v.colors.muted),
                 )
             }
             Text(

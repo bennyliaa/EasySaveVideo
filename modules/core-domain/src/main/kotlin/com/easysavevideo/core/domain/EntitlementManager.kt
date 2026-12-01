@@ -45,7 +45,8 @@ class FeatureGate {
     }
 
     fun requiredEntitlements(feature: Feature): Set<EntitlementId> = when (feature) {
-        Feature.BROWSER, Feature.DIRECT_SAVE, Feature.MEDIA_LIBRARY, Feature.VAULT -> emptySet()
+        Feature.BROWSER, Feature.MEDIA_LIBRARY, Feature.VAULT -> emptySet()
+        Feature.DIRECT_SAVE -> setOf(EntitlementId.DIRECT_SAVE)
         Feature.PROVIDER_PLUS -> setOf(EntitlementId.PROVIDER_PLUS)
         Feature.STREAM_SAVE -> setOf(EntitlementId.STREAM_SAVE)
         Feature.RECORD_SAVE -> setOf(EntitlementId.RECORD_SAVE)

@@ -20,7 +20,7 @@ class EntitlementSettingsContractTest {
     }
     @Test fun everyFeatureModuleAndStatusHasOneResourceMapping() {
         assertEquals(3,PlannedEntitlementModule.entries.map(::plannedModuleTitle).toSet().size)
-        assertEquals(8,PlannedEntitlementModule.entries.flatMap{it.features}.map(::explainedFeatureTitle).toSet().size)
+        assertEquals(9,PlannedEntitlementModule.entries.flatMap{it.features}.map(::explainedFeatureTitle).toSet().size)
         assertEquals(3,FeatureEntitlementExplanation.entries.map(::explainedEntitlementStatus).toSet().size)
         assertThrows(IllegalStateException::class.java){explainedFeatureTitle(Feature.VAULT)}
     }

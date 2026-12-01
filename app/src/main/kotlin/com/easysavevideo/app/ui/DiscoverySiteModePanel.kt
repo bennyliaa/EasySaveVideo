@@ -1,10 +1,11 @@
 package com.easysavevideo.app.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,8 +60,8 @@ import com.easysavevideo.app.discovery.Mode2ContentFilter
 import com.easysavevideo.app.discovery.Mode2SiteState
 import com.easysavevideo.app.discovery.Mode2StatusKind
 import com.easysavevideo.app.discovery.SiteVideoItem
-import com.easysavevideo.app.theme.EsvDestructiveButton
-import com.easysavevideo.app.theme.EsvSecondaryButton
+import com.easysavevideo.app.theme.EsvChipButton
+import com.easysavevideo.app.theme.EsvCompactPrimaryButton
 import com.easysavevideo.app.theme.EsvSegmentedTabs
 import com.easysavevideo.app.theme.EsvText
 import com.easysavevideo.app.theme.LocalEsvVisuals
@@ -73,7 +74,7 @@ import com.easysavevideo.app.theme.esvDurationPillFg
  * Pure UI panel for Mode 2 (site-scoped video discovery and friend-link streaming cards).
  * Performs no direct network or persistence I/O; renders snapshots from [Mode2SiteState].
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun DiscoverySiteModePanel(
     state: Mode2SiteState,
@@ -85,6 +86,7 @@ internal fun DiscoverySiteModePanel(
     onClearResults: () -> Unit,
     onClearScanRecord: () -> Unit = {},
     onOpenItem: (SiteVideoItem) -> Unit,
+    onLongClickItem: ((SiteVideoItem) -> Unit)? = null,
     thumbnailFor: (SiteVideoItem) -> ImageBitmap? = { null },
     hasInputsToClear: Boolean = false,
     hasSavedRecordForInput: Boolean = false,
@@ -108,6 +110,7 @@ internal fun DiscoverySiteModePanel(
         ?: state.restoredEntryUrl
         ?: challengeHost.takeIf { it.isNotBlank() }?.let { "https://$it/" }
     val openLabel = stringResource(R.string.flow_discoveryscreen_16)
+    val longPressBlacklistLabel = stringResource(R.string.discovery_blacklist_long_press_label)
     val filterDescription = stringResource(R.string.discovery_site_mode_filter_label)
     val visibleItems = state.visibleItems
     val pagedItems = state.pagedVisibleItems
@@ -179,56 +182,30 @@ internal fun DiscoverySiteModePanel(
                         horizontalArrangement = Arrangement.spacedBy(v.spacingSmall, Alignment.End),
                     ) {
                         if (state.searching) {
-                            EsvDestructiveButton(
-                                stringResource(R.string.discovery_site_mode_stop),
+                            EsvChipButton(
+                                text = stringResource(R.string.discovery_site_mode_stop),
                                 onClick = onStopScan,
                                 enabled = enabled,
+                                destructive = true,
                             )
                         } else {
                             if (state.hasCurrentCheckpoint || state.pagesScanned > 0 || hasSavedRecordForInput) {
-                                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                                    TextButton(
-                                        onClick = onClearScanRecord,
-                                        enabled = enabled,
-                                        modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp),
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                    ) {
-                                        Text(
-                                            stringResource(R.string.discovery_site_mode_clear_scan_record),
-                                            style = esvChipStyle(),
-                                            color = v.colors.error,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
+                                EsvChipButton(
+                                    text = stringResource(R.string.discovery_site_mode_clear_scan_record),
+                                    onClick = onClearScanRecord,
+                                    enabled = enabled,
+                                    destructive = true,
+                                )
                             }
                             if (state.items.isNotEmpty() || state.pagesScanned > 0 || hasInputsToClear) {
-                                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                                    TextButton(
-                                        onClick = onClearResults,
-                                        enabled = enabled,
-                                        modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    ) {
-                                        Text(
-                                            stringResource(R.string.discovery_site_mode_clear_results),
-                                            style = esvChipStyle(),
-                                            color = v.colors.accent,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
+                                EsvChipButton(
+                                    text = stringResource(R.string.discovery_site_mode_clear_results),
+                                    onClick = onClearResults,
+                                    enabled = enabled,
+                                )
                             }
                         }
                     }
-                }
-                if (state.canContinueScan && !state.searching) {
-                    Mode2ContinueScanButton(
-                        label = continueLabel,
-                        onClick = onContinueScan,
-                        enabled = enabled,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                 }
                 if (state.searching || statusText != null || state.pagesScanned > 0) {
                     DiscoveryOptionsNoticeBanner(error = isErrorStatus) {
@@ -342,11 +319,13 @@ internal fun DiscoverySiteModePanel(
                     .clip(cardShape)
                     .border(v.borderWidth, esvCardBorderColor(selected = item.keywordMatched), cardShape)
                     .background(v.colors.surface, cardShape)
-                    .clickable(
+                    .combinedClickable(
                         enabled = enabled,
                         onClickLabel = openLabel,
+                        onLongClickLabel = if (onLongClickItem != null) longPressBlacklistLabel else null,
                         role = Role.Button,
                         onClick = { onOpenItem(item) },
+                        onLongClick = onLongClickItem?.let { handler -> { handler(item) } },
                     ),
             ) {
                 Box(
@@ -465,6 +444,16 @@ internal fun DiscoverySiteModePanel(
                 }
             }
         }
+        if (state.canContinueScan && !state.searching) {
+            item(key = "mode2-continue-scan", span = { GridItemSpan(maxLineSpan) }) {
+                Mode2ContinueScanButton(
+                    label = continueLabel,
+                    onClick = onContinueScan,
+                    enabled = enabled,
+                    modifier = Modifier.fillMaxWidth().padding(top = v.spacingExtraSmall),
+                )
+            }
+        }
     }
     if (state.totalPages > 0) {
         androidx.compose.material3.HorizontalDivider(color = v.colors.border.copy(alpha = 0.16f))
@@ -483,12 +472,7 @@ internal fun DiscoverySiteModePanel(
                 onSelectPageSize = onSelectPageSize,
                 prevDescription = stringResource(R.string.flow_discoveryscreen_17),
                 nextDescription = stringResource(R.string.flow_discoveryscreen_19),
-                summaryDescription = stringResource(
-                    R.string.discovery_site_mode_page_summary,
-                    state.clampedPageIndex + 1,
-                    state.totalPages,
-                    visibleItems.size,
-                ),
+                showPageRatio = false,
             )
         }
     }
@@ -502,36 +486,13 @@ private fun Mode2ContinueScanButton(
     enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val v = LocalEsvVisuals.current
-    val visual = if (enabled) v.buttonNormal else v.buttonDisabled
-    androidx.compose.material3.Button(
+    EsvCompactPrimaryButton(
+        text = label,
         onClick = onClick,
+        modifier = modifier,
         enabled = enabled,
-        shape = RoundedCornerShape(v.buttonCorner),
-        elevation = null,
-        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-            containerColor = visual.background,
-            contentColor = visual.foreground,
-            disabledContainerColor = v.buttonDisabled.background,
-            disabledContentColor = v.buttonDisabled.foreground,
-        ),
-        contentPadding = PaddingValues(horizontal = v.spacingMedium, vertical = 8.dp),
-        modifier = modifier.heightIn(min = 38.dp),
-    ) {
-        androidx.compose.material3.Icon(
-            EsvGlyphs.search,
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-            tint = visual.foreground,
-        )
-        androidx.compose.foundation.layout.Spacer(Modifier.size(width = v.spacingExtraSmall, height = 0.dp))
-        Text(
-            text = label,
-            style = com.easysavevideo.app.theme.esvCompactButtonStyle().copy(color = visual.foreground),
-            maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-        )
-    }
+        icon = EsvGlyphs.search,
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -543,7 +504,6 @@ private fun Mode2ChallengeSolutionActions(
     onRetryScan: () -> Unit,
 ) {
     val v = LocalEsvVisuals.current
-    val visual = if (enabled) v.buttonNormal else v.buttonDisabled
     Column(
         Modifier.fillMaxWidth().padding(top = 2.dp),
         verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
@@ -554,65 +514,24 @@ private fun Mode2ChallengeSolutionActions(
             color = v.colors.text,
         )
         if (!challengeTargetUrl.isNullOrBlank()) {
-            androidx.compose.material3.Button(
+            EsvCompactPrimaryButton(
+                text = stringResource(R.string.discovery_site_mode_challenge_open_browser),
                 onClick = { onOpenInBrowser(challengeTargetUrl) },
+                modifier = Modifier.fillMaxWidth(),
                 enabled = enabled,
-                shape = RoundedCornerShape(v.buttonCorner),
-                elevation = null,
-                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                    containerColor = visual.background,
-                    contentColor = visual.foreground,
-                    disabledContainerColor = v.buttonDisabled.background,
-                    disabledContentColor = v.buttonDisabled.foreground,
-                ),
-                contentPadding = PaddingValues(horizontal = v.spacingMedium, vertical = 6.dp),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 38.dp),
-            ) {
-                Icon(
-                    EsvGlyphs.link,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = visual.foreground,
-                )
-                androidx.compose.foundation.layout.Spacer(Modifier.size(width = v.spacingExtraSmall, height = 0.dp))
-                Text(
-                    text = stringResource(R.string.discovery_site_mode_challenge_open_browser),
-                    style = com.easysavevideo.app.theme.esvCompactButtonStyle().copy(color = visual.foreground),
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-            }
+                icon = EsvGlyphs.link,
+            )
         }
         FlowRow(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(v.spacingSmall),
             verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
         ) {
-            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                androidx.compose.material3.OutlinedButton(
-                    onClick = onRetryScan,
-                    enabled = enabled,
-                    shape = RoundedCornerShape(v.buttonCorner),
-                    border = androidx.compose.foundation.BorderStroke(
-                        v.borderWidth,
-                        v.colors.border.copy(alpha = if (enabled) 0.40f else 0.22f),
-                    ),
-                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                        containerColor = v.colors.surface,
-                        contentColor = v.colors.text,
-                        disabledContainerColor = v.colors.elevated,
-                        disabledContentColor = v.colors.muted,
-                    ),
-                    contentPadding = PaddingValues(horizontal = v.spacingCompact, vertical = 4.dp),
-                    modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 34.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.discovery_site_mode_challenge_retry),
-                        style = esvChipStyle(),
-                        maxLines = 1,
-                    )
-                }
-            }
+            EsvChipButton(
+                text = stringResource(R.string.discovery_site_mode_challenge_retry),
+                onClick = onRetryScan,
+                enabled = enabled,
+            )
         }
     }
 }
@@ -632,7 +551,11 @@ private fun mode2StatusMessage(state: Mode2SiteState): String? = when (state.sta
     Mode2StatusKind.CRAWLING_SITE -> stringResource(R.string.discovery_site_mode_status_scanning)
     Mode2StatusKind.SEARCHING_SITE -> stringResource(R.string.discovery_site_mode_status_keyword_searching, state.activeKeyword)
     Mode2StatusKind.COMPLETED -> stringResource(R.string.discovery_site_mode_status_done, state.items.size)
-    Mode2StatusKind.NO_MATCHES -> stringResource(R.string.discovery_site_mode_status_no_matches, state.activeKeyword)
+    Mode2StatusKind.NO_MATCHES -> if (state.activeKeyword.isBlank()) {
+        stringResource(R.string.discovery_site_mode_empty_title)
+    } else {
+        stringResource(R.string.discovery_site_mode_status_no_matches, state.activeKeyword)
+    }
     Mode2StatusKind.MISSING_SITE_URL -> stringResource(R.string.discovery_site_mode_status_no_sites)
     Mode2StatusKind.INVALID_URL -> stringResource(R.string.discovery_site_mode_status_invalid_url)
     Mode2StatusKind.INVALID_KEYWORD -> stringResource(R.string.discovery_site_mode_status_invalid_keyword)

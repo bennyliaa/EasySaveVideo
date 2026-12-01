@@ -314,4 +314,55 @@ class UnifiedPaginationAndTaskDeleteDialogTest {
         assertTrue(backgroundJs.contains("forwardFsCmd"))
         assertTrue(backgroundJs.contains("esvSubframeFsCmd"))
     }
+
+    @Test
+    fun searchPagerNoRatioUnifiedSaveSubscriptionAndListBackContracts() {
+        val discoveryScreen = File(appDir, "src/main/kotlin/com/easysavevideo/app/ui/DiscoveryScreen.kt").readText()
+        val siteModePanel = File(appDir, "src/main/kotlin/com/easysavevideo/app/ui/DiscoverySiteModePanel.kt").readText()
+        assertTrue(discoveryScreen.contains("showPageRatio = false"))
+        assertTrue(siteModePanel.contains("showPageRatio = false"))
+
+        val settingsScreen = File(appDir, "src/main/kotlin/com/easysavevideo/app/ui/shell/EsvSettingsScreen.kt").readText()
+        assertFalse(settingsScreen.contains("ReadOnlySaveMethodsSection("))
+
+        val zhSet6 = readStrings("values-zh-rCN", "settings_v6.xml")
+        assertEquals("订阅", zhSet6["set6_group_entitlements"])
+        val zhEnt = readStrings("values-zh-rCN", "settings_entitlements.xml")
+        assertEquals("订阅", zhEnt["entitlements_title"])
+
+        val enSub = readStrings("values", "subscription_trial.xml")
+        val zhSub = readStrings("values-zh-rCN", "subscription_trial.xml")
+        assertEquals(enSub.keys, zhSub.keys)
+        assertTrue(enSub.values.all { it.isNotBlank() })
+        assertTrue(zhSub.values.all { it.isNotBlank() })
+
+        assertEquals(7, com.easysavevideo.app.entitlements.SubscriptionTrialManager.FREE_TRIAL_DAYS)
+        assertEquals(7, com.easysavevideo.app.entitlements.SubscriptionTrialManager.remainingTrialDays(1_000L, 1_500L))
+        assertEquals(0, com.easysavevideo.app.entitlements.SubscriptionTrialManager.remainingTrialDays(1_000L, 1_000L + 7L * 24L * 3600_000L))
+
+        val browserScreen = File(appDir, "src/main/kotlin/com/easysavevideo/app/ui/BrowserScreen.kt").readText()
+        assertTrue(browserScreen.contains("SubscriptionPurchaseDialog("))
+        assertTrue(browserScreen.contains("visuallyDisabled = !saveSubscribed"))
+
+        val hostSrc = File(appDir, "src/main/kotlin/com/easysavevideo/app/browser/SystemBrowserHost.kt").readText()
+        assertTrue(hostSrc.contains("private fun hasRecentUserInteraction("))
+        assertTrue(hostSrc.contains("userNavigatedInSession"))
+
+        // Mode 1 URL-only browser contract: entering only a URL without a search keyword enables direct browser opening.
+        assertTrue(discoveryScreen.contains("val mode1BrowseOnlyReady = !siteSearchMode && draft.query.isBlank() &&"))
+        assertTrue(discoveryScreen.contains("R.string.disc_v8_open_webpage_btn"))
+        assertTrue(discoveryScreen.contains("if (draft.query.isBlank() && renderedAddress.isNotBlank())"))
+        val enV8 = readStrings("values", "discovery_v8.xml")
+        val zhV8 = readStrings("values-zh-rCN", "discovery_v8.xml")
+        assertEquals(enV8.keys, zhV8.keys)
+        assertEquals("打开网页", zhV8["disc_v8_open_webpage_btn"])
+
+        // Browsing history clear also purges active ordinary browser tabs, back stacks, persisted checkpoints, and drafts.
+        val historyRuntimeSrc = File(appDir, "src/main/kotlin/com/easysavevideo/app/browser/history/AndroidHistoryRuntime.kt").readText()
+        assertTrue(historyRuntimeSrc.contains("sealed interface HistoryPurgeEvent"))
+        assertTrue(historyRuntimeSrc.contains("fun addPurgeListener("))
+        assertTrue(hostSrc.contains("internal fun clearOrdinaryBrowsingSession()"))
+        assertTrue(hostSrc.contains("internal fun purgeRemovedOrdinaryHistoryAddress("))
+        assertTrue(discoveryScreen.contains("HistoryPurgeEvent.ClearedAll"))
+    }
 }

@@ -94,4 +94,15 @@ class CommonsThumbnailWiringContractTest {
         assertTrue(adapter.contains("bytes <= CommonsThumbnailPolicy.MAX_RETAINED"))
         assertTrue(adapter.contains("laneSubscription.close()"))
     }
+
+    @Test fun viewportPauseHidesWithoutAdvancingWithdrawalEpoch() {
+        val adapter = source("AndroidDiscoveryThumbnails.kt")
+        val hide = adapter.substringAfter("fun hideViewport() {").substringBefore("override fun close()")
+        assertTrue(hide.contains("viewportEnabled = false"))
+        assertTrue(hide.contains("capabilities.values.forEach { it.close() }"))
+        assertTrue(hide.contains("session.setVisible(emptySet())"))
+        assertFalse(hide.contains("generation.incrementAndGet()"))
+        assertFalse(hide.contains("withdraw()"))
+        assertFalse(hide.contains("images.clear()"))
+    }
 }

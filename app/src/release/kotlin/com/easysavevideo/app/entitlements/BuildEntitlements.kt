@@ -7,5 +7,7 @@ object BuildEntitlements {
     val distribution = BuildDistribution.configuration
     val store: StorePurchaseBoundary = distribution.store
     val source: EntitlementSource = store
+    val stateRevision: Int get() = 0
+    fun applyDevSubscription(enabled: Boolean) = Unit
 }
 @Composable fun DevelopmentEntitlementPanel(canAct: () -> Boolean = { true }) = Unit

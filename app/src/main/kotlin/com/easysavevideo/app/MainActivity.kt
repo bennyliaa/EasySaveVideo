@@ -329,6 +329,7 @@ class MainActivity : ComponentActivity() {
     // One-shot Discover quick-entry request; consumed by the next composed BrowserScreen.
     private var browserQuickPanel by mutableStateOf<com.easysavevideo.app.ui.BrowserQuickPanel?>(null)
     private var pendingIncognitoNavigationUrl by mutableStateOf<String?>(null)
+    private var pendingSettingsGroupKey by mutableStateOf<String?>(null)
     // Set only when the activity is recreated for a configuration change while the browser was showing.
     private var resumeBrowserAfterConfiguration by mutableStateOf(false)
     private var previewReceiptState by mutableStateOf<MediaCommitReceipt?>(null)
@@ -445,6 +446,7 @@ class MainActivity : ComponentActivity() {
             settingsWriteFailed = true
             if (::browser.isInitialized) browser.showNotice(runtimeText.get(RuntimeMessageCopy.MAIN_PERSISTENCE_INCOMPLETE))
         }
+        com.easysavevideo.app.entitlements.SubscriptionTrialManager.ensureInitialized(applicationContext)
         val entitlements = EntitlementManager(BuildEntitlements.source)
         val gate = FeatureGate()
         browser = SystemBrowserHost(this, errorSink,
@@ -898,6 +900,47 @@ class MainActivity : ComponentActivity() {
                 }
                 LaunchedEffect(saves.downloadedPageUrls) {
                     discovery.updateDownloadedPageUrls(saves.downloadedPageUrls)
+                }
+                LaunchedEffect(settingsReady, ordinaryHistory.state.ready) {
+                    if (settingsReady && ordinaryHistory.state.ready &&
+                        !browser.hasUserInteracted &&
+                        ordinaryHistory.state.items.isEmpty() &&
+                        browser.state.tabs.any { !it.incognito && it.address != null }
+                    ) {
+                        browser.clearOrdinaryBrowsingSession()
+                        discoverBrowserResume.reset()
+                        discovery.clearRememberedAddressDraft()
+                    }
+                }
+                val historyPurgeSequence = ordinaryHistory.purgeSequence
+                var lastObservedHistoryPurgeSequence by remember { mutableStateOf(historyPurgeSequence) }
+                LaunchedEffect(historyPurgeSequence) {
+                    if (historyPurgeSequence != lastObservedHistoryPurgeSequence) {
+                        lastObservedHistoryPurgeSequence = historyPurgeSequence
+                        when (val purgeEvent = ordinaryHistory.lastPurgeEvent) {
+                            com.easysavevideo.app.browser.history.HistoryPurgeEvent.ClearedAll -> {
+                                discoverBrowserResume.reset()
+                                discovery.clearRememberedAddressDraft()
+                            }
+                            is com.easysavevideo.app.browser.history.HistoryPurgeEvent.RemovedItem -> {
+                                if (browser.state.tabs.none { it.address != null }) {
+                                    discoverBrowserResume.reset()
+                                }
+                                val draftResolved = com.easysavevideo.app.browser.BrowserInputPolicy.address(
+                                    discovery.rememberedAddressDraft,
+                                    allowBareHost = true,
+                                )?.value
+                                val normDraft = draftResolved?.let(com.easysavevideo.discovery.DownloadedPageUrlNormalizer::normalize)
+                                    ?: draftResolved?.trimEnd('/')
+                                val normRemoved = com.easysavevideo.discovery.DownloadedPageUrlNormalizer.normalize(purgeEvent.address)
+                                    ?: purgeEvent.address.trimEnd('/')
+                                if (normDraft != null && normDraft == normRemoved) {
+                                    discovery.clearRememberedAddressDraft()
+                                }
+                            }
+                            null -> Unit
+                        }
+                    }
                 }
                 val observedBrowserPageKey = browser.state.selectedTab?.let { tab ->
                     Triple(tab.context.tabId, tab.epoch, tab.address?.value?.substringBefore('#'))
@@ -1410,7 +1453,7 @@ class MainActivity : ComponentActivity() {
                     }, onLibrary = { navigate(EsvDestination.LIBRARY); discovery.setVisibility(false, false) }, onLink = { url ->
                         saves.dismissNotice(); browser.dismissNotice()
                         discovery.setVisibility(isForeground, false); browser.navigateFromList(url); navigate(EsvDestination.BROWSER)
-                    })
+                    }, hasOpenBrowserPage = !browser.isPrivateMode && browser.state.selectedTab?.takeIf { !it.incognito }?.address != null)
                 }
                 else if (route == EsvDestination.SAFEBOX) {
                     val sb = saves.safeBox
@@ -1555,6 +1598,8 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onSources = ::openProviderManagement, onBack = { backTo() },
+                    initialGroupKey = pendingSettingsGroupKey,
+                    onInitialGroupConsumed = { pendingSettingsGroupKey = null },
                     discoveryExtra = {
                         com.easysavevideo.app.ui.shell.Mode2ClearAllScanRecordsSection(
                             recordCount = discovery.mode2ScanCheckpointCount,
@@ -1606,6 +1651,10 @@ class MainActivity : ComponentActivity() {
                         saves.currentRecordingId?.let(saves::cancel)
                     },
                     onNavigateBack = { backTo(EsvDestination.DISCOVER) },
+                    onOpenSubscription = {
+                        pendingSettingsGroupKey = com.easysavevideo.app.ui.shell.SettingsGroup.ENTITLEMENTS.key
+                        navigate(EsvDestination.SETTINGS)
+                    },
                     onSaveTasks = { navigate(EsvDestination.TASKS) },
                     onLibrary = { navigate(EsvDestination.LIBRARY); discovery.setVisibility(false, false) },
                     saveScanning = saves.scanning,

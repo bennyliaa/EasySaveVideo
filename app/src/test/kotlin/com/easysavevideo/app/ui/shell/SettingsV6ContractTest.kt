@@ -76,10 +76,10 @@ class SettingsV6ContractTest {
 
     @Test fun moduleContentsComeFromTheCodeMappingAndFreeFeaturesNeedNothing() {
         val gate = FeatureGate()
-        for (feature in listOf(Feature.BROWSER, Feature.DIRECT_SAVE, Feature.MEDIA_LIBRARY, Feature.VAULT))
+        for (feature in listOf(Feature.BROWSER, Feature.MEDIA_LIBRARY, Feature.VAULT))
             assertTrue(feature.name, gate.requiredEntitlements(feature).isEmpty())
         PlannedEntitlementModule.entries.flatMap { it.features }.forEach { assertTrue(it.name, gate.requiredEntitlements(it).isNotEmpty()) }
-        assertEquals(listOf(Feature.STREAM_SAVE, Feature.RECORD_SAVE), PlannedEntitlementModule.SAVE_PRO.features)
+        assertEquals(listOf(Feature.DIRECT_SAVE, Feature.STREAM_SAVE, Feature.RECORD_SAVE), PlannedEntitlementModule.SAVE_PRO.features)
         assertEquals(listOf(Feature.SEGMENT_RECORDING, Feature.REGION_RECORDING, Feature.VIDEO_CROP, Feature.VIDEO_MERGE,
             Feature.VIDEO_COMPRESS), PlannedEntitlementModule.VIDEO_TOOLS_PRO.features)
         assertTrue(source("ui/shell/EntitlementSettingsDetail.kt").contains("PlannedEntitlementModule.entries.forEach { module ->"))

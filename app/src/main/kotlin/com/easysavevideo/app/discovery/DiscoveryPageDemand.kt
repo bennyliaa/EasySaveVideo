@@ -2,6 +2,7 @@ package com.easysavevideo.app.discovery
 
 import com.easysavevideo.discovery.DiscoveryState
 import com.easysavevideo.discovery.DiscoveryStatus
+import com.easysavevideo.discovery.ProviderDiscoveryProgress
 import com.easysavevideo.discovery.ProviderDiscoveryState
 
 /** One explicit next-page intent, never a queue or a request for another search/view. */
@@ -39,9 +40,17 @@ internal class DiscoveryPageDemand {
 }
 
 internal object DiscoveryPagerPolicy {
+    private fun isProviderTerminalOrUnreachable(p: ProviderDiscoveryProgress): Boolean =
+        p.state in setOf(ProviderDiscoveryState.EXHAUSTED, ProviderDiscoveryState.BLOCKED) ||
+            (p.failureCount >= 2 && p.lastSuccessAtEpochMillis == null && !p.hasContinuation &&
+                p.state in setOf(ProviderDiscoveryState.COOLDOWN, ProviderDiscoveryState.NOT_STARTED))
+
     fun sourcesExhausted(status: DiscoveryStatus?): Boolean = status != null &&
         status.availableCount == 0 && status.providers.isNotEmpty() &&
-        status.providers.all { it.state == ProviderDiscoveryState.EXHAUSTED }
+        status.providers.any { it.state == ProviderDiscoveryState.EXHAUSTED ||
+            (it.failureCount >= 2 && it.lastSuccessAtEpochMillis == null && !it.hasContinuation &&
+                it.state in setOf(ProviderDiscoveryState.COOLDOWN, ProviderDiscoveryState.NOT_STARTED)) } &&
+        status.providers.all(::isProviderTerminalOrUnreachable)
 
     fun canAdvance(pageIndex: Int, materializedPages: Int, status: DiscoveryStatus?): Boolean =
         pageIndex >= 0 && pageIndex < materializedPages &&

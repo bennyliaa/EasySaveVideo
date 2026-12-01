@@ -36,6 +36,13 @@ object BuildEntitlements {
     val distribution = BuildDistribution.configuration
     val store: StorePurchaseBoundary = distribution.store
     val source = FakeEntitlementSource().apply { select("all") }
+    var stateRevision by mutableIntStateOf(0)
+        private set
+
+    fun applyDevSubscription(enabled: Boolean) {
+        source.select(if (enabled) "all" else "free")
+        stateRevision++
+    }
 }
 @Composable fun DevelopmentEntitlementPanel(canAct: () -> Boolean = { true }) {
     val visuals = LocalEsvVisuals.current

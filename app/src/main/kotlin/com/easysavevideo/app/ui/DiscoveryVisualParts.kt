@@ -65,14 +65,16 @@ internal fun chooseAdaptivePagerButtonCount(
     totalPages: Int,
     maxButtons: Int = 5,
     safetyMarginDp: Float = 4f,
+    fixedItemCount: Int = 6,
 ): Int {
     if (totalPages <= 0) return 0
     val upper = minOf(maxButtons.coerceAtLeast(1), totalPages)
     val budget = (availableWidthDp - safetyMarginDp).coerceAtLeast(0f)
+    val fixedGaps = (fixedItemCount - 1).coerceAtLeast(0)
     for (count in upper downTo 1) {
         val widths = pageWidthsForCount(count)
-        // Outer Row has 6 fixed items (First, <, >, Last, [N]/Total, PerPage) plus widths.size page pills.
-        val totalWidth = fixedChromeWidthDp + widths.sum() + (5 + widths.size) * spacingDp
+        // Outer Row has fixedItemCount fixed items plus widths.size page pills.
+        val totalWidth = fixedChromeWidthDp + widths.sum() + (fixedGaps + widths.size) * spacingDp
         if (totalWidth <= budget) return count
     }
     return 1
@@ -237,21 +239,28 @@ internal fun DiscoveryQuickEntries(
     onBookmarks: () -> Unit,
     onIncognito: () -> Unit,
     incognitoActive: Boolean = false,
+    onResumeBrowser: (() -> Unit)? = null,
 ) {
     val v = LocalEsvVisuals.current
     val shape = RoundedCornerShape(v.cardCorner)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
-        val entries = listOf(
-            Triple(EsvGlyphs.history, R.string.ui_history, onHistory),
-            Triple(EsvGlyphs.bookmark, R.string.ui_bookmarks, onBookmarks),
-            Triple(
-                EsvGlyphs.incognito,
-                if (incognitoActive) R.string.disc_v8_incognito_chip_on else R.string.ui_incognito,
-                onIncognito,
-            ),
-        )
+        val entries = buildList {
+            if (onResumeBrowser != null) {
+                add(Triple(EsvGlyphs.globe, R.string.disc_v8_resume_browser_entry, onResumeBrowser))
+            }
+            add(Triple(EsvGlyphs.history, R.string.ui_history, onHistory))
+            add(Triple(EsvGlyphs.bookmark, R.string.ui_bookmarks, onBookmarks))
+            add(
+                Triple(
+                    EsvGlyphs.incognito,
+                    if (incognitoActive) R.string.disc_v8_incognito_chip_on else R.string.ui_incognito,
+                    onIncognito,
+                ),
+            )
+        }
+        val incognitoIndex = entries.lastIndex
         entries.forEachIndexed { index, (icon, label, action) ->
-            val highlighted = index == 2 && incognitoActive
+            val highlighted = index == incognitoIndex && incognitoActive
             Column(Modifier.weight(1f).heightIn(min = 60.dp)
                 .clip(shape)
                 .background(if (highlighted) v.colors.accent.copy(alpha = 0.12f) else v.colors.surface, shape)
@@ -346,21 +355,11 @@ internal fun DiscoveryIncognitoBanner(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        androidx.compose.runtime.CompositionLocalProvider(
-            androidx.compose.material3.LocalMinimumInteractiveComponentSize provides androidx.compose.ui.unit.Dp.Unspecified,
-        ) {
-            TextButton(
-                onClick = onExit,
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 26.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.disc_v8_incognito_exit),
-                    style = esvChipStyle().copy(color = v.colors.accent, fontWeight = FontWeight.SemiBold),
-                    maxLines = 1,
-                )
-            }
-        }
+        EsvChipButton(
+            text = stringResource(R.string.disc_v8_incognito_exit),
+            onClick = onExit,
+            minHeight = 28.dp,
+        )
     }
 }
 
@@ -370,13 +369,16 @@ internal fun DiscoveryRecentSearches(queries: List<String>, enabled: Boolean, on
     if (queries.isEmpty()) return
     val v = LocalEsvVisuals.current
     val cardShape = RoundedCornerShape(v.cardCorner)
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             EsvText(stringResource(R.string.discovery_visual_recent_title), style = esvSubheadingStyle(), modifier = Modifier.weight(1f))
-            TextButton(onClick = onClear, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
-                Icon(EsvGlyphs.clear, contentDescription = null, Modifier.size(18.dp), tint = v.colors.accent)
-                Text(stringResource(R.string.discovery_visual_recent_clear), style = esvChipStyle(), modifier = Modifier.padding(start = v.spacingExtraSmall))
-            }
+            EsvChipButton(
+                text = stringResource(R.string.discovery_visual_recent_clear),
+                onClick = onClear,
+                enabled = enabled,
+                icon = EsvGlyphs.clear,
+                minHeight = 32.dp,
+            )
         }
         Column(
             Modifier.fillMaxWidth()
@@ -489,6 +491,7 @@ internal fun EsvPaginationBar(
     prevDescription: String? = null,
     nextDescription: String? = null,
     summaryDescription: String? = null,
+    showPageRatio: Boolean = true,
 ) {
     val safeTotal = totalPages.coerceAtLeast(1)
     val clamped = currentPage.coerceIn(0, safeTotal - 1)
@@ -571,12 +574,17 @@ internal fun EsvPaginationBar(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
+        val pageRatioWidthDp = if (showPageRatio) {
+            inputWidthDp + 1f + measureTextDp(totalSuffix, pagerTextStyle) + 1f
+        } else {
+            0f
+        }
         val fixedChromeWidthDp =
             pillWidthDp(firstLabel, firstLastMinWidthDp, labelHPaddingDp, pagerTextStyle) +
                 pillWidthDp("<", navArrowMinWidthDp, navHPaddingDp, pagerTextStyle) +
                 pillWidthDp(">", navArrowMinWidthDp, navHPaddingDp, pagerTextStyle) +
                 pillWidthDp(lastLabel, firstLastMinWidthDp, labelHPaddingDp, pagerTextStyle) +
-                (inputWidthDp + 1f + measureTextDp(totalSuffix, pagerTextStyle) + 1f) +
+                pageRatioWidthDp +
                 if (hasPageSizeMenu) {
                     pillWidthDp(perPageLabel, perPageMinWidthDp, labelHPaddingDp, pagerTextStyle)
                 } else {
@@ -595,6 +603,7 @@ internal fun EsvPaginationBar(
             totalPages = safeTotal,
             maxButtons = 5,
             safetyMarginDp = 3f,
+            fixedItemCount = if (showPageRatio) 6 else 5,
         )
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -663,81 +672,83 @@ internal fun EsvPaginationBar(
                 horizontalPaddingDp = labelHPaddingDp,
                 onClick = { onSelectPage(safeTotal - 1) },
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(1.dp),
-                modifier = if (summaryDescription != null) {
-                    Modifier.semantics { contentDescription = summaryDescription }
-                } else {
-                    Modifier
-                },
-            ) {
-                Box(
-                    Modifier
-                        .width(inputWidthDp.dp)
-                        .height(controlHeightDp.dp)
-                        .clip(pillShape)
-                        .background(if (enabled) v.colors.surface else v.colors.elevated, pillShape)
-                        .border(
-                            v.borderWidth,
-                            if (pageInputFocused.value) v.colors.accent else esvCardBorderColor(),
-                            pillShape,
-                        )
-                        .padding(horizontal = 2.dp),
-                    contentAlignment = Alignment.Center,
+            if (showPageRatio) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(1.dp),
+                    modifier = if (summaryDescription != null) {
+                        Modifier.semantics { contentDescription = summaryDescription }
+                    } else {
+                        Modifier
+                    },
                 ) {
-                    androidx.compose.foundation.text.BasicTextField(
-                        value = pageInput.value,
-                        onValueChange = { raw ->
-                            val filtered = raw.text.filter { it.isDigit() }.take(5)
-                            pageInput.value = raw.copy(
-                                text = filtered,
-                                selection = androidx.compose.ui.text.TextRange(
-                                    raw.selection.start.coerceIn(0, filtered.length),
-                                    raw.selection.end.coerceIn(0, filtered.length),
-                                ),
+                    Box(
+                        Modifier
+                            .width(inputWidthDp.dp)
+                            .height(controlHeightDp.dp)
+                            .clip(pillShape)
+                            .background(if (enabled) v.colors.surface else v.colors.elevated, pillShape)
+                            .border(
+                                v.borderWidth,
+                                if (pageInputFocused.value) v.colors.accent else esvCardBorderColor(),
+                                pillShape,
                             )
-                        },
-                        enabled = enabled,
-                        singleLine = true,
-                        textStyle = pagerTextStyle.copy(
-                            color = if (enabled) v.colors.text else v.colors.muted,
-                            textAlign = TextAlign.Center,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        cursorBrush = androidx.compose.ui.graphics.SolidColor(v.colors.accent),
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
-                            imeAction = androidx.compose.ui.text.input.ImeAction.Go,
-                        ),
-                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                            onGo = { submitPageJump(clearFocus = true) },
-                            onDone = { submitPageJump(clearFocus = true) },
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { contentDescription = jumpDesc }
-                            .onFocusChanged { state ->
-                                val nowFocused = state.isFocused
-                                if (nowFocused && !pageInputFocused.value) {
-                                    pageInputFocused.value = true
-                                    val t = pageInput.value.text
-                                    pageInput.value = pageInput.value.copy(selection = androidx.compose.ui.text.TextRange(0, t.length))
-                                } else if (pageInputFocused.value && !nowFocused) {
-                                    pageInputFocused.value = false
-                                    submitPageJump(clearFocus = false)
-                                } else {
-                                    pageInputFocused.value = nowFocused
-                                }
+                            .padding(horizontal = 2.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = pageInput.value,
+                            onValueChange = { raw ->
+                                val filtered = raw.text.filter { it.isDigit() }.take(5)
+                                pageInput.value = raw.copy(
+                                    text = filtered,
+                                    selection = androidx.compose.ui.text.TextRange(
+                                        raw.selection.start.coerceIn(0, filtered.length),
+                                        raw.selection.end.coerceIn(0, filtered.length),
+                                    ),
+                                )
                             },
+                            enabled = enabled,
+                            singleLine = true,
+                            textStyle = pagerTextStyle.copy(
+                                color = if (enabled) v.colors.text else v.colors.muted,
+                                textAlign = TextAlign.Center,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(v.colors.accent),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                                imeAction = androidx.compose.ui.text.input.ImeAction.Go,
+                            ),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                                onGo = { submitPageJump(clearFocus = true) },
+                                onDone = { submitPageJump(clearFocus = true) },
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics { contentDescription = jumpDesc }
+                                .onFocusChanged { state ->
+                                    val nowFocused = state.isFocused
+                                    if (nowFocused && !pageInputFocused.value) {
+                                        pageInputFocused.value = true
+                                        val t = pageInput.value.text
+                                        pageInput.value = pageInput.value.copy(selection = androidx.compose.ui.text.TextRange(0, t.length))
+                                    } else if (pageInputFocused.value && !nowFocused) {
+                                        pageInputFocused.value = false
+                                        submitPageJump(clearFocus = false)
+                                    } else {
+                                        pageInputFocused.value = nowFocused
+                                    }
+                                },
+                        )
+                    }
+                    Text(
+                        text = totalSuffix,
+                        style = pagerTextStyle.copy(color = v.colors.muted),
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
-                Text(
-                    text = totalSuffix,
-                    style = pagerTextStyle.copy(color = v.colors.muted),
-                    maxLines = 1,
-                    softWrap = false,
-                )
             }
             if (hasPageSizeMenu) {
                 Box {
@@ -874,17 +885,19 @@ internal fun DiscoveryFilterChipRow(
     trailing: @Composable () -> Unit = {},
 ) {
     val v = LocalEsvVisuals.current
-    val chipShape = RoundedCornerShape(v.sheetCorner)
+    val chipShape = RoundedCornerShape(v.buttonCorner)
     val chipStyle = esvChipStyle()
     val hasSourceDropdown = onSelectAllSources != null && onSelectSource != null
     val sourceMenuExpanded = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
         verticalArrangement = Arrangement.spacedBy(v.spacingExtraSmall), itemVerticalAlignment = Alignment.CenterVertically) {
         Box(modifier = Modifier.weight(1f, fill = false)) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .heightIn(min = 38.dp)
+                    .defaultMinSize(minWidth = 1.dp, minHeight = 32.dp)
                     .clip(chipShape)
+                    .background(v.colors.surface, chipShape)
+                    .border(v.borderWidth, v.colors.border.copy(alpha = 0.36f), chipShape)
                     .clickable(
                         enabled = if (hasSourceDropdown) sourceMenuEnabled else true,
                         role = Role.Button,
@@ -895,32 +908,24 @@ internal fun DiscoveryFilterChipRow(
                                 onOpen()
                             }
                         },
-                    ),
-                contentAlignment = Alignment.Center,
+                    )
+                    .padding(horizontal = v.spacingCompact, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
             ) {
-                Row(
-                    modifier = Modifier
-                        .clip(chipShape)
-                        .background(v.colors.elevated, chipShape)
-                        .border(v.borderWidth, v.colors.border.copy(alpha = 0.28f), chipShape)
-                        .padding(horizontal = v.spacingCompact, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(v.spacingExtraSmall),
-                ) {
-                    Text(
-                        text = stringResource(R.string.discovery_visual_source_chip, sourceSummary),
-                        style = chipStyle.copy(color = v.colors.text, fontWeight = FontWeight.Medium),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Icon(
-                        EsvGlyphs.chevron,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp).rotate(90f),
-                        tint = v.colors.accent,
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.discovery_visual_source_chip, sourceSummary),
+                    style = chipStyle.copy(color = v.colors.text, fontWeight = FontWeight.Medium),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Icon(
+                    EsvGlyphs.chevron,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp).rotate(90f),
+                    tint = v.colors.accent,
+                )
             }
             if (hasSourceDropdown) {
                 androidx.compose.material3.DropdownMenu(
@@ -1005,35 +1010,13 @@ internal fun DiscoveryFilterChipRow(
                 }
             }
         }
-        Box(
-            modifier = Modifier
-                .heightIn(min = 38.dp)
-                .clip(chipShape)
-                .clickable(role = Role.Button, onClick = onOpen),
-            contentAlignment = Alignment.Center,
-        ) {
-            Row(
-                modifier = Modifier
-                    .clip(chipShape)
-                    .background(v.colors.accent, chipShape)
-                    .padding(horizontal = v.spacingCompact, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Icon(
-                    EsvGlyphs.filter,
-                    contentDescription = null,
-                    modifier = Modifier.size(13.dp),
-                    tint = v.colors.onAccent,
-                )
-                Text(
-                    text = policy,
-                    style = chipStyle.copy(color = v.colors.onAccent, fontWeight = FontWeight.SemiBold),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
+        EsvChipButton(
+            text = policy,
+            onClick = onOpen,
+            accent = true,
+            icon = EsvGlyphs.filter,
+            minHeight = 32.dp,
+        )
         trailing()
     }
 }
@@ -1114,21 +1097,12 @@ internal fun DiscoveryEmptyNextSteps(enabled: Boolean, onChangeSource: () -> Uni
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(v.spacingSmall, Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(v.spacingSmall)) {
             EsvCompactPrimaryButton(stringResource(R.string.discovery_visual_empty_change_source), onClick = onChangeSource, enabled = enabled, icon = EsvGlyphs.search)
-            OutlinedButton(onClick = onAdjustFilters, enabled = enabled, shape = RoundedCornerShape(v.buttonCorner),
-                border = BorderStroke(v.borderWidth, v.colors.border.copy(alpha = if (enabled) 0.40f else 0.22f)),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = v.colors.surface,
-                    contentColor = v.colors.text,
-                    disabledContainerColor = v.colors.elevated,
-                    disabledContentColor = v.colors.muted,
-                ),
-                contentPadding = PaddingValues(horizontal = v.spacingCompact, vertical = v.spacingSmall),
-                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
-                Icon(EsvGlyphs.filter, contentDescription = null, Modifier.size(18.dp))
-                Text(stringResource(R.string.discovery_visual_empty_adjust_filters),
-                    style = esvCompactButtonStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = v.spacingExtraSmall))
-            }
+            EsvSecondaryButton(
+                text = stringResource(R.string.discovery_visual_empty_adjust_filters),
+                onClick = onAdjustFilters,
+                enabled = enabled,
+                icon = EsvGlyphs.filter,
+            )
             onApplyDraft?.let { EsvCompactPrimaryButton(stringResource(R.string.discovery_visual_apply_filters), onClick = it, enabled = enabled, maxLines = 2) }
             // Safe search blocks sources that cannot honour it; turning it off goes through the existing confirmation.
             onDisableSafeSearch?.let { EsvCompactPrimaryButton(stringResource(R.string.discovery_visual_empty_safe_search), onClick = it, enabled = enabled, maxLines = 2) }

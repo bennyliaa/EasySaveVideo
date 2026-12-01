@@ -144,7 +144,7 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         DiscoverySignalTimer { delay, action ->
             val task = signalClock.schedule(action, delay, TimeUnit.MILLISECONDS)
             DiscoverySignalCancellation { task.cancel(false) }
-        }, ::receiveOsPower)
+        }, ::receiveOsPower, freshnessMs = 30 * 60_000L)
     private var appliedPowerScenario: String? = null
     private var appliedOsPower = DiscoveryOsPowerSnapshot()
     private var demo = false
@@ -198,6 +198,12 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
     }
     var filterSearchPending by mutableStateOf(false)
         private set
+    var searchMorePending by mutableStateOf(false)
+        private set
+    var searchMoreResultDelta by mutableStateOf<Int?>(null)
+        private set
+    private var awaitingSearchMoreOutcome = false
+    private var searchMoreBaselineTotal = 0
     private var filterSourceChangePending by mutableStateOf(false)
     @Volatile private var filterIntentGeneration = 0L
     val filterControlsBusy: Boolean get() = filterSearchPending || filterSourceChangePending || sourceSettings.state.busy ||
@@ -396,6 +402,8 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         savedViewport = null
         timer = JvmDiscoveryTimer()
         val limits = DiscoveryLimits(pageSize = settings.pageSize)
+        SearxngSourceRegistration.bindDynamicFilters({ blacklistStore.blockedDomains }, { downloadedPageUrls })
+        OpenVideoProvidersRegistration.bindExcludedPageUrls { downloadedPageUrls }
         registry = BuildDiscovery.registry(
             demo,
             commonsEnabled == true,
@@ -412,14 +420,17 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
             retainUnvalidatedCandidates = true, retainFailedValidationCandidates = true,
             maxValidationsPerPage = maxValidationsForMode(settings.mode),
             sessionAdmission = sessionAdmission,
-            blacklistedDomains = { blacklistStore.blockedDomains }), timer!!)
+            blacklistedDomains = { blacklistStore.blockedDomains },
+            excludedPageUrls = { downloadedPageUrls }), timer!!)
         coordinator = VideoDiscoveryCoordinator(registry, runtime!!, if (demo) InMemoryDiscoveryStore() else store, timer!!, limits = limits, sessionAdmission = sessionAdmission,
             commonsStageDiagnostics = commonsStageDiagnosticsOwner.recorder,
             sourceConfigurationKey = if (demo) null else VerificationConfigurationPolicy.configurationKey(
                 SearxngSourceRegistration.configurationKey(expectedConfiguration,
                     commonsEnabled == true, registry.all().map { it.descriptor }), verification),
             blacklistedDomains = { blacklistStore.blockedDomains },
-            progressivePageFill = !demo)
+            progressivePageFill = !demo,
+            requireTitleMatchQuery = !demo,
+            excludedPageUrls = { downloadedPageUrls })
         unavailable = false; pageIndex = 0; initialized = false
         val c = coordinator!!
         // Publish the reference first: a concurrent write now fences this coordinator directly.
@@ -649,6 +660,7 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
                         pageIndex = 0; pageDemandPending = true; notice = DiscoveryNotice.VIEW_SETTINGS_CHANGED
                     } else notice = null
                 }
+                thumbnailIntent?.let(thumbnailAppliedIntent::set)
                 refresh()
             } finally { thumbnailIntent?.let(thumbnailAppliedIntent::set) }
         }
@@ -672,6 +684,7 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
                 pageIndex = 0; pageDemandPending = true; notice = null
                 coordinator?.start(SESSION, profile(bounded, filters), allowSessionCandidateVerification = !demo,
                     diagnosticsCapture = diagnosticsCapture)
+                thumbnailAppliedIntent.set(thumbnailIntent)
                 coordinator?.let(::applyLifecycle); refresh()
             } finally { thumbnailAppliedIntent.set(thumbnailIntent) }
         }
@@ -682,10 +695,14 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         submit {
             try {
                 if (!initialized || unavailable) return@submit
+                val c = coordinator ?: return@submit
+                ensureFreshOsSignalsForExplicitDemand(c)
+                if (closed.get() || !initialized || unavailable || coordinator !== c) return@submit
                 if (coordinator?.reviseView(settings.repeatPolicy, settings.pageSize, pageIndex, value) == true) {
                     sortOrder = value; pageIndex = 0; pageDemandPending = true
                     notice = DiscoveryNotice.SORT_CHANGED
                 } else notice = null
+                thumbnailAppliedIntent.set(thumbnailIntent)
                 refresh()
             } finally { thumbnailAppliedIntent.set(thumbnailIntent) }
         }
@@ -717,6 +734,7 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
                     if (lifecycle != pageLifecycle.get() || !foreground || !visible) {
                         nextPageDemand.cancel(); return@submit
                     }
+                    if (!demo) c.prepareExplicitUserDemand(allowSessionCandidateVerification = true)
                     val page = c.page(from + 1)
                     if (page != null) {
                         if (lifecycle == pageLifecycle.get() && foreground && visible) {
@@ -728,6 +746,7 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
                     else c.requestMore()
                 }
                 notice = null
+                thumbnailAppliedIntent.set(thumbnailIntent)
                 refresh()
             } finally { thumbnailAppliedIntent.set(thumbnailIntent) }
         }
@@ -746,10 +765,14 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
                     declarativeManagementRevision != DeclarativeProviderRegistration.managementRevision) return@submit
                 val checkpoint = c.currentCheckpoint() ?: return@submit
                 if (checkpoint.pool.pages.none { it.pageIndex == index }) return@submit
+                ensureFreshOsSignalsForExplicitDemand(c)
+                if (closed.get() || coordinator !== c || target != currentControlTarget(c) || from != pageIndex ||
+                    lifecycle != pageLifecycle.get() || !foreground || !visible) return@submit
                 nextPageDemand.cancel()
                 pageIndex = index
                 c.demandPageFill(index)
                 notice = null
+                thumbnailAppliedIntent.set(thumbnailIntent)
                 refresh()
             } finally { thumbnailAppliedIntent.set(thumbnailIntent) }
         }
@@ -766,6 +789,7 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
             val c = coordinator ?: return@submit
             ensureFreshOsSignalsForExplicitDemand(c)
             if (closed.get() || unavailable || !foreground || !visible || coordinator !== c) return@submit
+            if (!demo) c.prepareExplicitUserDemand(allowSessionCandidateVerification = true)
             pageDemandPending = true; c.requestMore(); notice = null; refresh()
         }
     }
@@ -775,6 +799,28 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         if (target == null || target != currentControlTarget(c)) return@submit
         updateHistoryStatistics(c)
         refresh(readOnly = true)
+    }
+
+    /** Explicit foreground UI click on "Search more results". */
+    fun searchMore() {
+        if (closed.get() || !foreground || !visible || searchMorePending) return
+        searchMoreBaselineTotal = state.results.size + state.pendingCandidates.size
+        searchMoreResultDelta = null
+        awaitingSearchMoreOutcome = true
+        searchMorePending = true
+        retry()
+        submit {
+            io.schedule({
+                main.post {
+                    searchMorePending = false
+                    if (awaitingSearchMoreOutcome && state.status?.state != DiscoveryState.FILLING) {
+                        val currentTotal = state.results.size + state.pendingCandidates.size
+                        searchMoreResultDelta = (currentTotal - searchMoreBaselineTotal).coerceAtLeast(0)
+                        awaitingSearchMoreOutcome = false
+                    }
+                }
+            }, 350, TimeUnit.MILLISECONDS)
+        }
     }
 
     /** One controller-wide claim; the exact dialog target is rechecked on the existing IO lane. */
@@ -861,7 +907,13 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
     fun setSiteSearchMode(enabled: Boolean) {
         if (closed.get() || siteSearchModeState == enabled) return
         siteSearchModeState = enabled
-        if (!enabled) mode2SiteController.pause()
+        if (!enabled) {
+            mode2SiteController.pause()
+            submit {
+                coordinator?.let(::ensureFreshOsSignalsForExplicitDemand)
+                refresh(readOnly = true)
+            }
+        }
     }
     fun updateRememberedAddressDraft(value: String) {
         if (closed.get()) return
@@ -885,7 +937,27 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
                 pendingCandidates = state.pendingCandidates.filterNot { DownloadedPageUrlNormalizer.matches(it.canonicalPageUrl, normalized) },
             )
         }
-        submit { refresh(readOnly = true) }
+        submit {
+            val c = coordinator
+            if (c != null && !demo) {
+                c.applyBlacklist(blacklistStore.blockedDomains)
+                val after = c.currentCheckpoint()
+                val targetPage = after?.pool?.pages?.firstOrNull { it.pageIndex == pageIndex }
+                if (after != null && after.profile.query.isNotBlank() && after.queryAuthorized &&
+                    initialized && !unavailable && foreground && visible &&
+                    (targetPage == null || targetPage.orderedResultIds.size < settings.pageSize)
+                ) {
+                    ensureFreshOsSignalsForExplicitDemand(c)
+                    if (!closed.get() && coordinator === c && foreground && visible && !unavailable) {
+                        pageDemandPending = true
+                        c.demandPageFill(pageIndex)
+                    }
+                    refresh(readOnly = false)
+                    return@submit
+                }
+            }
+            refresh(readOnly = true)
+        }
     }
     fun addBlacklistedDomain(urlOrHost: String): String? {
         if (closed.get()) return null
@@ -1022,15 +1094,19 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
         val target = currentControlTarget(c)
         val blocked = blacklistStore.blockedDomains
         val downloaded = downloadedPageUrls
+        val activeQuery = updated?.profile?.query.orEmpty()
+        val enforceTitle = !demo && activeQuery.isNotBlank()
         val rawResults = page?.let(c::results).orEmpty()
         val visibleResults = rawResults.filterNot {
             (blocked.isNotEmpty() && SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked)) ||
-                DownloadedPageUrlNormalizer.matches(it.canonicalPageUrl, downloaded)
+                DownloadedPageUrlNormalizer.matches(it.canonicalPageUrl, downloaded) ||
+                (enforceTitle && !QueryRelevanceMatcher.titleContainsQuery(it.title, activeQuery))
         }
         val rawPending = c.pendingCandidates()
         val visiblePending = rawPending.filterNot {
             (blocked.isNotEmpty() && SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked)) ||
-                DownloadedPageUrlNormalizer.matches(it.canonicalPageUrl, downloaded)
+                DownloadedPageUrlNormalizer.matches(it.canonicalPageUrl, downloaded) ||
+                (enforceTitle && !QueryRelevanceMatcher.titleContainsQuery(it.sourceReported?.title, activeQuery))
         }
         publish(DiscoveryUiState(ready = true, profile = updated?.profile ?: SearchProfile("local", ""), status = status, page = page,
             results = visibleResults, pageIndex = pageIndex, materializedPages = updated?.pool?.pages?.size ?: 0,
@@ -1098,24 +1174,47 @@ class AndroidDiscoveryController(context: Context, private val errors: ErrorSink
             if (!closed.get() && DiscoverySourceUiFence.accepts(value.configurationIntent, sourceIntent.get())) {
                 val blocked = blacklistStore.blockedDomains
                 val downloaded = downloadedPageUrls
-                val filtered = if (blocked.isEmpty() && downloaded.isEmpty()) value else value.copy(
+                val activeQuery = value.profile.query
+                val enforceTitle = !value.demo && activeQuery.isNotBlank()
+                val filtered = if (blocked.isEmpty() && downloaded.isEmpty() && !enforceTitle) value else value.copy(
                     results = value.results.filterNot {
                         (blocked.isNotEmpty() && SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked)) ||
-                            DownloadedPageUrlNormalizer.matches(it.canonicalPageUrl, downloaded)
+                            DownloadedPageUrlNormalizer.matches(it.canonicalPageUrl, downloaded) ||
+                            (enforceTitle && !QueryRelevanceMatcher.titleContainsQuery(it.title, activeQuery))
                     },
                     pendingCandidates = value.pendingCandidates.filterNot {
                         (blocked.isNotEmpty() && SiteBlacklistPolicy.isBlocked(it.canonicalPageUrl, blocked)) ||
-                            DownloadedPageUrlNormalizer.matches(it.canonicalPageUrl, downloaded)
+                            DownloadedPageUrlNormalizer.matches(it.canonicalPageUrl, downloaded) ||
+                            (enforceTitle && !QueryRelevanceMatcher.titleContainsQuery(it.sourceReported?.title, activeQuery))
                     },
                 )
-                state = if (coordinator?.verificationGeneration() == filtered.verificationGeneration) filtered
+                val prevState = state
+                val nextState = if (coordinator?.verificationGeneration() == filtered.verificationGeneration) filtered
                     else filtered.copy(verificationSummary = null)
+                if (nextState.profile.queryKey != prevState.profile.queryKey ||
+                    nextState.pageIndex != prevState.pageIndex ||
+                    (nextState.page != null && prevState.page != null && nextState.page.stamp != prevState.page.stamp) ||
+                    (nextState.page == null && prevState.page != null)
+                ) {
+                    searchMoreResultDelta = null
+                    awaitingSearchMoreOutcome = false
+                } else if (awaitingSearchMoreOutcome && !searchMorePending && nextState.status?.state != DiscoveryState.FILLING) {
+                    val currentTotal = nextState.results.size + nextState.pendingCandidates.size
+                    searchMoreResultDelta = (currentTotal - searchMoreBaselineTotal).coerceAtLeast(0)
+                    awaitingSearchMoreOutcome = false
+                }
+                state = nextState
             }
         })
     init {
         // Subscribe after every field is initialized. Pending writes fence replacement owners before any restore.
         verificationSubscription = verificationOwner.subscribe(::fenceSourceConfiguration, ::loadedVerificationConfiguration)
         sourceSubscription = sourceOwner.subscribe(::fenceSourceConfiguration, ::loadedSourceConfiguration)
+        mode2SiteController.searxngSearchUrls = {
+            sourceConfiguration?.slots.orEmpty().mapNotNull { slot ->
+                slot.endpoint?.takeIf { slot.enabled }?.searchUrl
+            }
+        }
         blacklistSubscription = blacklistStore.addListener { updated ->
             val applyMain = {
                 if (!closed.get()) {

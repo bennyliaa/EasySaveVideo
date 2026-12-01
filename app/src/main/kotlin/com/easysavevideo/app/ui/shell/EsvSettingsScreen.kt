@@ -41,8 +41,14 @@ import com.easysavevideo.app.ui.responsivePaneLayout
  * panel when wide). Every control is an existing one; values still go through [onChange].
  */
 @Composable
-fun EsvSettingsScreen(settings:AppSettings,onChange:(SettingsEdit)->Unit,onSources:()->Unit,onBack:()->Unit, diagnostics: @Composable () -> Unit = {}, discoveryEditable: Boolean = true, persistenceWarning: Boolean = false, loadWarning: Boolean = false, privacy: @Composable (PrivacySection) -> Unit = {}, entitlements: @Composable () -> Unit = {}, saveDestination: @Composable () -> Unit = {}, browserEditable: Boolean = false, saveConcurrencyEditable: Boolean = false, onVault: (() -> Unit)? = null, saveMethodsEditable: Boolean = false, discoveryExtra: @Composable () -> Unit = {}) {
+fun EsvSettingsScreen(settings:AppSettings,onChange:(SettingsEdit)->Unit,onSources:()->Unit,onBack:()->Unit, diagnostics: @Composable () -> Unit = {}, discoveryEditable: Boolean = true, persistenceWarning: Boolean = false, loadWarning: Boolean = false, privacy: @Composable (PrivacySection) -> Unit = {}, entitlements: @Composable () -> Unit = {}, saveDestination: @Composable () -> Unit = {}, browserEditable: Boolean = false, saveConcurrencyEditable: Boolean = false, onVault: (() -> Unit)? = null, saveMethodsEditable: Boolean = false, discoveryExtra: @Composable () -> Unit = {}, initialGroupKey: String? = null, onInitialGroupConsumed: () -> Unit = {}) {
     var groupKey by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(initialGroupKey) {
+        if (initialGroupKey != null) {
+            groupKey = initialGroupKey
+            onInitialGroupConsumed()
+        }
+    }
     var notices by rememberSaveable { mutableStateOf(false) }
     val noticesListState = rememberLazyListState()
     val v=LocalEsvVisuals.current
@@ -269,8 +275,6 @@ private fun settingsGroupIcon(group:SettingsGroup):ImageVector=when(group) {
         SettingsCategory.BROWSER -> BrowserSettingsDetail(settings.browser,browserEditable,onChange)
         SettingsCategory.DISCOVERY -> DiscoverySettingsDetail(settings.discovery,discoveryEditable,onChange,extraSection=discoveryExtra)
         SettingsCategory.SAVE -> {
-            ReadOnlySaveMethodsSection()
-            HorizontalDivider(color=v.colors.border.copy(alpha=.18f))
             Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(value=settings.save.wifiOnly,role=Role.Switch,
                 onValueChange={onChange(SettingsEdit.WifiOnly(it))}), verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                 EsvText(stringResource(R.string.ui_save_wifi_only),modifier=Modifier.weight(1f))
@@ -317,26 +321,6 @@ private fun settingsGroupIcon(group:SettingsGroup):ImageVector=when(group) {
             EsvText(stringResource(R.string.set6_version,BuildConfig.VERSION_NAME))
             EsvSecondaryButton(stringResource(R.string.ui_licenses),onNotices,modifier=Modifier.fillMaxWidth())
             EsvText(stringResource(R.string.ui_store_unavailable),style=v.captionTextStyle,color=v.colors.muted)
-        }
-    }
-}
-
-@Composable private fun ReadOnlySaveMethodsSection() {
-    val v=LocalEsvVisuals.current
-    EsvText(stringResource(R.string.save_methods_title),style=v.sectionTextStyle)
-    for (method in listOf(TaskMethod.DIRECT, TaskMethod.STREAM, TaskMethod.RECORD)) {
-        val label = when (method) {
-            TaskMethod.DIRECT -> R.string.save_methods_direct
-            TaskMethod.STREAM -> R.string.save_methods_stream
-            else -> R.string.save_methods_record
-        }
-        Row(
-            Modifier.fillMaxWidth().heightIn(min=44.dp),
-            verticalAlignment=Alignment.CenterVertically,
-            horizontalArrangement=Arrangement.spacedBy(v.spacingSmall),
-        ) {
-            EsvText(stringResource(label),modifier=Modifier.weight(1f))
-            Switch(checked=true,onCheckedChange=null,enabled=false)
         }
     }
 }

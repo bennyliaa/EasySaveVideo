@@ -42,4 +42,8 @@
     <string name="task_v8_source_url_prefix">源网址：%1$s</string>
     <string name="task_v8_source_url_unknown">源网址：未记录</string>
     <string name="task_v8_open_source_mode1_desc">在发现页模式1中打开源网址</string>
+    <string name="disc_v8_mode1_address_hint">输入网址直接当浏览器用</string>
+    <string name="disc_v8_mode1_query_hint">输入视频关键词（选填，不填可直接打开上方网址）</string>
+    <string name="disc_v8_open_webpage_btn">打开网页</string>
+    <string name="disc_v8_resume_browser_entry">返回网页</string>
 </resources>

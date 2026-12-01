@@ -54,10 +54,15 @@ object SiteFriendLinkExtractor {
         "outbrain.com", "adnxs.com", "criteo.com", "moatads.com", "pubmatic.com",
         "cnzz.com", "51.la", "hm.baidu.com", "analytics.google.com",
         "w3.org", "schema.org", "creativecommons.org", "cloudflare.com",
+        "wordpress.org", "wordpress.com", "typecho.org", "zblogcn.com", "discuz.net", "comsenz.com",
+        "dedecms.com", "empirecms.net", "maccms.la", "maccms.pro", "applecms.cc", "seacms.net",
+        "apache.org", "nginx.org", "php.net", "mysql.com", "jquery.com", "getbootstrap.com",
+        "letsencrypt.org", "cpanel.net", "plesk.com",
     )
 
     private val EXCLUDED_HOST_SUFFIXES = listOf(
-        ".gov.cn", ".miit.gov.cn", ".doubleclick.net", ".googlesyndication.com",
+        ".gov.cn", ".miit.gov.cn", ".gov", ".edu", ".edu.cn", ".wordpress.org",
+        ".doubleclick.net", ".googlesyndication.com",
         ".googleadservices.com", ".fbcdn.net", ".twimg.com",
     )
 
@@ -83,6 +88,7 @@ object SiteFriendLinkExtractor {
         "联系我们", "关于我们", "广告合作", "下载app", "客户端下载", "安卓下载", "苹果下载",
         "privacy", "terms", "cookie policy", "dmca", "contact us", "login", "sign in",
         "register", "share on", "tweet", "follow us", "app store", "google play",
+        "powered by", "wordpress", "theme by", "designed by", "sitemap", "网站地图",
     )
 
     private val HOME_INDEX_PATHS = setOf(
@@ -106,6 +112,7 @@ object SiteFriendLinkExtractor {
         basePageUrl: String,
         blockedDomains: Set<String> = emptySet(),
         maxLinks: Int = 8,
+        explicitOnly: Boolean = false,
     ): List<ExtractedFriendLink> {
         if (maxLinks <= 0) return emptyList()
         val baseUri = safeHttpUri(basePageUrl) ?: return emptyList()
@@ -135,6 +142,10 @@ object SiteFriendLinkExtractor {
                     collected.putIfAbsent(link.host + "@" + originPortKey(link.rootUrl), link)
                 }
             }
+        }
+
+        if (explicitOnly) {
+            return collected.values.take(maxLinks)
         }
 
         // Tier 2: Footer / aside / bottom bar external homepage links.

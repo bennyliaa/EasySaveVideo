@@ -70,11 +70,13 @@ class DiscoveryBlacklistAndSiteModeContractTest {
 
     @Test fun discoveryScreenWiresLongPressBlacklistDialogManagementSectionAndMode2Routing() {
         val screen = mainSource("ui/DiscoveryScreen.kt")
-        // Long press blacklist applies strictly to Provider search results & candidates, NOT Mode 1/2 user-entered URLs.
+        // Long press extracts the webpage's root domain across Provider results, candidates, and Mode 2 video cards.
+        assertTrue(screen.contains("SiteBlacklistPolicy.extractRootDomain(urlOrHost)"))
         assertTrue(screen.contains("onLongClick = { requestBlacklistConfirmResult(result) }"))
         assertTrue(screen.contains("onLongClick = { candidate ->"))
         assertTrue(screen.contains("requestBlacklistConfirm(candidate.canonicalPageUrl, candidate.sourceReported?.title)"))
-        assertFalse(screen.contains("onLongClickItem"))
+        assertTrue(screen.contains("onLongClickItem = { item ->"))
+        assertTrue(screen.contains("requestBlacklistConfirm(item.pageUrl, item.title)"))
         assertFalse(screen.contains("onBlacklistChallengeHost"))
         val sitePanelCall = screen.substringAfter("DiscoverySiteModePanel(").substringBefore("gridState = mode2Grid")
         assertFalse(sitePanelCall.contains("blacklistStore.isBlockedUrl("))
@@ -98,10 +100,16 @@ class DiscoveryBlacklistAndSiteModeContractTest {
         for (kind in Mode2StatusKind.entries) {
             assertTrue("Missing Mode2StatusKind.${kind.name} handling", panel.contains("Mode2StatusKind.${kind.name}"))
         }
-        assertFalse(panel.contains(".combinedClickable("))
-        assertTrue(panel.contains(".clickable("))
+        assertTrue(panel.contains(".combinedClickable("))
+        assertFalse(panel.contains(".clickable("))
         assertTrue(panel.contains("onClick = { onOpenItem(item) }"))
-        assertFalse(panel.contains("onLongClickItem"))
+        assertTrue(panel.contains("onLongClickItem"))
+        val itemsIdx = panel.indexOf("items(pagedItems, key = { it.id })")
+        val continueBtnIdx = panel.indexOf("Mode2ContinueScanButton(")
+        assertTrue(
+            "Expected Mode2ContinueScanButton below items(pagedItems)",
+            itemsIdx > 0 && continueBtnIdx > itemsIdx,
+        )
         assertFalse(panel.contains("discovery_site_mode_challenge_blacklist"))
         assertFalse(panel.contains("SITE_BLACKLISTED"))
         assertTrue(panel.contains("RoundedCornerShape(v.cardCorner)"))

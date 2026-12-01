@@ -92,7 +92,7 @@ class StorePurchaseBoundaryTest {
         val gate = FeatureGate()
         // Contract-only platform capabilities; this does not enable unimplemented platform work.
         val platform = PlatformCapabilities(Feature.entries.toSet())
-        val free = setOf(Feature.BROWSER, Feature.DIRECT_SAVE, Feature.MEDIA_LIBRARY, Feature.VAULT)
+        val free = setOf(Feature.BROWSER, Feature.MEDIA_LIBRARY, Feature.VAULT)
         Feature.entries.forEach { feature ->
             val decision = gate.evaluate(FeatureRequest(feature), store.snapshot(), platform, BuildFeaturePolicy(), now)
             assertEquals(feature.name, if (feature in free) GateStatus.ALLOWED else GateStatus.DENIED_ENTITLEMENT,

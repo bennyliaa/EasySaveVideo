@@ -33,6 +33,14 @@ android {
             providers.gradleProperty("esv.commons.enabled").orElse("true").get() == "true").toString())
     }
     buildFeatures { compose = true; buildConfig = true }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+        dex {
+            useLegacyPackaging = true
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -105,7 +113,7 @@ val contractResourceInputs = fileTree("src/main/res") {
             "ordinary_destination.xml", "ordinary_destination_display.xml", "browser_copy.xml", "bookmark_panel.xml", "history_panel.xml", "browser_permission_notice.xml", "browser_cookie_clear.xml", "save_wifi.xml", "editor_defaults.xml", "video_presence.xml", "browser_js_dialog.xml", "new_tab_search.xml", "directory_batch.xml", "discovery_copy.xml", "discovery_layout.xml",
             "discovery_presentation.xml", "discovery_power.xml", "searxng_settings.xml", "verification_candidate_scope.xml", "filter_copy.xml", "finite_i18n.xml", "save_failure_guidance.xml",
             "library_batch_export.xml", "export_recovery.xml", "save_recovery.xml", "save_evaluation.xml", "save_method_settings.xml", "library_multi.xml", "library_display.xml", "provider_copy.xml",
-            "provider_dialog.xml", "declarative_provider.xml", "discovery_open_sources.xml", "discovery_options.xml", "discovery_blacklist.xml", "discovery_site_mode.xml", "settings_mode2_crawl.xml", "settings_app_maintenance.xml", "media_player.xml", "region_validation.xml", "responsive_panes.xml", "runtime_messages.xml", "vault_runtime.xml", "vault_playback.xml", "vault_auto_lock_settings.xml", "vault_thumbnails.xml", "library_v5.xml", "settings_v6.xml", "recording_v7.xml", "editor_preview_v7.xml", "settings_browser_v7.xml", "discovery_controls_v7.xml", "safebox.xml", "final_*.xml"
+            "provider_dialog.xml", "declarative_provider.xml", "discovery_open_sources.xml", "discovery_options.xml", "discovery_blacklist.xml", "discovery_site_mode.xml", "settings_mode2_crawl.xml", "settings_app_maintenance.xml", "subscription_trial.xml", "media_player.xml", "region_validation.xml", "responsive_panes.xml", "runtime_messages.xml", "vault_runtime.xml", "vault_playback.xml", "vault_auto_lock_settings.xml", "vault_thumbnails.xml", "library_v5.xml", "settings_v6.xml", "recording_v7.xml", "editor_preview_v7.xml", "settings_browser_v7.xml", "discovery_controls_v7.xml", "safebox.xml", "final_*.xml"
         )) include("$locale/$resource")
     }
 }
@@ -433,5 +441,38 @@ android {
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
         variant.outputs.forEach { output -> output.versionCode.set(42) }
+    }
+}
+
+val distDir = rootProject.layout.projectDirectory.dir("dist").asFile
+
+fun registerSyncApkToDistTask(variantCap: String, apkRelativeDir: String) =
+    tasks.register("sync${variantCap}ApkToDist") {
+        onlyIf { tasks.findByName("package$variantCap")?.state?.failure == null }
+        doLast {
+            val apkDir = layout.buildDirectory.dir("outputs/apk/$apkRelativeDir").get().asFile
+            val builtApk = apkDir
+                .takeIf { it.isDirectory }
+                ?.walkTopDown()
+                ?.filter { it.isFile && it.extension.equals("apk", ignoreCase = true) }
+                ?.maxByOrNull { it.lastModified() }
+                ?: return@doLast
+            distDir.mkdirs()
+            val targetApk = distDir.resolve("EasySaveVideo.apk")
+            distDir.listFiles()
+                ?.filter { it.isFile && it.extension.equals("apk", ignoreCase = true) && it != targetApk }
+                ?.forEach { it.delete() }
+            builtApk.copyTo(targetApk, overwrite = true)
+            println("Synced latest APK to: ${targetApk.absolutePath}")
+        }
+    }
+
+val syncDebugApkToDist = registerSyncApkToDistTask("Debug", "debug")
+val syncReleaseApkToDist = registerSyncApkToDistTask("Release", "release")
+
+tasks.configureEach {
+    when (name) {
+        "packageDebug", "assembleDebug" -> finalizedBy(syncDebugApkToDist)
+        "packageRelease", "assembleRelease" -> finalizedBy(syncReleaseApkToDist)
     }
 }

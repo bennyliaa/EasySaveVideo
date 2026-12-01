@@ -87,6 +87,7 @@ internal fun DiscoveryHistorySheetDialog(
     runtime: AndroidHistoryRuntime,
     onOpenUrl: (String) -> Unit,
     onDismiss: () -> Unit,
+    hasResidualSession: Boolean = false,
 ) {
     val v = LocalEsvVisuals.current
     val dateFormat = LocalEsvDateFormat.current
@@ -183,31 +184,17 @@ internal fun DiscoveryHistorySheetDialog(
                         maxLines = 1,
                     )
                 }
-                if (state.items.isNotEmpty() && !state.busy) {
-                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                        TextButton(
-                            onClick = {
-                                if (pendingClearAll == null) {
-                                    pendingClearAll = runtime.requestClear()
-                                }
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            modifier = Modifier.heightIn(min = 34.dp),
-                        ) {
-                            Icon(
-                                imageVector = EsvGlyphs.trash,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp),
-                                tint = v.colors.error,
-                            )
-                            Spacer(Modifier.size(4.dp))
-                            Text(
-                                text = stringResource(R.string.disc_v8_history_clear_all),
-                                style = esvChipStyle().copy(color = v.colors.error, fontWeight = FontWeight.Medium),
-                                maxLines = 1,
-                            )
-                        }
-                    }
+                if ((state.items.isNotEmpty() || hasResidualSession) && !state.busy) {
+                    com.easysavevideo.app.theme.EsvChipButton(
+                        text = stringResource(R.string.disc_v8_history_clear_all),
+                        onClick = {
+                            if (pendingClearAll == null) {
+                                pendingClearAll = runtime.requestClear()
+                            }
+                        },
+                        destructive = true,
+                        icon = EsvGlyphs.trash,
+                    )
                 }
                 IconButton(
                     onClick = {
@@ -531,33 +518,19 @@ internal fun DiscoveryBookmarksSheetDialog(
                         maxLines = 1,
                     )
                 }
-                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                    TextButton(
-                        onClick = {
-                            showAddForm = !showAddForm
-                            addError = false
-                        },
-                        enabled = !state.busy,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        modifier = Modifier.heightIn(min = 34.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (showAddForm) EsvGlyphs.minus else EsvGlyphs.plus,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                            tint = v.colors.accent,
-                        )
-                        Spacer(Modifier.size(4.dp))
-                        Text(
-                            text = stringResource(
-                                if (showAddForm) R.string.disc_v8_bookmarks_add_cancel
-                                else R.string.disc_v8_bookmarks_add_toggle,
-                            ),
-                            style = esvChipStyle().copy(color = v.colors.accent, fontWeight = FontWeight.SemiBold),
-                            maxLines = 1,
-                        )
-                    }
-                }
+                com.easysavevideo.app.theme.EsvChipButton(
+                    text = stringResource(
+                        if (showAddForm) R.string.disc_v8_bookmarks_add_cancel
+                        else R.string.disc_v8_bookmarks_add_toggle,
+                    ),
+                    onClick = {
+                        showAddForm = !showAddForm
+                        addError = false
+                    },
+                    enabled = !state.busy,
+                    accent = !showAddForm,
+                    icon = if (showAddForm) EsvGlyphs.minus else EsvGlyphs.plus,
+                )
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier.size(38.dp),

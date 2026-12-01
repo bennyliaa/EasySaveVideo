@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="entitlements_title">Features and entitlements</string>
+    <string name="entitlements_title">Subscription</string>
     <string name="entitlements_readonly_scope">Read-only explanation of the local entitlement snapshot. These labels do not confirm a purchase or that a device can perform an operation.</string>
     <string name="entitlements_debug_notice">Debug simulation: entitlement states on this build are for development testing. They are not purchases or production grants.</string>
     <string name="entitlements_store_unconfigured">The real store is not configured in this build. Purchase and purchase restoration are not available here; prices and final store product identifiers are undecided.</string>
     <string name="entitlements_free_title">Free foundation</string>
-    <string name="entitlements_free_available">Browser, Direct saving, and ordinary media-library management require no paid entitlement. Unknown store state does not block these free features.</string>
+    <string name="entitlements_free_available">Browser and ordinary media-library management require no paid subscription. Unknown store state does not block these free features.</string>
     <string name="entitlements_free_vault">Vault is permanently free and not part of Pro features. Set up local authentication and encryption in Private space before use; this page does not unlock or encrypt media.</string>
     <string name="entitlements_planned_scope">Planned modules from the product specification. The rows show only whether the feature’s entitlement requirements are currently satisfied. They do not define final store products.</string>
     <string name="entitlements_provider_plus">Provider Plus (planned module)</string>

@@ -66,12 +66,12 @@ internal fun BrowserJsDialog(request: BrowserJsDialogRequest,
                         }
                     }
                     // One bounded scroll owner keeps every control reachable with IME, short windows and large fonts.
-                    EsvButton(stringResource(R.string.browser_js_cancel), onClick = { if (admission()) dismiss() }, modifier = Modifier.fillMaxWidth())
                     EsvButton(stringResource(R.string.browser_js_ok), onClick = {
                         if (admission()) finish(request, true, if (request.kind == BrowserJsDialogKind.PROMPT) input else null, false)
                     }, modifier = Modifier.fillMaxWidth())
-                    EsvButton(stringResource(R.string.browser_js_block), onClick = { if (admission()) finish(request, false, null, true) },
+                    com.easysavevideo.app.theme.EsvDestructiveButton(stringResource(R.string.browser_js_block), onClick = { if (admission()) finish(request, false, null, true) },
                         modifier = Modifier.fillMaxWidth())
+                    com.easysavevideo.app.theme.EsvSecondaryButton(stringResource(R.string.browser_js_cancel), onClick = { if (admission()) dismiss() }, modifier = Modifier.fillMaxWidth())
                 }
             }
         }

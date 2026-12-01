@@ -60,8 +60,15 @@ class DiscoveryCancellation : CancellationToken {
     private fun safely(action: () -> Unit) { try { action() } catch (_: Exception) { } catch (_: LinkageError) { } }
 }
 
-data class SearchRequest(val stamp: SessionStamp, val profile: SearchProfile, val progress: ProviderProgress?,
-    val expectedDescriptor: ProviderDescriptor? = null) {
+data class SearchRequest(
+    val stamp: SessionStamp,
+    val profile: SearchProfile,
+    val progress: ProviderProgress?,
+    val expectedDescriptor: ProviderDescriptor? = null,
+    val desiredResultCount: Int = 20,
+    val maxResultCount: Int = 100,
+    val knownPageUrls: Set<String> = emptySet(),
+) {
     override fun toString(): String = "SearchRequest([redacted])"
 }
 data class DiscoveryOperation(val context: OperationContext, val cancellation: DiscoveryCancellation) {

@@ -38,6 +38,7 @@ internal object EsvGlyphs {
     val history = glyph("esv_history", circle(12f, 12f, 9f), "M12,7v5l3,2")
     val bookmark = glyph("esv_bookmark", "M12,3.5l2.6,5.3l5.9,0.9l-4.3,4.1l1,5.8l-5.2,-2.7l-5.2,2.7l1,-5.8l-4.3,-4.1l5.9,-0.9z")
     val incognito = glyph("esv_incognito", "M3,11h18", "M6,11l2,-6h8l2,6", circle(7.5f, 16f, 2.8f), circle(16.5f, 16f, 2.8f), "M10.3,16h3.4")
+    val globe = glyph("esv_globe", circle(12f, 12f, 9f), "M3,12h18", "M12,3a14,14 0 0,1 0,18", "M12,3a14,14 0 0,0 0,18")
     val link = glyph("esv_link", "M10,14l4,-4", "M11,7l1.5,-1.5a3.5,3.5 0 0,1 5,5l-1.5,1.5", "M13,17l-1.5,1.5a3.5,3.5 0 0,1 -5,-5l1.5,-1.5")
     val chevron = glyph("esv_chevron", "M9,6l6,6l-6,6", mirror = true)
     val chevronStart = glyph("esv_chevron_start", "M15,6l-6,6l6,6", mirror = true)

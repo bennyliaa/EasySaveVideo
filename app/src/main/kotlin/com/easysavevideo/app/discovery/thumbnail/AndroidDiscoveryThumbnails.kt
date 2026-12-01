@@ -168,11 +168,6 @@ internal class AndroidDiscoveryThumbnails : AutoCloseable {
         }
     }
 
-    fun hideViewport() {
-        dispatcher.requireCurrentThread()
-        if (viewportEnabled) { viewportEnabled = false; withdraw() }
-    }
-
     fun update(page: PageSnapshot, results: List<VideoSearchResult>, visibleIds: List<String>, enabled: Boolean,
         expectedGeneration: Long, issue: (DiscoveryThumbnailBinding, VideoSearchResult, Long) -> DiscoveryThumbnailCapability?) {
         dispatcher.requireCurrentThread()
@@ -235,6 +230,18 @@ internal class AndroidDiscoveryThumbnails : AutoCloseable {
         if (image != null) return DiscoveryThumbnailImageState(DiscoveryThumbnailStatus.DELIVERED, image)
         val status = session.status(binding)
         return DiscoveryThumbnailImageState(status, null)
+    }
+
+    fun hideViewport() {
+        dispatcher.requireCurrentThread()
+        if (viewportEnabled) {
+            viewportEnabled = false
+            capabilities.values.forEach { it.close() }
+            capabilities.clear()
+            session.setVisible(emptySet())
+            page?.let { session.updatePage(it.stamp, it.revision, results, false) }
+            revision++
+        }
     }
 
     override fun close() {

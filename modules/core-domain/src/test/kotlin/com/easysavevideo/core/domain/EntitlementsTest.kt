@@ -18,11 +18,13 @@ class EntitlementsTest {
             override fun snapshot(): EntitlementSnapshot = throw IllegalStateException("private raw store response")
         }).snapshot()
         assertEquals(EntitlementSourceState.UNAVAILABLE, broken.sourceState)
-        listOf(Feature.BROWSER, Feature.DIRECT_SAVE, Feature.MEDIA_LIBRARY, Feature.VAULT).forEach { feature ->
+        listOf(Feature.BROWSER, Feature.MEDIA_LIBRARY, Feature.VAULT).forEach { feature ->
             assertTrue(evaluate(feature).allowed)
             assertTrue(evaluate(feature, broken).allowed)
             assertTrue(evaluate(feature, EntitlementSnapshot(sourceState = EntitlementSourceState.OFFLINE_CACHE)).allowed)
         }
+        assertFalse(evaluate(Feature.DIRECT_SAVE).allowed)
+        assertTrue(evaluate(Feature.DIRECT_SAVE, granted(EntitlementId.DIRECT_SAVE)).allowed)
     }
 
     @Test fun partialAndAllGrantsAreFineGrained() {
